@@ -248,11 +248,10 @@ fn main() -> ExitCode {
     }
 
     // --- CI gate ---
-    if let Some(min) = args.min_ratio {
-        if ratio < min {
+    if let Some(min) = args.min_ratio
+        && ratio < min {
             eprintln!("FAIL: realtime_ratio {:.3} < threshold {:.3}", ratio, min);
             return ExitCode::from(1);
         }
-    }
     ExitCode::SUCCESS
 }

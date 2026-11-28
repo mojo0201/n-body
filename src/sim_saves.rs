@@ -152,8 +152,8 @@ impl SimState {
 
     pub(super) fn reset(&mut self, b: &mut Bodies, shared: &Shared) {
         // A library preset reloads with fresh planet phases.
-        if let Some(slug) = self.last_loaded_preset.clone() {
-            if let Some(preset) = physics::load_preset_by_slug(&slug) {
+        if let Some(slug) = self.last_loaded_preset.clone()
+            && let Some(preset) = physics::load_preset_by_slug(&slug) {
                 self.seed = self.seed.wrapping_add(1);
                 lock_ok(&shared.history).clear();
                 self.replay = None;
@@ -170,7 +170,6 @@ impl SimState {
                 self.trail.clear();
                 return;
             }
-        }
         let seed = self.seed.wrapping_add(1);
         let count = self.body_count;
         self.reset_with(b, shared, count, seed);

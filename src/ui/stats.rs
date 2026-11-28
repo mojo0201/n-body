@@ -152,14 +152,13 @@ pub(super) fn count_moons(b: &Bodies, s: &mut StatsSnapshot) {
     };
     let (mut moons_planet, mut moons_dwarf) = (0, 0);
     for i in (0..b.len()).filter(|&i| is_spawned_planet(i)) {
-        if let Some(p) = parent_of(b, i) {
-            if is_spawned_planet(p) {
+        if let Some(p) = parent_of(b, i)
+            && is_spawned_planet(p) {
                 match b.kind[i] {
                     BodyKind::Planet => moons_planet += 1,
                     _ => moons_dwarf += 1,
                 }
             }
-        }
     }
     s.moons = Some(moons_planet + moons_dwarf);
     s.planets -= moons_planet.min(s.planets);

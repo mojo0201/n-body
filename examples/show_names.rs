@@ -18,8 +18,8 @@ fn main() {
                 println!("   {:<26} orbits {:<22} m={:.2e}", b.name[i].as_deref().unwrap(), b.name[p].as_deref().unwrap(), b.m[i]);
             }
         }
-        if let Some(i) = (0..b.len()).find(|&i| b.origin[i] == BodyOrigin::Comet) { if seed < 40 { println!("seed {seed}: comet {}", b.name[i].as_deref().unwrap()); } }
-        if let Some(h) = (0..b.len()).find(|&i| matches!(b.kind[i], BodyKind::WhiteDwarf | BodyKind::NeutronStar | BodyKind::BlackHole | BodyKind::BrownDwarf)) { if seed < 120 { println!("seed {seed}: remnant/BD host {}", b.name[h].as_deref().unwrap()); } }
+        if let Some(i) = (0..b.len()).find(|&i| b.origin[i] == BodyOrigin::Comet) && seed < 40 { println!("seed {seed}: comet {}", b.name[i].as_deref().unwrap()); }
+        if let Some(h) = (0..b.len()).find(|&i| matches!(b.kind[i], BodyKind::WhiteDwarf | BodyKind::NeutronStar | BodyKind::BlackHole | BodyKind::BrownDwarf)) && seed < 120 { println!("seed {seed}: remnant/BD host {}", b.name[h].as_deref().unwrap()); }
     }
     println!("done");
 }

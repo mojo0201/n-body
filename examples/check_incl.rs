@@ -62,15 +62,14 @@ fn main() {
     println!("multi: {} systems, {} bodies", infos.len(), b.len());
     let mut normals = vec![];
     for i in 0..b.len() {
-        if b.kind[i] == BodyKind::Planet && b.m[i] > 0.01 && b.origin[i] == BodyOrigin::Spawned {
-            if let Some(h) = find_parent(&b, i) {
+        if b.kind[i] == BodyKind::Planet && b.m[i] > 0.01 && b.origin[i] == BodyOrigin::Spawned
+            && let Some(h) = find_parent(&b, i) {
                 let (x, y, z) = (b.x[i] - b.x[h], b.y[i] - b.y[h], b.z[i] - b.z[h]);
                 let (vx, vy, vz) = (b.vx[i] - b.vx[h], b.vy[i] - b.vy[h], b.vz[i] - b.vz[h]);
                 let n = [y * vz - z * vy, z * vx - x * vz, x * vy - y * vx];
                 let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
                 normals.push((h, [n[0] / l, n[1] / l, n[2] / l]));
             }
-        }
     }
     normals.sort_by_key(|n| n.0); normals.dedup_by_key(|n| n.0);
     for (h, n) in &normals { println!("  host {h}: plane normal ({:.2}, {:.2}, {:.2})", n[0], n[1], n[2]); }

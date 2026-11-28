@@ -110,11 +110,10 @@ impl History {
             // Recycle the allocation when this frame is the last owner; the
             // replay cache may still hold a copy, in which case the Arc is
             // simply dropped and the memory freed as before.
-            if let Ok(bodies) = Arc::try_unwrap(f.state) {
-                if self.spare.len() < SPARE_MAX {
+            if let Ok(bodies) = Arc::try_unwrap(f.state)
+                && self.spare.len() < SPARE_MAX {
                     self.spare.push(bodies);
                 }
-            }
         }
     }
 

@@ -590,11 +590,10 @@ pub(super) fn find_parent_cached(b: &Bodies, i: usize, ctx: &ParentContext) -> O
     }
     // Well outside a bound host pair, the pair acts as one parent: report
     // the heavier star so a circumbinary disk agrees on one host.
-    if let Some(h0) = host {
-        if let Some(bc) = circumbinary_frame_cached(b, &ctx.partners, h0, i) {
+    if let Some(h0) = host
+        && let Some(bc) = circumbinary_frame_cached(b, &ctx.partners, h0, i) {
             host = Some(bc.lead);
         }
-    }
     let mut parent = host;
     if let Some(h) = host {
         // Moon candidates are scanned via the spatial index when one is
@@ -659,11 +658,10 @@ pub fn find_parent(b: &Bodies, i: usize) -> Option<usize> {
             host = Some(k);
         }
     }
-    if let Some(h0) = host {
-        if let Some(bc) = circumbinary_frame_noslice(b, h0, i) {
+    if let Some(h0) = host
+        && let Some(bc) = circumbinary_frame_noslice(b, h0, i) {
             host = Some(bc.lead);
         }
-    }
     let mut parent = host;
     let mut best_ratio = MOON_HILL_FRAC;
     if let Some(h) = host {
@@ -762,11 +760,10 @@ pub fn host_distance(b: &Bodies, i: usize) -> f64 {
     }
     let mut p = b.parent_cache.get(i).copied().flatten();
     // One hop up: moon → planet → host star.
-    if let Some(q) = p {
-        if q < b.len() && !is_host_kind(b.kind[q]) {
+    if let Some(q) = p
+        && q < b.len() && !is_host_kind(b.kind[q]) {
             p = b.parent_cache.get(q).copied().flatten();
         }
-    }
     match p {
         Some(h) if h < b.len() && is_host_kind(b.kind[h]) => {
             (b.x[i] - b.x[h]).hypot(b.y[i] - b.y[h]).hypot(b.z[i] - b.z[h])

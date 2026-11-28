@@ -105,7 +105,12 @@ fn d_grazing_differs_from_head_on() {
     let (bh, bg) = (bound_prograde(&head, sense), bound_prograde(&graze, sense));
     eprintln!(
         "head-on: bodies {} spin {:.4} bound-prograde {} | grazing: bodies {} spin {:.4} bound-prograde {}",
-        head.len(), head.spin[0], bh, graze.len(), graze.spin[0], bg
+        head.len(),
+        head.spin[0],
+        bh,
+        graze.len(),
+        graze.spin[0],
+        bg
     );
     // `L` handed to the remnant scales roughly linearly with `b`, so a
     // 5× margin is generous but still catches a missing `b` dependence.
@@ -272,8 +277,15 @@ fn ab_hot_vs_cold_resolves_belt_impactors_at_high_n() {
         b.stats.merges, 100,
         "every projectile must merge with its belt body"
     );
-    assert_eq!(b.stats.impacts, 0, "parked impactors merge, they don't hit-and-run");
-    assert_eq!(b.len(), n - 100, "one belt body per projectile is compacted away");
+    assert_eq!(
+        b.stats.impacts, 0,
+        "parked impactors merge, they don't hit-and-run"
+    );
+    assert_eq!(
+        b.len(),
+        n - 100,
+        "one belt body per projectile is compacted away"
+    );
 }
 
 /// The swept narrow phase must catch a fast projectile whose whole crossing
@@ -308,7 +320,10 @@ fn ab_hot_vs_cold_swept_catches_fast_impactor() {
     b.z[p] = -20.0;
     assert!(!pair_hit(&b, p, target, false), "no endpoint overlap");
     collision_pass(&mut b, DT, Some(&[p]));
-    assert_eq!(b.stats.merges, 1, "swept hot-vs-cold must merge the crossing");
+    assert_eq!(
+        b.stats.merges, 1,
+        "swept hot-vs-cold must merge the crossing"
+    );
 }
 
 /// Ground truth for the always-on hot-vs-cold complement: for a static

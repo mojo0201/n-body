@@ -2054,14 +2054,13 @@ fn s_moons_spawn_around_giants() {
             if b.origin[i] != BodyOrigin::Spawned || b.kind[i] != BodyKind::Planet {
                 continue;
             }
-            if let Some(p) = find_parent(&b, i) {
-                if b.kind[p] == BodyKind::Planet && b.m[p] >= 50.0 {
+            if let Some(p) = find_parent(&b, i)
+                && b.kind[p] == BodyKind::Planet && b.m[p] >= 50.0 {
                     total_moons += 1;
                     if !orbit_info(&b, i, p).bound {
                         unbound += 1;
                     }
                 }
-            }
         }
     }
     assert!(total_moons > 0, "no giant moons spawned in 100 systems");

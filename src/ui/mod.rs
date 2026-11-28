@@ -1051,11 +1051,10 @@ pub fn draw(root: &mut egui::Ui, ui_state: &mut UiState, view: &ViewInfo, b: &Bo
     // is Some(id) but `b.index_of_id(id)` is None. Clear via the `if let`
     // falling through, which is why the check lives here and not in
     // `main.rs`'s cleanup.
-    if let Some(id) = view.selected {
-        if let Some(i) = b.index_of_id(id) {
+    if let Some(id) = view.selected
+        && let Some(i) = b.index_of_id(id) {
             selection_window(ctx, ui_state, view, b, i, &mut act);
         }
-    }
     if ui_state.show_list {
         list_window(ctx, ui_state, view, b, &mut act);
     }
@@ -1111,11 +1110,10 @@ fn nice_length(target: f64) -> f64 {
 /// everything else it returns the raw physics position.
 #[inline]
 fn drawn_pos(view: &ViewInfo, b: &Bodies, i: usize) -> (f64, f64, f64) {
-    if let Some((id, pos)) = view.follow_smooth {
-        if b.id[i] == id {
+    if let Some((id, pos)) = view.follow_smooth
+        && b.id[i] == id {
             return (pos[0], pos[1], pos[2]);
         }
-    }
     (b.x[i], b.y[i], b.z[i])
 }
 
@@ -1127,8 +1125,8 @@ fn draw_overlays(ctx: &egui::Context, st: &UiState, view: &ViewInfo, b: &Bodies)
     let screen = ctx.content_rect();
 
     // Selection ring.
-    if let Some(id) = view.selected {
-        if let Some(i) = b.index_of_id(id) {
+    if let Some(id) = view.selected
+        && let Some(i) = b.index_of_id(id) {
             let (bx, by, bz) = drawn_pos(view, b, i);
             let c = world_to_screen(view, bx, by, bz);
             let r_px = (b.r[i] * view.zoom as f64) as f32 / view.ppp;
@@ -1145,7 +1143,6 @@ fn draw_overlays(ctx: &egui::Context, st: &UiState, view: &ViewInfo, b: &Bodies)
                 theme().colors.accent(),
             );
         }
-    }
 
     // Labels.
     // Gated on `b.len() <= 5000` because every label is a text shaping +
@@ -2154,11 +2151,10 @@ fn selection_window(
                                 selection_rows(ui, si, b, i, parent, sec);
                             });
                     }
-                    if sec[5] {
-                        if let Some((_, _, kids)) = &st.kids {
+                    if sec[5]
+                        && let Some((_, _, kids)) = &st.kids {
                             kids_section(ui, kids, si, act);
                         }
-                    }
                 });
             // ---- Edit menu, pinned under the list, closed by default ----
             ui.separator();
@@ -2206,15 +2202,14 @@ fn selection_follow_row(
         if ui.checkbox(&mut follow, "follow").changed() {
             act.follow = Some(follow);
         }
-        if let Some(p) = parent {
-            if ui
+        if let Some(p) = parent
+            && ui
                 .small_button("select parent")
                 .on_hover_text(ph::tag(b, p))
                 .clicked()
             {
                 act.select = Some(Some(b.id[p]));
             }
-        }
     });
 }
 
@@ -2479,11 +2474,10 @@ fn refresh_systems(st: &mut UiState, b: &Bodies) {
         });
     }
     st.systems = out;
-    if let Some(f) = st.system_filter {
-        if !st.systems.iter().any(|s| s.root_id == f) {
+    if let Some(f) = st.system_filter
+        && !st.systems.iter().any(|s| s.root_id == f) {
             st.system_filter = None;
         }
-    }
 }
 
 /// The heavier star that star `k` is bound to, if any. `hosts` lists every

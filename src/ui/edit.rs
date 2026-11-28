@@ -4,9 +4,9 @@ use std::time::{Duration, Instant};
 
 use egui::{Color32, RichText};
 
+use super::*;
 use crate::physics::Bodies;
 use crate::theme::theme;
-use super::*;
 
 /// The Edit menu of the selected-body window.
 ///
@@ -48,7 +48,13 @@ pub(super) fn slider_committed(r: &egui::Response) -> bool {
 }
 
 /// Mass: a ×-factor slider plus quick ÷10 / ÷2 / ×2 / ×10 buttons.
-pub(super) fn edit_mass_group(ui: &mut egui::Ui, st: &mut UiState, b: &Bodies, i: usize, act: &mut Actions) {
+pub(super) fn edit_mass_group(
+    ui: &mut egui::Ui,
+    st: &mut UiState,
+    b: &Bodies,
+    i: usize,
+    act: &mut Actions,
+) {
     let si = st.units_si;
     ui.add_space(4.0);
     ui.label(RichText::new("Mass").strong());
@@ -137,7 +143,10 @@ pub(super) fn edit_satellite_group(
     ui.label(RichText::new("Satellites").strong());
     let can_moon = planetish && b.m[i] >= MIN_MASS_FOR_MOONS;
     ui.horizontal(|ui| {
-        ui.add_enabled(can_moon, egui::Slider::new(&mut st.edit_moons, 1..=8).text("moons"));
+        ui.add_enabled(
+            can_moon,
+            egui::Slider::new(&mut st.edit_moons, 1..=8).text("moons"),
+        );
         if ui
             .add_enabled(can_moon, egui::Button::new("add"))
             .on_disabled_hover_text("Needs a planet with mass of 0.1 or more.")
@@ -150,7 +159,7 @@ pub(super) fn edit_satellite_group(
     ui.horizontal(|ui| {
         ui.add_enabled(
             can_ring,
-            egui::Slider::new(&mut st.edit_ring, 5..=200).text("ring bodies"),
+            egui::Slider::new(&mut st.edit_ring, 5..=30).text("ring bodies"),
         );
         if ui
             .add_enabled(can_ring, egui::Button::new("add"))
@@ -163,7 +172,13 @@ pub(super) fn edit_satellite_group(
 }
 
 /// Name: a text box and a rename button (Enter also renames).
-pub(super) fn edit_name_group(ui: &mut egui::Ui, st: &mut UiState, b: &Bodies, i: usize, act: &mut Actions) {
+pub(super) fn edit_name_group(
+    ui: &mut egui::Ui,
+    st: &mut UiState,
+    b: &Bodies,
+    i: usize,
+    act: &mut Actions,
+) {
     ui.add_space(4.0);
     ui.label(RichText::new("Name").strong());
     ui.horizontal(|ui| {
@@ -212,7 +227,10 @@ pub(super) fn edit_delete_group(ui: &mut egui::Ui, st: &mut UiState, id: u64, ac
     );
     if armed {
         ui.horizontal(|ui| {
-            if ui.button(RichText::new("confirm delete").color(red)).clicked() {
+            if ui
+                .button(RichText::new("confirm delete").color(red))
+                .clicked()
+            {
                 act.edit = Some(Edit::Delete);
                 st.edit_confirm_delete = None;
             }
@@ -234,4 +252,3 @@ pub(super) fn edit_delete_group(ui: &mut egui::Ui, st: &mut UiState, id: u64, ac
             .color(theme().colors.dim()),
     );
 }
-

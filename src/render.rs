@@ -358,13 +358,11 @@ pub fn body_color(b: &Bodies, i: usize) -> [f32; 3] {
             }
             // Spawned planets are coloured from their equilibrium temperature
             // (gas giants by Sudarsky class, rocky worlds from lava to ice).
-            if b.origin[i] == BodyOrigin::Spawned {
-                if let Some(t) = planet_equilibrium_temp(b, i) {
-                    if let Some(c) = planet_color_for_temp(t, b.m[i], b.class[i]) {
+            if b.origin[i] == BodyOrigin::Spawned
+                && let Some(t) = planet_equilibrium_temp(b, i)
+                    && let Some(c) = planet_color_for_temp(t, b.m[i], b.class[i]) {
                         return c;
                     }
-                }
-            }
             // A spawned body past 50 M⊕ is a gas giant — keep the tan
             // look instead of the pale-blue Icy class colour.
             if b.m[i] >= 50.0 && b.origin[i] == BodyOrigin::Spawned {
@@ -1620,8 +1618,8 @@ impl Renderer {
         *c = [1e12, 1e12, 0.0, 0.0];
     }
     for (slot, &i) in self.dust_slots.iter().enumerate() {
-        if let Some(f) = b.dust_fields.get(i) {
-            if f.primary < n {
+        if let Some(f) = b.dust_fields.get(i)
+            && f.primary < n {
                 self.dust_centres[slot] = [
                     (b.x[f.primary] - cam[0]) as f32,
                     (b.y[f.primary] - cam[1]) as f32,
@@ -1629,7 +1627,6 @@ impl Renderer {
                     0.0,
                 ];
             }
-        }
     }
     }
 

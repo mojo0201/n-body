@@ -605,11 +605,10 @@ pub fn advance_run(job: &mut AdvanceJob, b: &mut Bodies, mut keep_going: impl Fn
                 return false;
             }
         }
-        if let Some(block) = job.block.as_mut() {
-            if !block.run(b, &mut keep_going) {
+        if let Some(block) = job.block.as_mut()
+            && !block.run(b, &mut keep_going) {
                 return false;
             }
-        }
         job.integrated = true;
         account_gw_loss(b, dt);
         tidal_dissipation(b, dt);

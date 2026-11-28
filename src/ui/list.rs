@@ -1,12 +1,11 @@
 //! Split out of the former single-file `ui.rs`; see `mod.rs`.
-
 use std::time::{Duration, Instant};
 
 use egui::{Color32, RichText};
 
+use super::*;
 use crate::physics::Bodies;
 use crate::theme::theme;
-use super::*;
 
 /// Make the next frame rebuild the body list (after a sort / filter change).
 pub(super) fn force_list_refresh(st: &mut UiState) {
@@ -59,7 +58,11 @@ pub(super) fn list_toolbar(ui: &mut egui::Ui, st: &mut UiState, b: &Bodies) {
             .and_then(|id| st.systems.iter().position(|s| s.root_id == id))
             .map(|k| format!("system {}: ", k + 1))
             .unwrap_or_default();
-        let shown = if sys_txt.is_empty() { b.len() } else { st.list_rows.len() };
+        let shown = if sys_txt.is_empty() {
+            b.len()
+        } else {
+            st.list_rows.len()
+        };
         ui.label(RichText::new(format!("{}{} bodies", sys_txt, shown)).color(theme().colors.dim()));
         let r = ui.add(
             egui::TextEdit::singleline(&mut st.list_query)
@@ -131,7 +134,13 @@ pub(super) fn list_bulk_actions(ui: &mut egui::Ui, st: &mut UiState, act: &mut A
 }
 
 /// The sortable table of bodies.
-pub(super) fn list_table(ui: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, si: bool, act: &mut Actions) {
+pub(super) fn list_table(
+    ui: &mut egui::Ui,
+    st: &mut UiState,
+    view: &ViewInfo,
+    si: bool,
+    act: &mut Actions,
+) {
     const HEADERS: [(&str, SortKey); 7] = [
         ("name", SortKey::Id),
         ("class", SortKey::Id),
@@ -192,13 +201,22 @@ pub(super) fn list_header_cell(
         (true, false) => " ▲",
         _ => "",
     };
-    let colour = if active { theme().colors.accent() } else { Color32::WHITE };
-    let text = RichText::new(format!("{}{}", name, arrow)).strong().color(colour);
+    let colour = if active {
+        theme().colors.accent()
+    } else {
+        Color32::WHITE
+    };
+    let text = RichText::new(format!("{}{}", name, arrow))
+        .strong()
+        .color(colour);
     if !sortable {
         ui.label(text);
         return;
     }
-    if ui.add(egui::Label::new(text).sense(egui::Sense::click())).clicked() {
+    if ui
+        .add(egui::Label::new(text).sense(egui::Sense::click()))
+        .clicked()
+    {
         if st.sort == key {
             st.sort_desc = !st.sort_desc;
         } else {
@@ -274,4 +292,3 @@ pub(super) fn help_window(ctx: &egui::Context, st: &mut UiState) {
 // ---------------------------------------------------------------------------
 // Diagnostics
 // ---------------------------------------------------------------------------
-

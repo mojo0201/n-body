@@ -5,8 +5,8 @@
 
 use super::*;
 use std::f64::consts::TAU;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub mod belts;
 pub mod binary;
@@ -24,11 +24,16 @@ pub fn spawn_moon(b: &mut Bodies, i: usize, rng: &mut XorShift) -> Option<usize>
     if !matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet) {
         return None;
     }
+    if b.len() + 1 > MAX_BODIES {
+        return None;
+    }
     let host = find_parent(b, i).or_else(|| primary_index(b))?;
     if host == i {
         return None;
     }
-    let d_star = (b.x[i] - b.x[host]).hypot(b.y[i] - b.y[host]);
+    let d_star = (b.x[i] - b.x[host])
+        .hypot(b.y[i] - b.y[host])
+        .hypot(b.z[i] - b.z[host]);
     let r_hill = d_star * (b.m[i] / (3.0 * b.m[host])).cbrt();
     let a_lo = 5.0 * b.r[i];
     let a_hi = MOON_HILL_FRAC * r_hill;
@@ -42,7 +47,9 @@ pub fn spawn_moon(b: &mut Bodies, i: usize, rng: &mut XorShift) -> Option<usize>
     let n = orbit_normal(
         b,
         i,
-        [b.x[host], b.y[host], b.z[host], b.vx[host], b.vy[host], b.vz[host]],
+        [
+            b.x[host], b.y[host], b.z[host], b.vx[host], b.vy[host], b.vz[host],
+        ],
     );
     let tilt = tilt_rayleigh(tilt_key(&[angle, a]), 3.0);
     let moon = push_circular_about(b, i, n, tilt, a, angle, m_moon, BodyKind::Planet);
@@ -174,13 +181,16 @@ pub fn spawn_interstellar_object(b: &mut Bodies) -> Option<usize> {
     Some(i)
 }
 
-/// Add a 25-particle planetary ring between 1.4 and 2.6 planet radii.
+/// Add a ring of up to 30 particles between 1.4 and 2.6 planet radii.
 pub fn add_ring(b: &mut Bodies, i: usize, n: usize, rng: &mut XorShift) -> Vec<usize> {
     let mut out = Vec::new();
     if !matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet) {
         return out;
     }
-    let n = n.clamp(1, 30);
+    let n = n.clamp(1, 30).min(MAX_BODIES.saturating_sub(b.len()));
+    if n == 0 {
+        return out;
+    }
     let r0 = b.r[i];
     let m_total = 1e-4 * b.m[i];
     // 2.6 / 1.4 — hoisted so the ratio isn't recomputed per particle.
@@ -193,11 +203,9 @@ pub fn add_ring(b: &mut Bodies, i: usize, n: usize, rng: &mut XorShift) -> Vec<u
     let wsum: f64 = radii.iter().map(|&r| (r / r0).sqrt()).sum();
     // Rings lie in the planet's orbital plane.
     let ring_n = match find_parent(b, i).or_else(|| primary_index(b)) {
-        Some(h) if h != i => orbit_normal(
-            b,
-            i,
-            [b.x[h], b.y[h], b.z[h], b.vx[h], b.vy[h], b.vz[h]],
-        ),
+        Some(h) if h != i => {
+            orbit_normal(b, i, [b.x[h], b.y[h], b.z[h], b.vx[h], b.vy[h], b.vz[h]])
+        }
         _ => [0.0, 0.0, 1.0],
     };
     for &r in &radii {
@@ -435,7 +443,8 @@ pub(super) fn tilt_rayleigh(key: u64, sigma_deg: f64) -> (f64, f64) {
         return (0.0, 0.0);
     }
     let mut r = tilt_rng(key);
-    let inc = sample_rayleigh(&mut r, sigma_deg.to_radians() * scale).min(std::f64::consts::FRAC_PI_2);
+    let inc =
+        sample_rayleigh(&mut r, sigma_deg.to_radians() * scale).min(std::f64::consts::FRAC_PI_2);
     (inc, r.next_f64() * TAU)
 }
 
@@ -494,13 +503,7 @@ pub(in crate::physics) fn orient_system(temp: &mut Bodies, key: u64) {
 }
 
 /// Push a body with a full 3D state.
-pub(super) fn push3(
-    b: &mut Bodies,
-    p: [f64; 3],
-    v: [f64; 3],
-    m: f64,
-    kind: BodyKind,
-) -> usize {
+pub(super) fn push3(b: &mut Bodies, p: [f64; 3], v: [f64; 3], m: f64, kind: BodyKind) -> usize {
     let i = b.push(p[0], p[1], v[0], v[1], m, kind);
     b.z[i] = p[2];
     b._pz[i] = p[2];
@@ -994,7 +997,12 @@ pub fn spawn_system(b: &mut Bodies, body_count: usize, seed: u128) {
 /// Like `spawn_system`, but also reports what was generated (binary
 /// parameters and architecture).
 pub fn spawn_system_with_info(b: &mut Bodies, body_count: usize, seed: u128) -> SystemInfo {
-    spawn_system_opts(b, body_count, seed, if early_evolution() { 1.0 } else { 0.0 })
+    spawn_system_opts(
+        b,
+        body_count,
+        seed,
+        if early_evolution() { 1.0 } else { 0.0 },
+    )
 }
 
 /// `spawn_system_with_info` with the early-evolution relaxation scaled by
@@ -1042,31 +1050,30 @@ pub(in crate::physics) fn spawn_system_opts(
     // taken out of the budget and the planets stay inside its stability
     // limit; placed after the planets, around the whole inner system.
     let mut outer_stars: Vec<OuterStar> = Vec::new();
-    if kind == BodyKind::Star {
-        if let Some(bi) = &binary {
-            let m1 = b.m[prim];
-            let mut m_in = b.m[prim] + b.m[bi.companion];
-            let mut a_in = bi.a_au;
-            while outer_stars.len() < 2 && remaining > BIN_MIN_BODIES {
-                let p_next = if outer_stars.is_empty() {
-                    // Tertiaries are far commoner around tight binaries.
-                    let lp = bi.period_days.max(1.0).log10();
-                    (P_TRIPLE_GIVEN_BINARY * (1.0 + 1.5 * ((3.0 - lp) / 2.0).clamp(0.0, 1.0)))
-                        .min(0.9)
-                } else {
-                    P_QUAD_GIVEN_TRIPLE
-                };
-                if rng.next_f64() >= p_next {
-                    break;
-                }
-                let Some(s) = plan_outer_star(m1, m_in, a_in, &mut rng) else {
-                    break;
-                };
-                m_in += s.m;
-                a_in = s.a_au;
-                remaining -= 1;
-                outer_stars.push(s);
+    if kind == BodyKind::Star
+        && let Some(bi) = &binary
+    {
+        let m1 = b.m[prim];
+        let mut m_in = b.m[prim] + b.m[bi.companion];
+        let mut a_in = bi.a_au;
+        while outer_stars.len() < 2 && remaining > BIN_MIN_BODIES {
+            let p_next = if outer_stars.is_empty() {
+                // Tertiaries are far commoner around tight binaries.
+                let lp = bi.period_days.max(1.0).log10();
+                (P_TRIPLE_GIVEN_BINARY * (1.0 + 1.5 * ((3.0 - lp) / 2.0).clamp(0.0, 1.0))).min(0.9)
+            } else {
+                P_QUAD_GIVEN_TRIPLE
+            };
+            if rng.next_f64() >= p_next {
+                break;
             }
+            let Some(s) = plan_outer_star(m1, m_in, a_in, &mut rng) else {
+                break;
+            };
+            m_in += s.m;
+            a_in = s.a_au;
+            remaining -= 1;
+            outer_stars.push(s);
         }
     }
     // Planets must stay well inside the nearest outer star's periapsis.

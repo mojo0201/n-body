@@ -43,25 +43,25 @@ impl SimState {
             }
         }
 
-        if let Some(slug) = act.load_preset.take() {
-            if let Some(preset) = physics::load_preset_by_slug(&slug) {
-                physics::spawn_from_preset(b, &preset);
-                physics::set_evolution_rate(b, self.evolution_rate);
-                b.sn_kicks = self.sn_kicks;
-                b.mass_transfer = self.mass_transfer;
-                self.body_count = b.len();
-                // The preset is one system; the mode stays `Random`.
-                self.preset = Preset::Random;
-                self.last_loaded_preset = Some(slug.clone());
-                ui_state.loaded_preset_slug = Some(slug);
-                ui_state.pending_count = b.len();
-                self.fit(b, vp);
-                self.orbit_buf_valid = false;
-                self.selected = None;
-                self.follow = false;
-                shared.world_replaced();
-                self.trail.clear();
-            }
+        if let Some(slug) = act.load_preset.take()
+            && let Some(preset) = physics::load_preset_by_slug(&slug)
+        {
+            physics::spawn_from_preset(b, &preset);
+            physics::set_evolution_rate(b, self.evolution_rate);
+            b.sn_kicks = self.sn_kicks;
+            b.mass_transfer = self.mass_transfer;
+            self.body_count = b.len();
+            // The preset is one system; the mode stays `Random`.
+            self.preset = Preset::Random;
+            self.last_loaded_preset = Some(slug.clone());
+            ui_state.loaded_preset_slug = Some(slug);
+            ui_state.pending_count = b.len();
+            self.fit(b, vp);
+            self.orbit_buf_valid = false;
+            self.selected = None;
+            self.follow = false;
+            shared.world_replaced();
+            self.trail.clear();
         }
 
         if let Some(p) = act.preset.take() {
@@ -92,7 +92,12 @@ impl SimState {
     }
 
     /// Save / load, pause, single step, speed, vsync and orbit-line toggles.
-    pub(super) fn apply_run_control(&mut self, act: &mut Actions, ui_state: &mut UiState, b: &mut Bodies) {
+    pub(super) fn apply_run_control(
+        &mut self,
+        act: &mut Actions,
+        ui_state: &mut UiState,
+        b: &mut Bodies,
+    ) {
         if let Some(name) = act.save.take() {
             self.save_game(b, &name, ui_state);
         }
@@ -162,14 +167,21 @@ impl SimState {
 
     /// Edits to the selected body, or to a multi-selection.
     pub(super) fn apply_edit_actions(&mut self, act: &mut Actions, b: &mut Bodies) {
-        if let Some(edit) = act.edit.take() {
-            if let Some(i) = self.selected.and_then(|id| b.index_of_id(id)) {
-                self.apply_edit(b, i, edit);
-                self.orbit_buf_valid = false;
-            }
+        let edited = act.edit.is_some() || act.multi_edit.is_some();
+        if let Some(edit) = act.edit.take()
+            && let Some(i) = self.selected.and_then(|id| b.index_of_id(id))
+        {
+            self.apply_edit(b, i, edit);
+            self.orbit_buf_valid = false;
         }
         if let Some((ids, edit)) = act.multi_edit.take() {
             self.apply_multi_edit(b, &ids, edit);
+        }
+        // Edits invalidate the parent cache. While paused nothing else
+        // rebuilds it, so the body list would call `find_parent` for every
+        // body every 300 ms. Rebuild once, only on frames with an edit.
+        if edited && !b.parent_cache_valid {
+            b.refresh_parent_cache();
         }
     }
 
@@ -188,10 +200,16 @@ impl SimState {
             }
             Edit::SpawnMoon(n) => {
                 let mut rng = std::mem::replace(&mut b.rng, physics::XorShift::new(1));
+                let mut added = 0;
                 for _ in 0..n.clamp(1, 8) {
-                    physics::spawn_moon(b, i, &mut rng);
+                    if physics::spawn_moon(b, i, &mut rng).is_some() {
+                        added += 1;
+                    }
                 }
                 b.rng = rng;
+                if added > 0 {
+                    physics::commit_user_edits(b); // signature unconfirmed
+                }
                 self.orbit_buf_valid = false;
             }
             Edit::VelMul(f) => {
@@ -199,13 +217,14 @@ impl SimState {
                 // primary); with neither, scale the absolute speed.
                 let refb = physics::find_parent(b, i)
                     .or_else(|| physics::primary_index(b).filter(|&p| p != i));
-                let (rvx, rvy) = match refb {
-                    Some(p) => (b.vx[p], b.vy[p]),
-                    None => (0.0, 0.0),
+                let (rvx, rvy, rvz) = match refb {
+                    Some(p) => (b.vx[p], b.vy[p], b.vz[p]),
+                    None => (0.0, 0.0, 0.0),
                 };
                 b.vx[i] = rvx + (b.vx[i] - rvx) * f;
                 b.vy[i] = rvy + (b.vy[i] - rvy) * f;
-                b.parent_cache_valid = false;
+                b.vz[i] = rvz + (b.vz[i] - rvz) * f;
+                physics::commit_user_edits(b);
                 self.orbit_buf_valid = false;
             }
             Edit::Rename(name) => {
@@ -218,8 +237,11 @@ impl SimState {
             }
             Edit::AddRing(n) => {
                 let mut rng = std::mem::replace(&mut b.rng, physics::XorShift::new(1));
-                physics::add_ring(b, i, n.clamp(5, 200), &mut rng);
+                let ring = physics::add_ring(b, i, n.clamp(5, 30), &mut rng);
                 b.rng = rng;
+                if !ring.is_empty() {
+                    physics::commit_user_edits(b); // signature unconfirmed
+                }
                 self.orbit_buf_valid = false;
             }
         }
@@ -258,7 +280,12 @@ impl SimState {
     }
 
     /// Trails, diagnostics, stellar-evolution options, pause-on-event.
-    pub(super) fn apply_display_settings(&mut self, act: &Actions, ui_state: &mut UiState, b: &mut Bodies) {
+    pub(super) fn apply_display_settings(
+        &mut self,
+        act: &Actions,
+        ui_state: &mut UiState,
+        b: &mut Bodies,
+    ) {
         if let Some(t) = act.trails {
             self.trail.cfg.enabled = t;
         }
@@ -316,15 +343,32 @@ impl SimState {
             physics::spawn_random_systems(&mut world, body_count, seed, systems);
             world
         });
-        self.spawn_job = Some(SpawnJob { handle, count, seed, systems });
+        self.spawn_job = Some(SpawnJob {
+            handle,
+            count,
+            seed,
+            systems,
+        });
     }
 
     /// Install a finished background spawn, if there is one.
-    pub(super) fn poll_spawn(&mut self, b: &mut Bodies, shared: &Shared, vp: [f32; 2], _ui_state: &mut UiState) {
-        if !self.spawn_job.as_ref().is_some_and(|j| j.handle.is_finished()) {
+    pub(super) fn poll_spawn(
+        &mut self,
+        b: &mut Bodies,
+        shared: &Shared,
+        vp: [f32; 2],
+        _ui_state: &mut UiState,
+    ) {
+        if !self
+            .spawn_job
+            .as_ref()
+            .is_some_and(|j| j.handle.is_finished())
+        {
             return;
         }
-        let Some(job) = self.spawn_job.take() else { return };
+        let Some(job) = self.spawn_job.take() else {
+            return;
+        };
         let Ok(world) = job.handle.join() else {
             self.queued_spawn = None;
             return;

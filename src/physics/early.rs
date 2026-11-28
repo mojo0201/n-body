@@ -234,15 +234,14 @@ pub fn evolve_early_scaled(b: &mut Bodies, relax_frac: f64) -> EarlyReport {
         }
     }
     for &p in &planets {
-        if let (Some(_), false) = (shift[p], lost[p]) {
-            if let Some(j) = sb.index_of_id(b.id[p]) {
+        if let (Some(_), false) = (shift[p], lost[p])
+            && let Some(j) = sb.index_of_id(b.id[p]) {
                 if let Some(h) = find_parent(&sb, j) {
                     let _ = h;
                 } else {
                     rep.ejected += 1;
                 }
             }
-        }
     }
     rep.merged = planets.iter().filter(|&&p| lost[p]).count();
     rep.packed = n_young;

@@ -1300,16 +1300,14 @@ fn resolve_planet_host(
             )),
         },
     }
-    if p.host.is_some() && !host.forced_p_type {
-        if let Some(limit) = s_type_limit_au(preset, host.slot) {
-            if p.a_au > limit {
+    if p.host.is_some() && !host.forced_p_type
+        && let Some(limit) = s_type_limit_au(preset, host.slot)
+            && p.a_au > limit {
                 warnings.push(format!(
                     "preset: {} (a = {:.3} AU) is beyond the S-type stability limit of {:.3} AU for its host",
                     p.name, p.a_au, limit
                 ));
             }
-        }
-    }
     host
 }
 
@@ -1472,24 +1470,22 @@ fn belt_centre(
     match belt_preset.host.as_deref() {
         None => (primary_centre, ctx.snow_line),
         Some("barycentre") | Some("barycenter") => {
-            if let (Some((lo, _)), Some(limit)) = (extent, p_type_limit_au(preset)) {
-                if lo < limit {
+            if let (Some((lo, _)), Some(limit)) = (extent, p_type_limit_au(preset))
+                && lo < limit {
                     warnings.push(format!(
                         "preset: circumbinary belt starts at {lo:.1} AU, inside the P-type limit of {limit:.1} AU"
                     ));
                 }
-            }
             (host_barycentre(b, star_idxs), ctx.snow_line)
         }
         Some(name) => match ctx.hosts.iter().find(|(n, _, _)| n == name) {
             Some(&(_, i, slot)) => {
-                if let (Some((_, hi)), Some(limit)) = (extent, s_type_limit_au(preset, slot)) {
-                    if hi > limit {
+                if let (Some((_, hi)), Some(limit)) = (extent, s_type_limit_au(preset, slot))
+                    && hi > limit {
                         warnings.push(format!(
                             "preset: belt reaches {hi:.1} AU, beyond the S-type limit of {limit:.1} AU for its host"
                         ));
                     }
-                }
                 (
                     (b.x[i], b.y[i], b.vx[i], b.vy[i], b.m[i]),
                     2.7 * luminosity_of(b, i).max(1e-6).sqrt(),

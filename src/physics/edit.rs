@@ -147,7 +147,11 @@ fn circularize_raw(b: &mut Bodies, i: usize) -> bool {
     if dz != 0.0 || dvz != 0.0 {
         // Inclined orbit: keep the orbital plane and sense of rotation. The
         // tangent is (h × r̂) / |h|, with h = r × v the orbit normal.
-        let (hx, hy, hz) = (dy * dvz - dz * dvy, dz * dvx - dx * dvz, dx * dvy - dy * dvx);
+        let (hx, hy, hz) = (
+            dy * dvz - dz * dvy,
+            dz * dvx - dx * dvz,
+            dx * dvy - dy * dvx,
+        );
         let hn = (hx * hx + hy * hy + hz * hz).sqrt();
         let (rx, ry, rz) = (dx / r, dy / r, dz / r);
         let (mut tx, mut ty, mut tz) = if hn > 1e-30 {
@@ -159,7 +163,11 @@ fn circularize_raw(b: &mut Bodies, i: usize) -> bool {
         } else {
             // Radial plunge: any tangent will do.
             let pn = (rx * rx + ry * ry).sqrt();
-            if pn > 1e-12 { (-ry / pn, rx / pn, 0.0) } else { (1.0, 0.0, 0.0) }
+            if pn > 1e-12 {
+                (-ry / pn, rx / pn, 0.0)
+            } else {
+                (1.0, 0.0, 0.0)
+            }
         };
         let tn = (tx * tx + ty * ty + tz * tz).sqrt().max(1e-30);
         tx /= tn;

@@ -755,11 +755,10 @@ pub(super) fn adiabatic_expand(b: &mut Bodies, i: usize, m_old: f64, m_new: f64)
         if k == i || b.dead[k] || delta[k].is_some() {
             continue;
         }
-        if let Some(p) = parents[k] {
-            if p != i {
+        if let Some(p) = parents[k]
+            && p != i {
                 ride[k] = delta[p];
             }
-        }
     }
 
     for k in 0..n {

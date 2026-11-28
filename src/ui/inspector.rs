@@ -379,8 +379,8 @@ pub(super) fn state_rows(ui: &mut egui::Ui, si: bool, b: &Bodies, i: usize, pare
     if b.spin[i] != 0.0 {
         kv(ui, "spin ang. momentum", format!("{:.3e}", b.spin[i]));
     }
-    if let Some(prim) = ph::primary_index(b) {
-        if prim != i && parent != Some(prim) {
+    if let Some(prim) = ph::primary_index(b)
+        && prim != i && parent != Some(prim) {
             let dx = b.x[i] - b.x[prim];
             let dy = b.y[i] - b.y[prim];
             kv(
@@ -389,7 +389,6 @@ pub(super) fn state_rows(ui: &mut egui::Ui, si: bool, b: &Bodies, i: usize, pare
                 fmt_len((dx * dx + dy * dy).sqrt(), si),
             );
         }
-    }
     let heavier = (0..b.len()).filter(|&k| b.m[k] > m).count();
     kv(ui, "mass rank", format!("#{} of {}", heavier + 1, b.len()));
     // Collision immunity: a short post-collision grace period during which

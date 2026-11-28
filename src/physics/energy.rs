@@ -192,11 +192,10 @@ pub(super) fn mark_energy(b: &mut Bodies) {
 /// in `energy_drift_pct` so the reported drift reflects only the
 /// integrator, not deliberate bookkeeping adjustments.
 pub(super) fn settle_energy(b: &mut Bodies) {
-    if let Some(e0) = b.e_pre.take() {
-        if let Some(e1) = total_energy(b) {
+    if let Some(e0) = b.e_pre.take()
+        && let Some(e1) = total_energy(b) {
             b.stats.energy_offset += e1 - e0;
         }
-    }
 }
 
 /// Re-baseline the energy tracker: the current energy becomes the new
