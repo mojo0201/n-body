@@ -93,7 +93,15 @@ pub(super) fn force_direct_range(
     let (mut sx, mut sy, mut sz) = (0.0, 0.0, 0.0);
     let mut s_max = 0.0f64;
     let mut w_max = 0.0f64;
-    for k in 0..xs.len().min(ys.len()).min(zs.len()).min(ms.len()).min(vxs.len()).min(vys.len()).min(vzs.len()) {
+    for k in 0..xs
+        .len()
+        .min(ys.len())
+        .min(zs.len())
+        .min(ms.len())
+        .min(vxs.len())
+        .min(vys.len())
+        .min(vzs.len())
+    {
         let mj = ms[k];
         let dx = xs[k] - xi;
         let dy = ys[k] - yi;
@@ -525,32 +533,49 @@ pub(super) fn account_gw_loss(b: &mut Bodies, dt: f64) {
     let c = c_sim();
     let inv_c2 = 1.0 / (c * c);
     let inv_c5 = inv_c2 * inv_c2 / c;
-    let mut power = 0.0;
-    for i in 0..n {
-        if b.dead[i] || !is_host_kind(b.kind[i]) {
-            continue;
-        }
+    let bb: &Bodies = b;
+    // Power radiated in the pairs of one host. Same pair set and the same
+    // distance cutoff as `pn_pair`, so the energy removed here is the energy
+    // the drag actually removed.
+    let host_power = |i: usize| -> f64 {
+        let mut power = 0.0;
         for j in 0..n {
-            if j == i || b.dead[j] || (is_host_kind(b.kind[j]) && j < i) {
+            if j == i || bb.dead[j] || (is_host_kind(bb.kind[j]) && j < i) {
                 continue;
             }
-            let rvx = b.vx[i] - b.vx[j];
-            let rvy = b.vy[i] - b.vy[j];
-            let rvz = b.vz[i] - b.vz[j];
+            let rvx = bb.vx[i] - bb.vx[j];
+            let rvy = bb.vy[i] - bb.vy[j];
+            let rvz = bb.vz[i] - bb.vz[j];
             let rel_v_sq = rvx * rvx + rvy * rvy + rvz * rvz;
             if rel_v_sq * inv_c2 <= GW_REL_V2_MIN {
                 continue;
             }
-            let dx = b.x[i] - b.x[j];
-            let dy = b.y[i] - b.y[j];
-            let dz = b.z[i] - b.z[j];
+            let dx = bb.x[i] - bb.x[j];
+            let dy = bb.y[i] - bb.y[j];
+            let dz = bb.z[i] - bb.z[j];
             let r2 = dx * dx + dy * dy + dz * dz + SOFT2;
-            let mi = b.m[i];
-            let mj = b.m[j];
+            let mi = bb.m[i];
+            let mj = bb.m[j];
+            let cut = G * (mi + mj) * inv_c2 * (1.0 / PN_COUPLING_MIN);
+            if r2 > cut * cut {
+                continue;
+            }
             let k = (32.0 / 5.0) * G * G * G * mi * mi * mj * mj * inv_c5 / (r2 * r2);
             power += k * rel_v_sq;
         }
-    }
+        power
+    };
+    let hosts: Vec<usize> = (0..n)
+        .filter(|&i| !bb.dead[i] && is_host_kind(bb.kind[i]))
+        .collect();
+    // One partial per host, summed in host order: the total does not depend
+    // on the thread count.
+    let partials: Vec<f64> = if n >= PAR_DIRECT_MIN && hosts.len() > 1 {
+        hosts.par_iter().map(|&i| host_power(i)).collect()
+    } else {
+        hosts.iter().map(|&i| host_power(i)).collect()
+    };
+    let power: f64 = partials.iter().sum();
     b.stats.energy_offset -= power * dt;
 }
 

@@ -29,8 +29,8 @@ use std::env;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use nbody_rust::physics::{self, Bodies, DT};
 use nbody_rust::Preset;
+use nbody_rust::physics::{self, Bodies, DT};
 
 const USAGE: &str = "\
 headless physics benchmark — no window, no GPU, no UI
@@ -43,6 +43,7 @@ OPTIONS:
     --seed S        RNG seed, base62, 1-6 chars of 0-9a-zA-Z (default 00000G)
     --secs T        wall-clock seconds to run (default 20)
     --speed X       sim speed multiplier (default 1.0)
+    --systems K     number of systems to spawn (default 1)
     --solar         use Solar System preset
     --random        use Random preset (default)
     --quiet         suppress per-second progress lines
@@ -63,6 +64,7 @@ EXAMPLES:
 ";
 
 struct Args {
+    systems: usize,
     n: usize,
     seed: u128,
     secs: f64,
@@ -78,6 +80,7 @@ struct Args {
 impl Args {
     fn parse() -> Result<Self, String> {
         let mut out = Args {
+            systems: 1,
             n: 1000,
             seed: 42,
             secs: 20.0,
@@ -124,6 +127,13 @@ impl Args {
                             .map_err(|e| format!("--min-ratio: {}", e))?,
                     );
                 }
+                "--systems" => {
+                    out.systems = args
+                        .next()
+                        .ok_or("--systems needs a value")?
+                        .parse()
+                        .map_err(|e| format!("--systems: {}", e))?;
+                }
                 "--solar" => out.preset = Preset::SolarSystem,
                 "--random" => out.preset = Preset::Random,
                 "--quiet" => out.quiet = true,
@@ -167,10 +177,10 @@ fn main() -> ExitCode {
     let mut b = Bodies::with_capacity(0);
     match args.preset {
         Preset::Random => {
-            let _ = physics::spawn_random_systems(&mut b, args.n, args.seed, 1);
+            let _ = physics::spawn_random_systems(&mut b, args.n, args.seed, args.systems);
         }
         Preset::SolarSystem => {
-            physics::spawn_solar_systems(&mut b, 1);
+            physics::spawn_solar_systems(&mut b, args.systems);
         }
     }
     let n0 = b.len();
@@ -207,7 +217,15 @@ fn main() -> ExitCode {
                 // filters on final only keeps the summary.
                 println!(
                     "{{\"final\":false,\"n\":{},\"n0\":{},\"seed\":\"{}\",\"speed\":{:.3},\"secs\":{:.3},\"steps\":{},\"steps_per_sec\":{:.2},\"realtime_ratio\":{:.4},\"avg_advance_us\":{:.2},\"max_rung\":{},\"last_nsub\":{},\"merges\":{},\"impacts\":{},\"tidal\":{},\"escaped\":{}}}",
-                    b.len(), n0, physics::seed_to_base62(args.seed), args.speed, el, steps, sps, ratio, avg_us,
+                    b.len(),
+                    n0,
+                    physics::seed_to_base62(args.seed),
+                    args.speed,
+                    el,
+                    steps,
+                    sps,
+                    ratio,
+                    avg_us,
                     b.stats.max_rung,
                     b.stats.last_nsub,
                     b.stats.merges,
@@ -238,20 +256,37 @@ fn main() -> ExitCode {
     if args.json {
         println!(
             "{{\"final\":true,\"n\":{},\"n0\":{},\"seed\":\"{}\",\"speed\":{:.3},\"secs\":{:.3},\"steps\":{},\"steps_per_sec\":{:.2},\"realtime_ratio\":{:.4},\"avg_advance_us\":{:.2}}}",
-            b.len(), n0, physics::seed_to_base62(args.seed), args.speed, el, steps, sps, ratio, avg_us
+            b.len(),
+            n0,
+            physics::seed_to_base62(args.seed),
+            args.speed,
+            el,
+            steps,
+            sps,
+            ratio,
+            avg_us
         );
     } else {
         println!(
             "[summary] n={} (from {}) seed={} speed={:.2} secs={:.1} steps={} steps/sec={:.1} ratio={:.3} avg={:.1}µs",
-            b.len(), n0, physics::seed_to_base62(args.seed), args.speed, el, steps, sps, ratio, avg_us
+            b.len(),
+            n0,
+            physics::seed_to_base62(args.seed),
+            args.speed,
+            el,
+            steps,
+            sps,
+            ratio,
+            avg_us
         );
     }
 
     // --- CI gate ---
     if let Some(min) = args.min_ratio
-        && ratio < min {
-            eprintln!("FAIL: realtime_ratio {:.3} < threshold {:.3}", ratio, min);
-            return ExitCode::from(1);
-        }
+        && ratio < min
+    {
+        eprintln!("FAIL: realtime_ratio {:.3} < threshold {:.3}", ratio, min);
+        return ExitCode::from(1);
+    }
     ExitCode::SUCCESS
 }
