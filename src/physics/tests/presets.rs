@@ -599,10 +599,11 @@ fn preset_is_dwarf_validated() {
     assert_eq!(b.kind[light], BodyKind::DwarfPlanet);
     assert_eq!(warnings.len(), 1, "warnings {:?}", warnings);
     assert!(warnings[0].contains("heavy"));
-    assert!(b
-        .events
-        .iter()
-        .any(|e| matches!(e.kind, EventKind::User) && e.text.contains("heavy")));
+    assert!(
+        b.events
+            .iter()
+            .any(|e| matches!(e.kind, EventKind::User) && e.text.contains("heavy"))
+    );
 }
 
 #[test]
@@ -1044,7 +1045,10 @@ fn belt_spec_solar_planets_are_solar_type() {
         "scattered tail last"
     );
     let mass: f64 = outer.populations.iter().map(|p| p.mass_frac).sum();
-    assert!((mass - 0.9).abs() < 1e-9, "mass fractions must sum to 0.9, got {mass}");
+    assert!(
+        (mass - 0.9).abs() < 1e-9,
+        "mass fractions must sum to 0.9, got {mass}"
+    );
     assert!(!spec.trojans.is_empty(), "Solar analogue missing Trojans");
     assert!(
         !spec.gaps.is_empty(),
@@ -1352,3 +1356,9 @@ fn preset_hot_jupiter_spawns_locked() {
     );
 }
 
+#[test]
+fn spawn_solar_systems_respects_max_bodies() {
+    let mut b = Bodies::with_capacity(0);
+    spawn_solar_systems(&mut b, MAX_SOLAR_SYSTEMS);
+    assert!(b.len() <= MAX_BODIES, "spawned {} bodies", b.len());
+}

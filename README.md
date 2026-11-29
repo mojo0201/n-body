@@ -195,8 +195,10 @@ checkbox switches the boosts on, which is what you want for a demo.
 | Planets with orbit lines (`ORBIT_MAX_BODIES`) | 4 000 (debris: 256 rings) |
 | Trail points / vertices | 4 000 / 100 000 |
 
-`Bodies::push` refuses to grow past `MAX_BODIES`, and the UI warns when a spawn
-request would be clamped to fit.
+`Bodies::push` does not check `MAX_BODIES` itself. Every caller that adds bodies
+does: collisions, the spawners (random and Solar System clusters clamp the system
+count), user edits, and the check on load. The UI warns when a random spawn request
+would be clamped to fit.
 
 ## Building and testing
 

@@ -608,7 +608,7 @@ pub(super) fn account_gw_loss(b: &mut Bodies, dt: f64) {
 /// renderable resolution.
 /// Pairs with G(m_i+m_j)/(c² r) below this get no post-Newtonian terms. About
 /// 100 AU from a Sun-mass star; Mercury's coupling is ~2.5e-8, Neptune's ~3e-10.
-const PN_COUPLING_MIN: f64 = 1.0e-10;
+pub(super) const PN_COUPLING_MIN: f64 = 1.0e-10;
 
 /// Post-Newtonian terms for the pair (host `i`, body `j`), applied to whichever
 /// of the two is in `on_i` / `on_j`. Far pairs, and pairs whose relative speed is

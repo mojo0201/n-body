@@ -692,7 +692,12 @@ fn am_pn_active_subset_cached_matches_fresh() {
     for i in 0..b.len() {
         let denom = cached[i].abs().max(b.ax[i].abs()).max(1e-300);
         let rel = (b.ax[i] - cached[i]).abs() / denom;
-        assert!(rel < 1e-9, "body {i}: cached {:.15e} vs fresh {:.15e}", cached[i], b.ax[i]);
+        assert!(
+            rel < 1e-9,
+            "body {i}: cached {:.15e} vs fresh {:.15e}",
+            cached[i],
+            b.ax[i]
+        );
     }
 }
 
@@ -788,25 +793,53 @@ fn am_fx_scratch_buffers_are_reused() {
     compute_accel(&mut b);
     let (out_ptr, out_cap) = (b.fx_out.as_ptr(), b.fx_out.capacity());
     let (all_ptr, all_cap) = (b.fx_all.as_ptr(), b.fx_all.capacity());
-    assert_eq!(b.fx_out.len(), b.len(), "result buffer should cover the population");
-    assert_eq!(b.fx_all.len(), b.len(), "identity list should cover the population");
+    assert_eq!(
+        b.fx_out.len(),
+        b.len(),
+        "result buffer should cover the population"
+    );
+    assert_eq!(
+        b.fx_all.len(),
+        b.len(),
+        "identity list should cover the population"
+    );
     compute_accel(&mut b);
     assert_eq!(b.fx_out.as_ptr(), out_ptr, "result buffer reallocated");
-    assert_eq!(b.fx_out.capacity(), out_cap, "result buffer capacity changed");
+    assert_eq!(
+        b.fx_out.capacity(),
+        out_cap,
+        "result buffer capacity changed"
+    );
     assert_eq!(b.fx_all.as_ptr(), all_ptr, "identity list reallocated");
-    assert_eq!(b.fx_all.capacity(), all_cap, "identity list capacity changed");
+    assert_eq!(
+        b.fx_all.capacity(),
+        all_cap,
+        "identity list capacity changed"
+    );
 
     // Below PAR_DIRECT_MIN: exercises `fx_s_max` / `fx_w_max`.
     let mut s = solar_disc(40, 5);
     compute_accel(&mut s);
     let (sm_ptr, sm_cap) = (s.fx_s_max.as_ptr(), s.fx_s_max.capacity());
     let (wm_ptr, wm_cap) = (s.fx_w_max.as_ptr(), s.fx_w_max.capacity());
-    assert_eq!(s.fx_s_max.len(), s.len(), "limiter maxima should cover the population");
+    assert_eq!(
+        s.fx_s_max.len(),
+        s.len(),
+        "limiter maxima should cover the population"
+    );
     compute_accel(&mut s);
     assert_eq!(s.fx_s_max.as_ptr(), sm_ptr, "limiter maxima reallocated");
-    assert_eq!(s.fx_s_max.capacity(), sm_cap, "limiter maxima capacity changed");
+    assert_eq!(
+        s.fx_s_max.capacity(),
+        sm_cap,
+        "limiter maxima capacity changed"
+    );
     assert_eq!(s.fx_w_max.as_ptr(), wm_ptr, "shear maxima reallocated");
-    assert_eq!(s.fx_w_max.capacity(), wm_cap, "shear maxima capacity changed");
+    assert_eq!(
+        s.fx_w_max.capacity(),
+        wm_cap,
+        "shear maxima capacity changed"
+    );
 }
 
 /// `Bodies::copy_from` (used by the history ring and the replay cache) must
@@ -868,8 +901,54 @@ fn am_copy_from_matches_clone() {
     // Derived caches are dropped: the copy starts cold and rebuilds on demand.
     assert!(!dst.pn_valid, "PN order cache must not be inherited");
     assert!(dst.pn_order.is_empty(), "PN order cache must be empty");
-    assert!(!dst.parent_cache_valid, "parent cache must not be inherited");
+    assert!(
+        !dst.parent_cache_valid,
+        "parent cache must not be inherited"
+    );
     assert!(dst.parent_cache.is_empty(), "parent cache must be empty");
     assert!(dst.fx_all.is_empty(), "identity scratch must be empty");
     assert!(dst.fx_out.is_empty(), "result scratch must be empty");
+}
+
+#[test]
+fn account_gw_loss_matches_full_scan() {
+    let mut b = Bodies::with_capacity(4000);
+    spawn_random_systems(&mut b, 60, 11, 4);
+    for _ in 0..20 {
+        advance(&mut b, DT);
+    }
+    let n = b.len();
+    let c = c_sim();
+    let (inv_c2, inv_c5) = (1.0 / (c * c), 1.0 / (c * c) / (c * c) / c);
+    let mut brute = 0.0;
+    for i in 0..n {
+        if b.dead[i] || !is_host_kind(b.kind[i]) {
+            continue;
+        }
+        for j in 0..n {
+            if j == i || b.dead[j] || (is_host_kind(b.kind[j]) && j < i) {
+                continue;
+            }
+            let (rvx, rvy, rvz) = (b.vx[i] - b.vx[j], b.vy[i] - b.vy[j], b.vz[i] - b.vz[j]);
+            let v2 = rvx * rvx + rvy * rvy + rvz * rvz;
+            if v2 * inv_c2 <= GW_REL_V2_MIN {
+                continue;
+            }
+            let (dx, dy, dz) = (b.x[i] - b.x[j], b.y[i] - b.y[j], b.z[i] - b.z[j]);
+            let r2 = dx * dx + dy * dy + dz * dz + SOFT2;
+            let (mi, mj) = (b.m[i], b.m[j]);
+            let cut = G * (mi + mj) * inv_c2 * (1.0 / PN_COUPLING_MIN);
+            if r2 > cut * cut {
+                continue;
+            }
+            brute += (32.0 / 5.0) * G * G * G * mi * mi * mj * mj * inv_c5 / (r2 * r2) * v2;
+        }
+    }
+    let before = b.stats.energy_offset;
+    account_gw_loss(&mut b, 1.0);
+    let got = before - b.stats.energy_offset;
+    assert!(
+        (got - brute).abs() <= 1e-9 * brute.abs().max(1e-300),
+        "got {got}, brute {brute}"
+    );
 }

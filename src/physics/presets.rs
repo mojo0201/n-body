@@ -181,7 +181,11 @@ pub(super) fn belt_spec_for(
     }
 
     let arch = PlanetSummary::of(planets, snow_line_au);
-    let window = RadialWindow { lo_au: a_lo_au, hi_au: a_hi_au, snow_line_au };
+    let window = RadialWindow {
+        lo_au: a_lo_au,
+        hi_au: a_hi_au,
+        snow_line_au,
+    };
 
     // Every archetype starts from a baseline "Solar-like" belt mass. The
     // branches scale that up or down to reflect how much the architecture
@@ -275,7 +279,13 @@ impl PlanetSummary {
 type StarProps = (f64, f64, f64);
 
 /// An outer belt modelled as one cold classical population.
-fn single_cold_belt(a_lo: f64, a_hi: f64, e_sigma: f64, m_min: f64, m_max: f64) -> Option<OuterBelt> {
+fn single_cold_belt(
+    a_lo: f64,
+    a_hi: f64,
+    e_sigma: f64,
+    m_min: f64,
+    m_max: f64,
+) -> Option<OuterBelt> {
     Some(OuterBelt {
         populations: vec![OuterPopulation {
             kind: BodyOrigin::KuiperCold,
@@ -403,7 +413,11 @@ fn add_trojans_and_gaps(spec: &mut BeltSpec, giants: &[(f64, f64)]) -> f64 {
     };
     let m_jup = gm / JUPITER_MASS;
     let frac = (0.08 * m_jup.powf(1.5)).clamp(0.005, 0.10);
-    spec.trojans.push(Trojan { giant_a_au: ga, leading_frac: 0.5, mass_frac: frac });
+    spec.trojans.push(Trojan {
+        giant_a_au: ga,
+        leading_frac: 0.5,
+        mass_frac: frac,
+    });
     // `kirkwood_gaps` assumes a Jupiter-mass giant; width ~ mu^(2/7).
     let gap_scale = m_jup.powf(2.0 / 7.0);
     spec.gaps.extend(kirkwood_gaps(ga).into_iter().map(|g| Gap {
@@ -419,8 +433,14 @@ fn add_trojans_and_gaps(spec: &mut BeltSpec, giants: &[(f64, f64)]) -> f64 {
 /// their share first and the inner belt gets the remainder, so a Jupiter
 /// analogue spawns the belt plus an 8% Trojan cloud without over-spending
 /// the calibrated total.
-fn main_asteroid_belt(arch: &PlanetSummary, win: &RadialWindow, trojan_frac: f64) -> Option<InnerBelt> {
-    let lo = (arch.a_compact * 1.2).max(win.snow_line_au * 0.7).max(win.lo_au);
+fn main_asteroid_belt(
+    arch: &PlanetSummary,
+    win: &RadialWindow,
+    trojan_frac: f64,
+) -> Option<InnerBelt> {
+    let lo = (arch.a_compact * 1.2)
+        .max(win.snow_line_au * 0.7)
+        .max(win.lo_au);
     let hi = (arch.a_giant_inner * 0.6).min(win.hi_au);
     if hi <= lo {
         return None;
@@ -456,7 +476,13 @@ fn classical_kuiper_belt(arch: &PlanetSummary, win: &RadialWindow) -> Option<Out
     let a_21 = arch.a_ice * 2.0f64.powf(2.0 / 3.0);
     let res_ok = arch.a_ice > 0.0 && a_32 >= lo && a_21 <= hi;
     let (r_kind, lo1, hi1, lo2, hi2) = if res_ok {
-        (BodyOrigin::KuiperResonant, a_32 * 0.98, a_32 * 1.02, a_21 * 0.98, a_21 * 1.02)
+        (
+            BodyOrigin::KuiperResonant,
+            a_32 * 0.98,
+            a_32 * 1.02,
+            a_21 * 0.98,
+            a_21 * 1.02,
+        )
     } else {
         (BodyOrigin::KuiperHot, lo, hi, lo, hi)
     };
@@ -474,14 +500,28 @@ fn classical_kuiper_belt(arch: &PlanetSummary, win: &RadialWindow) -> Option<Out
     Some(OuterBelt {
         populations: vec![
             // Cold classicals: tight eccentricities, inner 40% of the belt.
-            pop(BodyOrigin::KuiperCold, lo, lo + span * 0.4, 0.40, 0.03, None),
+            pop(
+                BodyOrigin::KuiperCold,
+                lo,
+                lo + span * 0.4,
+                0.40,
+                0.03,
+                None,
+            ),
             // Hot classicals: wider eccentricities, full span.
             pop(BodyOrigin::KuiperHot, lo, hi, 0.30, 0.15, None),
             // Resonant objects (Plutinos etc.).
             pop(r_kind, lo1, hi1, 0.07, 0.10, None),
             pop(r_kind, lo2, hi2, 0.03, 0.10, None),
             // Scattered: pericentre tied to the outer giant.
-            pop(BodyOrigin::KuiperScattered, lo, hi, 0.10, 0.30, Some(arch.a_giant_outer)),
+            pop(
+                BodyOrigin::KuiperScattered,
+                lo,
+                hi,
+                0.10,
+                0.30,
+                Some(arch.a_giant_outer),
+            ),
         ],
     })
 }
@@ -1063,15 +1103,20 @@ pub fn solar_system_preset() -> SystemPreset {
 /// UI keystroke.
 pub fn load_presets() -> &'static [(String, SystemPreset)] {
     static LIB: OnceLock<Vec<(String, SystemPreset)>> = OnceLock::new();
-    LIB.get_or_init(|| PRESET_SOURCES.iter().map(|(name, json)| parse_preset(name, json)).collect())
+    LIB.get_or_init(|| {
+        PRESET_SOURCES
+            .iter()
+            .map(|(name, json)| parse_preset(name, json))
+            .collect()
+    })
 }
 
 /// Every preset is guaranteed to parse: the JSON is embedded at build time, so
 /// a parse error here is a build regression, not a runtime condition. The
 /// panic message names the offending slug.
 fn parse_preset(name: &str, json: &str) -> (String, SystemPreset) {
-    let preset: SystemPreset = serde_json::from_str(json)
-        .unwrap_or_else(|e| panic!("failed to parse preset {name}: {e}"));
+    let preset: SystemPreset =
+        serde_json::from_str(json).unwrap_or_else(|e| panic!("failed to parse preset {name}: {e}"));
     if let Some(bp) = &preset.belts {
         let _ = bp.to_spec(); // panics on an unknown belt kind
     }
@@ -1285,7 +1330,11 @@ fn resolve_planet_host(
     p: &PlanetPreset,
     warnings: &mut Vec<String>,
 ) -> ResolvedHost {
-    let mut host = ResolvedHost { index: ctx.star, slot: None, forced_p_type: false };
+    let mut host = ResolvedHost {
+        index: ctx.star,
+        slot: None,
+        forced_p_type: false,
+    };
     match p.host.as_deref() {
         None => {}
         Some("barycentre") | Some("barycenter") => host.forced_p_type = true,
@@ -1300,14 +1349,16 @@ fn resolve_planet_host(
             )),
         },
     }
-    if p.host.is_some() && !host.forced_p_type
+    if p.host.is_some()
+        && !host.forced_p_type
         && let Some(limit) = s_type_limit_au(preset, host.slot)
-            && p.a_au > limit {
-                warnings.push(format!(
+        && p.a_au > limit
+    {
+        warnings.push(format!(
                     "preset: {} (a = {:.3} AU) is beyond the S-type stability limit of {:.3} AU for its host",
                     p.name, p.a_au, limit
                 ));
-            }
+    }
     host
 }
 
@@ -1368,7 +1419,9 @@ fn place_preset_planet(
     b.origin[idx] = origin;
     b.class[idx] = planet_class(p.m_earth, origin, p.a_au, planet_snow_line);
     let cls = b.class[idx];
-    let rho = p.density_gcc.unwrap_or_else(|| draw_density(&mut b.rng, cls));
+    let rho = p
+        .density_gcc
+        .unwrap_or_else(|| draw_density(&mut b.rng, cls));
     b.bulk_density[idx] = rho;
     b.r[idx] = b.radius_now(idx);
 
@@ -1412,7 +1465,16 @@ fn place_preset_moons(
             orbit_normal(b, planet, host_state)
         };
         let tilt = (moon.inc_deg.to_radians(), moon.node_deg.to_radians());
-        let mi = push_orbit_group(b, &group, moon.a_au, moon.e, moon.m_earth, mangle, normal, tilt);
+        let mi = push_orbit_group(
+            b,
+            &group,
+            moon.a_au,
+            moon.e,
+            moon.m_earth,
+            mangle,
+            normal,
+            tilt,
+        );
         group.push(mi);
         b.name[mi] = Some(moon.name.clone());
         if moon.is_dwarf {
@@ -1471,21 +1533,23 @@ fn belt_centre(
         None => (primary_centre, ctx.snow_line),
         Some("barycentre") | Some("barycenter") => {
             if let (Some((lo, _)), Some(limit)) = (extent, p_type_limit_au(preset))
-                && lo < limit {
-                    warnings.push(format!(
+                && lo < limit
+            {
+                warnings.push(format!(
                         "preset: circumbinary belt starts at {lo:.1} AU, inside the P-type limit of {limit:.1} AU"
                     ));
-                }
+            }
             (host_barycentre(b, star_idxs), ctx.snow_line)
         }
         Some(name) => match ctx.hosts.iter().find(|(n, _, _)| n == name) {
             Some(&(_, i, slot)) => {
                 if let (Some((_, hi)), Some(limit)) = (extent, s_type_limit_au(preset, slot))
-                    && hi > limit {
-                        warnings.push(format!(
+                    && hi > limit
+                {
+                    warnings.push(format!(
                             "preset: belt reaches {hi:.1} AU, beyond the S-type limit of {limit:.1} AU for its host"
                         ));
-                    }
+                }
                 (
                     (b.x[i], b.y[i], b.vx[i], b.vy[i], b.m[i]),
                     2.7 * luminosity_of(b, i).max(1e-6).sqrt(),
@@ -1737,7 +1801,7 @@ pub fn spawn_solar_systems(b: &mut Bodies, count: usize) {
 /// O(n²) acceleration passes that are immediately discarded; the combined
 /// system is finalised exactly once at the end instead.
 pub(super) fn spawn_solar_systems_impl(b: &mut Bodies, count: usize) -> (f64, Vec<(usize, usize)>) {
-    let n = count.clamp(1, MAX_SOLAR_SYSTEMS);
+    let count = count.clamp(1, MAX_SOLAR_SYSTEMS);
     let preset = solar_system_preset();
 
     // Capacity must cover the full body count (star + planets + moons +
@@ -1751,6 +1815,8 @@ pub(super) fn spawn_solar_systems_impl(b: &mut Bodies, count: usize) -> (f64, Ve
         .map(|bp| bp.belt_budget.unwrap_or(PRESET_BELT_BUDGET))
         .unwrap_or(0);
     let per_system = 1 + preset.planets.len() + n_moons + belt_capacity;
+    // Never build more than the engine can hold (243 systems at 1052 bodies).
+    let n = count.min((MAX_BODIES / per_system.max(1)).max(1));
     *b = Bodies::with_capacity(per_system * n + 16);
     b.metallicity = preset.star.metallicity;
 
@@ -1781,7 +1847,10 @@ pub(super) fn spawn_solar_systems_impl(b: &mut Bodies, count: usize) -> (f64, Ve
     // Several systems: each copy gets its own random orientation.
     if n > 1 {
         for (k, temp) in temps.iter_mut().enumerate() {
-            orient_system(temp, 0x50_1A2 ^ (k as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            orient_system(
+                temp,
+                0x50_1A2 ^ (k as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15),
+            );
         }
     }
     for (k, temp) in temps.iter().enumerate() {
