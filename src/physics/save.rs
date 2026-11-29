@@ -180,6 +180,16 @@ pub struct AppSave {
     pub show_orbits: bool,
     pub show_debris_orbits: bool,
     pub aging_mult: f64,
+    /// Process-wide switches (version 2+). `None` in older saves: the
+    /// current settings are left as they are.
+    #[serde(default)]
+    pub physical_mode: Option<bool>,
+    #[serde(default)]
+    pub gas_disk: Option<bool>,
+    #[serde(default)]
+    pub early_evolution: Option<bool>,
+    #[serde(default)]
+    pub inclination_scale: Option<f64>,
 }
 
 // ---------------------------------------------------------------------------
@@ -264,11 +274,7 @@ fn need_finite(what: &str, vals: &[f64]) -> Result<(), String> {
 }
 
 fn finite_or(v: f64, fallback: f64) -> f64 {
-    if v.is_finite() {
-        v
-    } else {
-        fallback
-    }
+    if v.is_finite() { v } else { fallback }
 }
 
 /// Copy the full simulation state into a `SaveFile`.
@@ -276,12 +282,23 @@ fn finite_or(v: f64, fallback: f64) -> f64 {
 /// Reads only. Fails if a body holds a NaN or infinity in a field that JSON
 /// cannot store; the error names the body, so the user can find the cause.
 pub fn capture_save(b: &Bodies, app: AppSave) -> Result<SaveFile, String> {
+    let mut app = app;
+    app.physical_mode = Some(physical_mode());
+    app.gas_disk = Some(gas_disk());
+    app.early_evolution = Some(early_evolution());
+    app.inclination_scale = Some(inclination_scale());
     let (bodies, remap) = capture_bodies(b)?;
     let dust = capture_dust(b, &remap)?;
     let events = capture_events(b);
     need_finite(
         "the simulation",
-        &[b.time, b.metallicity, b.evolution_rate, b.stats.energy0, b.stats.energy_offset],
+        &[
+            b.time,
+            b.metallicity,
+            b.evolution_rate,
+            b.stats.energy0,
+            b.stats.energy_offset,
+        ],
     )?;
     Ok(SaveFile {
         format: SAVE_FORMAT.to_string(),
@@ -374,8 +391,17 @@ fn capture_dust(b: &Bodies, remap: &[usize]) -> Result<Vec<DustSave>, String> {
             _ => continue, // The primary is gone: the field has no anchor.
         };
         need_finite("a dust field", &[f.extent_gm])?;
-        let grains = f.grains.iter().map(capture_grain).collect::<Result<Vec<_>, _>>()?;
-        dust.push(DustSave { primary, extent_gm: f.extent_gm, version: f.version, grains });
+        let grains = f
+            .grains
+            .iter()
+            .map(capture_grain)
+            .collect::<Result<Vec<_>, _>>()?;
+        dust.push(DustSave {
+            primary,
+            extent_gm: f.extent_gm,
+            version: f.version,
+            grains,
+        });
     }
     Ok(dust)
 }
@@ -383,8 +409,14 @@ fn capture_dust(b: &Bodies, remap: &[usize]) -> Result<Vec<DustSave>, String> {
 /// One grain as `x y vx vy mass size ttl z vz`; an infinite lifetime becomes `f64::MAX`.
 fn capture_grain(g: &Grain) -> Result<Vec<f64>, String> {
     need_finite("a dust grain", &[g.x, g.y, g.vx, g.vy, g.mass, g.size_um])?;
-    let ttl = if g.ttl.is_finite() { g.ttl as f64 } else { f64::MAX };
-    Ok(vec![g.x, g.y, g.vx, g.vy, g.mass, g.size_um, ttl, g.z, g.vz])
+    let ttl = if g.ttl.is_finite() {
+        g.ttl as f64
+    } else {
+        f64::MAX
+    };
+    Ok(vec![
+        g.x, g.y, g.vx, g.vy, g.mass, g.size_um, ttl, g.z, g.vz,
+    ])
 }
 
 fn capture_events(b: &Bodies) -> Vec<EventSave> {
@@ -432,10 +464,23 @@ pub fn restore_save(b: &mut Bodies, f: &SaveFile) -> Result<(), String> {
     restore_dust(&mut nb, s)?;
     nb.parent_cache_valid = false;
     compute_accel(&mut nb);
+    // Everything validated: only now touch the process-wide switches.
+    let a = &f.app;
+    if let Some(v) = a.physical_mode {
+        set_physical_mode(v);
+    }
+    if let Some(v) = a.gas_disk {
+        set_gas_disk(v);
+    }
+    if let Some(v) = a.early_evolution {
+        set_early_evolution(v);
+    }
+    if let Some(v) = a.inclination_scale.filter(|v| v.is_finite()) {
+        set_inclination_scale(v);
+    }
     *b = nb;
     Ok(())
 }
-
 /// Reject files that are not saves, are too new, or are empty or too large.
 fn check_save_header(f: &SaveFile) -> Result<(), String> {
     if f.format != SAVE_FORMAT {
@@ -454,7 +499,12 @@ fn check_save_header(f: &SaveFile) -> Result<(), String> {
     check_body_count(s.bodies.len())?;
     need_finite(
         "the simulation",
-        &[s.time, s.metallicity, s.stats.energy0, s.stats.energy_offset],
+        &[
+            s.time,
+            s.metallicity,
+            s.stats.energy0,
+            s.stats.energy_offset,
+        ],
     )
 }
 
@@ -537,7 +587,9 @@ fn restore_body(nb: &mut Bodies, bs: &BodySave) -> Result<(), String> {
 fn restore_sim_settings(nb: &mut Bodies, s: &SimSave) {
     nb.time = s.time;
     nb.metallicity = s.metallicity;
-    nb.rng = XorShift { s: s.rng_state.max(1) };
+    nb.rng = XorShift {
+        s: s.rng_state.max(1),
+    };
     nb.sn_kicks = s.sn_kicks;
     nb.mass_transfer = s.mass_transfer;
     nb.evolution_rate = if s.evolution_rate.is_finite() && s.evolution_rate > 0.0 {
@@ -586,7 +638,11 @@ fn restore_dust(nb: &mut Bodies, s: &SimSave) -> Result<(), String> {
             return Err("a dust field points to a body that is not in the save".to_string());
         }
         need_finite("a dust field", &[d.extent_gm])?;
-        let grains = d.grains.iter().map(|g| restore_grain(g)).collect::<Result<Vec<_>, _>>()?;
+        let grains = d
+            .grains
+            .iter()
+            .map(|g| restore_grain(g))
+            .collect::<Result<Vec<_>, _>>()?;
         nb.dust_fields.push(DustField {
             primary: d.primary,
             extent_gm: d.extent_gm,
@@ -604,12 +660,20 @@ fn restore_grain(g: &[f64]) -> Result<Grain, String> {
         return Err("a dust grain has the wrong number of values".to_string());
     }
     need_finite("a dust grain", &g[..6])?;
-    let (gz, gvz) = if g.len() == 9 { (g[7], g[8]) } else { (0.0, 0.0) };
+    let (gz, gvz) = if g.len() == 9 {
+        (g[7], g[8])
+    } else {
+        (0.0, 0.0)
+    };
     need_finite("a dust grain", &[gz, gvz])?;
     if !g[6].is_finite() {
         return Err("a dust grain has a lifetime that is not valid".to_string());
     }
-    let ttl = if g[6] >= f32::MAX as f64 { f32::INFINITY } else { g[6] as f32 };
+    let ttl = if g[6] >= f32::MAX as f64 {
+        f32::INFINITY
+    } else {
+        g[6] as f32
+    };
     Ok(Grain {
         x: g[0],
         y: g[1],
@@ -640,11 +704,7 @@ pub fn sanitize_save_name(raw: &str) -> Option<String> {
         .take(SAVE_NAME_MAX)
         .collect();
     let s = s.trim().to_string();
-    if s.is_empty() {
-        None
-    } else {
-        Some(s)
-    }
+    if s.is_empty() { None } else { Some(s) }
 }
 
 fn save_path(clean_name: &str) -> PathBuf {
@@ -754,7 +814,38 @@ mod tests {
             show_orbits: true,
             show_debris_orbits: false,
             aging_mult: 1.0,
+            physical_mode: None,
+            gas_disk: None,
+            early_evolution: None,
+            inclination_scale: None,
         }
+    }
+
+    #[test]
+    fn switches_are_captured_and_old_saves_still_load() {
+        let mut a = Bodies::with_capacity(64);
+        spawn_solar_system(&mut a);
+        let file = capture_save(&a, test_app()).unwrap();
+        assert_eq!(file.app.physical_mode, Some(physical_mode()));
+        assert_eq!(file.app.gas_disk, Some(gas_disk()));
+        assert_eq!(file.app.early_evolution, Some(early_evolution()));
+        assert_eq!(file.app.inclination_scale, Some(inclination_scale()));
+
+        // An old save has none of the four keys.
+        let mut v: serde_json::Value = serde_json::to_value(&file).unwrap();
+        let app = v["app"].as_object_mut().unwrap();
+        for k in [
+            "physical_mode",
+            "gas_disk",
+            "early_evolution",
+            "inclination_scale",
+        ] {
+            app.remove(k);
+        }
+        let old: SaveFile = serde_json::from_value(v).unwrap();
+        assert!(old.app.physical_mode.is_none() && old.app.inclination_scale.is_none());
+        let mut c = Bodies::with_capacity(1);
+        restore_save(&mut c, &old).unwrap();
     }
 
     #[test]

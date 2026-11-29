@@ -19,7 +19,12 @@ impl SimState {
     /// While replaying, swap the recorded snapshot into `b` for this frame and
     /// return its id. The caller must call `leave_replay` before releasing the
     /// lock, so the physics thread never sees the snapshot.
-    pub(super) fn enter_replay(&mut self, shared: &Shared, b: &mut Bodies, frame_dt: f64) -> Option<u64> {
+    pub(super) fn enter_replay(
+        &mut self,
+        shared: &Shared,
+        b: &mut Bodies,
+        frame_dt: f64,
+    ) -> Option<u64> {
         let (id, arc) = {
             let rp = self.replay.as_mut()?;
             let hist = lock_ok(&shared.history);
@@ -90,7 +95,10 @@ impl SimState {
                         rp.playing = false;
                     }
                     None => {
-                        self.replay = Some(Replay { time: t, playing: false });
+                        self.replay = Some(Replay {
+                            time: t,
+                            playing: false,
+                        });
                         self.follow_smooth = None;
                     }
                 }
@@ -108,7 +116,12 @@ impl SimState {
                             rp.time = t;
                             rp.playing = false;
                         }
-                        None => self.replay = Some(Replay { time: t, playing: false }),
+                        None => {
+                            self.replay = Some(Replay {
+                                time: t,
+                                playing: false,
+                            })
+                        }
                     }
                 }
             }
@@ -153,23 +166,24 @@ impl SimState {
     pub(super) fn reset(&mut self, b: &mut Bodies, shared: &Shared) {
         // A library preset reloads with fresh planet phases.
         if let Some(slug) = self.last_loaded_preset.clone()
-            && let Some(preset) = physics::load_preset_by_slug(&slug) {
-                self.seed = self.seed.wrapping_add(1);
-                lock_ok(&shared.history).clear();
-                self.replay = None;
-                self.replay_cache = None;
-                physics::spawn_preset_with_seed(b, &preset, self.seed);
-                physics::set_evolution_rate(b, self.evolution_rate);
-                b.sn_kicks = self.sn_kicks;
-                b.mass_transfer = self.mass_transfer;
-                self.body_count = b.len();
-                self.orbit_buf_valid = false;
-                self.selected = None;
-                self.follow = false;
-                shared.world_replaced();
-                self.trail.clear();
-                return;
-            }
+            && let Some(preset) = physics::load_preset_by_slug(&slug)
+        {
+            self.seed = self.seed.wrapping_add(1);
+            lock_ok(&shared.history).clear();
+            self.replay = None;
+            self.replay_cache = None;
+            physics::spawn_preset_with_seed(b, &preset, self.seed);
+            physics::set_evolution_rate(b, self.evolution_rate);
+            b.sn_kicks = self.sn_kicks;
+            b.mass_transfer = self.mass_transfer;
+            self.body_count = b.len();
+            self.orbit_buf_valid = false;
+            self.selected = None;
+            self.follow = false;
+            shared.world_replaced();
+            self.trail.clear();
+            return;
+        }
         let seed = self.seed.wrapping_add(1);
         let count = self.body_count;
         self.reset_with(b, shared, count, seed);
@@ -198,6 +212,11 @@ impl SimState {
             show_orbits: self.show_orbits,
             show_debris_orbits: self.show_debris_orbits,
             aging_mult: self.aging_mult,
+            // Filled with the live values by `capture_save`.
+            physical_mode: None,
+            gas_disk: None,
+            early_evolution: None,
+            inclination_scale: None,
         }
     }
 
