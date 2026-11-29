@@ -61,6 +61,12 @@ impl SimState {
             }
         }
         let cache = self.replay_cache.as_mut()?;
+        // `copy_from` drops the parent cache, and a cloned snapshot may have
+        // lost it too. Colours, comet tails and host distances read it, so
+        // rebuild it once per newly shown frame (parallel and indexed).
+        if !cache.1.parent_cache_valid || cache.1.parent_cache.len() != cache.1.len() {
+            cache.1.refresh_parent_cache();
+        }
         std::mem::swap(b, &mut cache.1);
         self.replay_swapped = true;
         Some(id)

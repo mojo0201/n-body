@@ -1120,10 +1120,7 @@ fn spawn_rogue_planet_is_heavy_and_inbound() {
         r0
     );
     let (vx, vy, vz) = (b.vx[n] - b.vx[0], b.vy[n] - b.vy[0], b.vz[n] - b.vz[0]);
-    assert!(
-        dx * vx + dy * vy + dz * vz < 0.0,
-        "rogue must be inbound"
-    );
+    assert!(dx * vx + dy * vy + dz * vz < 0.0, "rogue must be inbound");
     let v2 = vx * vx + vy * vy + vz * vz;
     let r = r0;
     assert!(0.5 * v2 - G * b.m[0] / r > 0.0, "rogue must be unbound");
@@ -1762,9 +1759,7 @@ fn spawn_locks_hot_planets_and_leaves_distant_ones_free() {
         let mut b = Bodies::with_capacity(100);
         spawn_system(&mut b, 100, seed);
         for i in 1..b.len() {
-            if b.kind[i] != BodyKind::Planet
-                || b.origin[i] != BodyOrigin::Spawned
-                || is_moon(&b, i)
+            if b.kind[i] != BodyKind::Planet || b.origin[i] != BodyOrigin::Spawned || is_moon(&b, i)
             {
                 continue;
             }
@@ -1796,7 +1791,24 @@ fn spawn_locks_hot_planets_and_leaves_distant_ones_free() {
             }
         }
     }
-    assert!(hot > 0, "no planet inside 0.1 AU in 300 seeds — the test proves nothing");
+    assert!(
+        hot > 0,
+        "no planet inside 0.1 AU in 300 seeds — the test proves nothing"
+    );
     assert!(far > 0, "no planet beyond 2 AU in 300 seeds");
 }
 
+#[test]
+fn copy_from_then_refresh_restores_parent_cache() {
+    let mut a = Bodies::with_capacity(64);
+    spawn_solar_system(&mut a);
+    a.refresh_parent_cache();
+    let mut c = Bodies::with_capacity(1);
+    c.copy_from(&a);
+    assert!(!c.parent_cache_valid);
+    c.refresh_parent_cache();
+    assert_eq!(c.parent_cache.len(), c.len());
+    for i in 0..c.len() {
+        assert_eq!(c.parent_cache[i], find_parent(&c, i));
+    }
+}
