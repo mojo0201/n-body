@@ -215,7 +215,11 @@ fn planet_equilibrium_temp(b: &Bodies, i: usize) -> Option<f64> {
     if !(l > 0.0) {
         return None;
     }
-    let d_au = ((b.x[i] - b.x[p]).hypot(b.y[i] - b.y[p]) / physics::au_in_gm()).max(1e-4);
+    let d_au = ((b.x[i] - b.x[p])
+        .hypot(b.y[i] - b.y[p])
+        .hypot(b.z[i] - b.z[p])
+        / physics::au_in_gm())
+    .max(1e-4);
     Some(physics::equilibrium_temp(l / (d_au * d_au)))
 }
 
@@ -360,9 +364,10 @@ pub fn body_color(b: &Bodies, i: usize) -> [f32; 3] {
             // (gas giants by Sudarsky class, rocky worlds from lava to ice).
             if b.origin[i] == BodyOrigin::Spawned
                 && let Some(t) = planet_equilibrium_temp(b, i)
-                    && let Some(c) = planet_color_for_temp(t, b.m[i], b.class[i]) {
-                        return c;
-                    }
+                && let Some(c) = planet_color_for_temp(t, b.m[i], b.class[i])
+            {
+                return c;
+            }
             // A spawned body past 50 M⊕ is a gas giant — keep the tan
             // look instead of the pale-blue Icy class colour.
             if b.m[i] >= 50.0 && b.origin[i] == BodyOrigin::Spawned {
@@ -455,15 +460,40 @@ pub fn build_comet_tails(b: &Bodies, view: &View3) -> Vec<OrbitVertex> {
             let base = [col[0], col[1], col[2], alpha];
             let tip = [col[0], col[1], col[2], 0];
             let p = |s: f64, k: [f64; 3]| -> [f32; 3] {
-                [(cx + k[0] * s) as f32, (cy + k[1] * s) as f32, (cz + k[2] * s) as f32]
+                [
+                    (cx + k[0] * s) as f32,
+                    (cy + k[1] * s) as f32,
+                    (cz + k[2] * s) as f32,
+                ]
             };
-            out.push(OrbitVertex { pos: p(w, n), color: base });
-            out.push(OrbitVertex { pos: p(-w, n), color: base });
-            out.push(OrbitVertex { pos: p(l, dir), color: tip });
+            out.push(OrbitVertex {
+                pos: p(w, n),
+                color: base,
+            });
+            out.push(OrbitVertex {
+                pos: p(-w, n),
+                color: base,
+            });
+            out.push(OrbitVertex {
+                pos: p(l, dir),
+                color: tip,
+            });
         };
         let w_min = 1.0 / z;
-        tri([ux, uy, uz], len, (0.03 * len).max(w_min), [120, 170, 255], 0.45);
-        tri([tx, ty, tz], 0.65 * len, (0.10 * len).max(1.5 * w_min), [255, 238, 200], 0.30);
+        tri(
+            [ux, uy, uz],
+            len,
+            (0.03 * len).max(w_min),
+            [120, 170, 255],
+            0.45,
+        );
+        tri(
+            [tx, ty, tz],
+            0.65 * len,
+            (0.10 * len).max(1.5 * w_min),
+            [255, 238, 200],
+            0.30,
+        );
     }
     out
 }
@@ -744,7 +774,13 @@ fn create_camera_resources(device: &wgpu::Device) -> CameraResources {
     };
     let camera_bg = mk_bg("camera-bg", &camera_buf);
     let orbit_camera_bg = mk_bg("orbit-camera-bg", &orbit_camera_buf);
-    CameraResources { camera_buf, orbit_camera_buf, layout, camera_bg, orbit_camera_bg }
+    CameraResources {
+        camera_buf,
+        orbit_camera_buf,
+        layout,
+        camera_bg,
+        orbit_camera_bg,
+    }
 }
 
 /// Instanced body discs.
@@ -786,7 +822,7 @@ fn create_body_pipeline(ctx: &PipelineContext) -> wgpu::RenderPipeline {
             },
         ],
     };
-    
+
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("body-pipeline"),
         layout: Some(pipeline_layout),
@@ -841,7 +877,7 @@ fn create_orbit_pipeline(ctx: &PipelineContext) -> wgpu::RenderPipeline {
     let msaa_state = ctx.msaa;
     let format = ctx.format;
     let orbit_layout = orbit_vertex_layout();
-    
+
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("orbit-pipeline"),
         layout: Some(pipeline_layout),
@@ -897,7 +933,7 @@ fn create_flash_pipeline(ctx: &PipelineContext) -> wgpu::RenderPipeline {
             },
         ],
     };
-    
+
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("flash-pipeline"),
         layout: Some(pipeline_layout),
@@ -925,7 +961,9 @@ fn create_flash_pipeline(ctx: &PipelineContext) -> wgpu::RenderPipeline {
 }
 
 /// Dust grains: the pipeline plus the per-field centre buffer and its bind group.
-fn create_dust_resources(ctx: &PipelineContext) -> (wgpu::RenderPipeline, wgpu::Buffer, wgpu::BindGroup) {
+fn create_dust_resources(
+    ctx: &PipelineContext,
+) -> (wgpu::RenderPipeline, wgpu::Buffer, wgpu::BindGroup) {
     let device = ctx.device;
     let shader = &ctx.shader;
     let msaa_state = ctx.msaa;
@@ -940,20 +978,19 @@ fn create_dust_resources(ctx: &PipelineContext) -> (wgpu::RenderPipeline, wgpu::
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
-    let dust_fields_layout =
-        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("dust-fields-layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
-        });
+    let dust_fields_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("dust-fields-layout"),
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::VERTEX,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        }],
+    });
     let dust_fields_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("dust-fields-bg"),
         layout: &dust_fields_layout,
@@ -1029,7 +1066,7 @@ fn create_comet_pipeline(ctx: &PipelineContext) -> wgpu::RenderPipeline {
     let format = ctx.format;
     let additive = additive_blend();
     // ---- Comet pipeline: orbit vertex format, triangles, additive ----
-    
+
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("comet-pipeline"),
         layout: Some(pipeline_layout),
@@ -1095,7 +1132,7 @@ fn create_glow_pipeline(ctx: &PipelineContext) -> wgpu::RenderPipeline {
             },
         ],
     };
-    
+
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("glow-pipeline"),
         layout: Some(pipeline_layout),
@@ -1154,7 +1191,7 @@ fn create_blackhole_pipeline(ctx: &PipelineContext) -> wgpu::RenderPipeline {
             },
         ],
     };
-    
+
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("blackhole-pipeline"),
         layout: Some(pipeline_layout),
@@ -1232,7 +1269,13 @@ impl Renderer {
         let comet_pipeline = create_comet_pipeline(&ctx);
         let glow_pipeline = create_glow_pipeline(&ctx);
         let blackhole_pipeline = create_blackhole_pipeline(&ctx);
-        let CameraResources { camera_buf, orbit_camera_buf, camera_bg, orbit_camera_bg, .. } = cameras;
+        let CameraResources {
+            camera_buf,
+            orbit_camera_buf,
+            camera_bg,
+            orbit_camera_bg,
+            ..
+        } = cameras;
 
         // Initial buffer sizes. Each grows on demand when a frame needs more.
         let dust_capacity = INITIAL_DUST_GRAINS * std::mem::size_of::<DustVertex>() as u64;
@@ -1253,7 +1296,8 @@ impl Renderer {
         let flash_buf = create_vertex_buffer(device, "flash", flash_capacity);
         // Glow is one instance per luminous body, so a few hundred slots
         // is plenty at every realistic n.
-        let glow_capacity: u64 = INITIAL_GLOW_INSTANCES * std::mem::size_of::<GlowInstance>() as u64;
+        let glow_capacity: u64 =
+            INITIAL_GLOW_INSTANCES * std::mem::size_of::<GlowInstance>() as u64;
         let glow_buf = create_vertex_buffer(device, "glow", glow_capacity);
         let blackhole_capacity: u64 =
             INITIAL_BLACKHOLE_INSTANCES * std::mem::size_of::<BlackHoleInstance>() as u64;
@@ -1353,30 +1397,30 @@ impl Renderer {
     /// One pass computes each luminous body's luminosity (used for the glow
     /// strength) and lists the bodies that light planets.
     fn collect_light_sources(&mut self, b: &Bodies, override_body: Option<(usize, [f64; 3])>) {
-    let n = b.len();
-    self.lum_scratch.clear();
-    self.lum_scratch.resize(n, 0.0);
-    self.light_scratch.clear();
-    self.color_scratch.clear();
-    self.color_scratch.resize(n, [0.0; 3]);
-    for i in 0..n {
-        if !matches!(
-            b.kind[i],
-            BodyKind::Star
-                | BodyKind::BrownDwarf
-                | BodyKind::WhiteDwarf
-                | BodyKind::NeutronStar
-        ) {
-            continue;
+        let n = b.len();
+        self.lum_scratch.clear();
+        self.lum_scratch.resize(n, 0.0);
+        self.light_scratch.clear();
+        self.color_scratch.clear();
+        self.color_scratch.resize(n, [0.0; 3]);
+        for i in 0..n {
+            if !matches!(
+                b.kind[i],
+                BodyKind::Star
+                    | BodyKind::BrownDwarf
+                    | BodyKind::WhiteDwarf
+                    | BodyKind::NeutronStar
+            ) {
+                continue;
+            }
+            let l = physics::luminosity_of(b, i);
+            if !(l.is_finite() && l > 0.0) {
+                continue;
+            }
+            self.lum_scratch[i] = l;
+            let (lx, ly, lz) = position_of(b, i, override_body);
+            self.light_scratch.push((lx, ly, lz, l));
         }
-        let l = physics::luminosity_of(b, i);
-        if !(l.is_finite() && l > 0.0) {
-            continue;
-        }
-        self.lum_scratch[i] = l;
-        let (lx, ly, lz) = position_of(b, i, override_body);
-        self.light_scratch.push((lx, ly, lz, l));
-    }
     }
 
     /// Body discs, lit by the brightest star and sorted far to near.
@@ -1389,89 +1433,94 @@ impl Renderer {
         let zoom = view.zoom as f32;
         let cam = view.cam;
         let n = b.len();
-    // Shading a planet costs one loop over the light sources. In a
-    // dense cluster that would be too slow, so planets stay flat there.
-    let shade_planets = self.light_scratch.len() as u64 * n as u64 <= 4_000_000;
+        // Shading a planet costs one loop over the light sources. In a
+        // dense cluster that would be too slow, so planets stay flat there.
+        let shade_planets = self.light_scratch.len() as u64 * n as u64 <= 4_000_000;
 
-    self.instance_scratch.clear();
-    if self.instance_scratch.capacity() < n {
-        self.instance_scratch
-            .reserve(n - self.instance_scratch.capacity());
-    }
-    // View-space depth of each instance, for far-to-near drawing.
-    let mut depth: Vec<f64> = Vec::with_capacity(n);
-    for i in 0..n {
-        if b.kind[i] == BodyKind::BlackHole {
-            continue; // Handled by the dedicated pipeline
+        self.instance_scratch.clear();
+        if self.instance_scratch.capacity() < n {
+            self.instance_scratch
+                .reserve(n - self.instance_scratch.capacity());
         }
-        let (bx, by, bz) = position_of(b, i, override_body);
-        let color = body_color(b, i);
-        self.color_scratch[i] = color;
-        depth.push(view.project([bx, by, bz])[2]);
-        let mut inst = BodyInstance::new(
-            b.kind[i],
-            b.origin[i],
-            color,
-            bx - cam[0],
-            by - cam[1],
-            bz - cam[2],
-            b.r[i],
-            zoom,
-        );
-        // A planet is lit from the side of the star that gives it the
-        // most light (luminosity / distance²).
-        if shade_planets && matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet) {
-            let mut best_flux = 0.0f64;
-            let mut best_dir = [f64::NAN; 3];
-            for &(lx, ly, lz, l) in &self.light_scratch {
-                let (dx, dy, dz) = (lx - bx, ly - by, lz - bz);
-                let d2 = dx * dx + dy * dy + dz * dz;
-                if d2 <= 0.0 {
-                    continue;
-                }
-                let flux = l / d2;
-                if flux > best_flux {
-                    best_flux = flux;
-                    let d = d2.sqrt();
-                    best_dir = [dx / d, dy / d, dz / d];
-                }
+        // View-space depth of each instance, for far-to-near drawing.
+        let mut depth: Vec<f64> = Vec::with_capacity(n);
+        for i in 0..n {
+            if b.kind[i] == BodyKind::BlackHole {
+                continue; // Handled by the dedicated pipeline
             }
-            inst = inst.with_light(best_dir);
+            let (bx, by, bz) = position_of(b, i, override_body);
+            let color = body_color(b, i);
+            self.color_scratch[i] = color;
+            depth.push(view.project([bx, by, bz])[2]);
+            let mut inst = BodyInstance::new(
+                b.kind[i],
+                b.origin[i],
+                color,
+                bx - cam[0],
+                by - cam[1],
+                bz - cam[2],
+                b.r[i],
+                zoom,
+            );
+            // A planet is lit from the side of the star that gives it the
+            // most light (luminosity / distance²).
+            if shade_planets && matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet) {
+                let mut best_flux = 0.0f64;
+                let mut best_dir = [f64::NAN; 3];
+                for &(lx, ly, lz, l) in &self.light_scratch {
+                    let (dx, dy, dz) = (lx - bx, ly - by, lz - bz);
+                    let d2 = dx * dx + dy * dy + dz * dz;
+                    if d2 <= 0.0 {
+                        continue;
+                    }
+                    let flux = l / d2;
+                    if flux > best_flux {
+                        best_flux = flux;
+                        let d = d2.sqrt();
+                        best_dir = [dx / d, dy / d, dz / d];
+                    }
+                }
+                inst = inst.with_light(best_dir);
+            }
+            self.instance_scratch.push(inst);
         }
-        self.instance_scratch.push(inst);
-    }
-    // Painter's order: far bodies first. A stable sort leaves a top-down
-    // (all depths equal) scene in its old index order.
-    if !view.is_top_down() || depth.iter().any(|&d| d != 0.0) {
-        let mut order: Vec<usize> = (0..self.instance_scratch.len()).collect();
-        order.sort_by(|&a, &c| depth[c].total_cmp(&depth[a]));
-        let sorted: Vec<BodyInstance> = order.iter().map(|&k| self.instance_scratch[k]).collect();
-        self.instance_scratch = sorted;
-    }
-    self.body_count = self.instance_scratch.len() as u32;
+        // Painter's order: far bodies first. A stable sort leaves a top-down
+        // (all depths equal) scene in its old index order.
+        if !view.is_top_down() || depth.iter().any(|&d| d != 0.0) {
+            let mut order: Vec<usize> = (0..self.instance_scratch.len()).collect();
+            order.sort_by(|&a, &c| depth[c].total_cmp(&depth[a]));
+            let sorted: Vec<BodyInstance> =
+                order.iter().map(|&k| self.instance_scratch[k]).collect();
+            self.instance_scratch = sorted;
+        }
+        self.body_count = self.instance_scratch.len() as u32;
     }
 
     /// Collision flashes, with a minimum on-screen size.
     fn build_flash_instances(&mut self, b: &Bodies, view: &View3, zoom: f32) {
         let cam = view.cam;
-    let nf = b.flashes.len();
-    self.flash_scratch.clear();
-    self.flash_instance_count = nf as u32;
-    if nf > 0 {
-        if self.flash_scratch.capacity() < nf {
-            self.flash_scratch
-                .reserve(nf - self.flash_scratch.capacity());
+        let nf = b.flashes.len();
+        self.flash_scratch.clear();
+        self.flash_instance_count = nf as u32;
+        if nf > 0 {
+            if self.flash_scratch.capacity() < nf {
+                self.flash_scratch
+                    .reserve(nf - self.flash_scratch.capacity());
+            }
+            let min_px_world = 8.0 / zoom.max(1e-6) as f64;
+            for f in &b.flashes {
+                let r = f.r0.max(min_px_world);
+                self.flash_scratch.push(FlashInstance {
+                    pos: [
+                        (f.x - cam[0]) as f32,
+                        (f.y - cam[1]) as f32,
+                        (f.z - cam[2]) as f32,
+                    ],
+                    radius: r as f32,
+                    progress: (f.age / f.life) as f32,
+                });
+            }
         }
-        let min_px_world = 8.0 / zoom.max(1e-6) as f64;
-        for f in &b.flashes {
-            let r = f.r0.max(min_px_world);
-            self.flash_scratch.push(FlashInstance {
-                pos: [(f.x - cam[0]) as f32, (f.y - cam[1]) as f32, (f.z - cam[2]) as f32],
-                radius: r as f32,
-                progress: (f.age / f.life) as f32,
-            });
-        }
-    }
     }
 
     /// One halo per luminous body. Radius and intensity are per-kind: stars
@@ -1487,40 +1536,44 @@ impl Renderer {
     ) {
         let cam = view.cam;
         let n = b.len();
-    self.glow_scratch.clear();
-    for i in 0..n {
-        // Stars, brown dwarfs and white dwarfs glow in proportion to their
-        // luminosity. A neutron star keeps a fixed pinprick: most of its
-        // light is X-rays.
-        let (halo_mult, base_intensity, uses_lum) = match b.kind[i] {
-            BodyKind::Star => (3.0, 0.55, true),
-            BodyKind::BrownDwarf => (2.5, 0.30, true),
-            BodyKind::WhiteDwarf => (2.0, 0.45, true),
-            BodyKind::NeutronStar => (2.5, 0.90, false),
-            _ => continue,
-        };
-        let lum_factor = if uses_lum {
-            glow_luminosity_factor(self.lum_scratch[i])
-        } else {
-            1.0
-        };
-        let intensity = (base_intensity * lum_factor) as f32;
-        let (bx, by, bz) = position_of(b, i, override_body);
-        // Halo radius in world units. The floor is 6 screen pixels for a
-        // Sun-like body, smaller for a dim one and larger for a bright
-        // one, so a luminous star at wide zoom has a bigger glare.
-        let floor_px = 6.0 * lum_factor.sqrt();
-        let r_world = (b.r[i] * halo_mult).max(floor_px / zoom.max(1e-6) as f64);
-        let color = self.color_scratch[i];
-        self.glow_scratch.push(GlowInstance {
-            pos: [(bx - cam[0]) as f32, (by - cam[1]) as f32, (bz - cam[2]) as f32],
-            radius: r_world as f32,
-            intensity,
-            color,
-            _pad: 0.0,
-        });
-    }
-    self.glow_count = self.glow_scratch.len() as u32;
+        self.glow_scratch.clear();
+        for i in 0..n {
+            // Stars, brown dwarfs and white dwarfs glow in proportion to their
+            // luminosity. A neutron star keeps a fixed pinprick: most of its
+            // light is X-rays.
+            let (halo_mult, base_intensity, uses_lum) = match b.kind[i] {
+                BodyKind::Star => (3.0, 0.55, true),
+                BodyKind::BrownDwarf => (2.5, 0.30, true),
+                BodyKind::WhiteDwarf => (2.0, 0.45, true),
+                BodyKind::NeutronStar => (2.5, 0.90, false),
+                _ => continue,
+            };
+            let lum_factor = if uses_lum {
+                glow_luminosity_factor(self.lum_scratch[i])
+            } else {
+                1.0
+            };
+            let intensity = (base_intensity * lum_factor) as f32;
+            let (bx, by, bz) = position_of(b, i, override_body);
+            // Halo radius in world units. The floor is 6 screen pixels for a
+            // Sun-like body, smaller for a dim one and larger for a bright
+            // one, so a luminous star at wide zoom has a bigger glare.
+            let floor_px = 6.0 * lum_factor.sqrt();
+            let r_world = (b.r[i] * halo_mult).max(floor_px / zoom.max(1e-6) as f64);
+            let color = self.color_scratch[i];
+            self.glow_scratch.push(GlowInstance {
+                pos: [
+                    (bx - cam[0]) as f32,
+                    (by - cam[1]) as f32,
+                    (bz - cam[2]) as f32,
+                ],
+                radius: r_world as f32,
+                intensity,
+                color,
+                _pad: 0.0,
+            });
+        }
+        self.glow_count = self.glow_scratch.len() as u32;
     }
 
     fn build_black_hole_instances(
@@ -1532,24 +1585,28 @@ impl Renderer {
     ) {
         let cam = view.cam;
         let n = b.len();
-    self.blackhole_scratch.clear();
-    for i in 0..n {
-        if b.kind[i] != BodyKind::BlackHole {
-            continue;
+        self.blackhole_scratch.clear();
+        for i in 0..n {
+            if b.kind[i] != BodyKind::BlackHole {
+                continue;
+            }
+            let (bx, by, bz) = position_of(b, i, override_body);
+            // `r` is the event horizon (Schwarzschild radius). The shader draws
+            // the shadow at BH_SHADOW_IN_RS times this, and the disk beyond it.
+            // The floor keeps the shadow at least 4 px in radius, so a hole
+            // does not vanish at wide zoom.
+            let r_world = b.r[i].max(4.0 / (BH_SHADOW_IN_RS * zoom.max(1e-6) as f64));
+            self.blackhole_scratch.push(BlackHoleInstance {
+                pos: [
+                    (bx - cam[0]) as f32,
+                    (by - cam[1]) as f32,
+                    (bz - cam[2]) as f32,
+                ],
+                radius: r_world as f32,
+                accretion: physics::accretion_level(b, i) as f32,
+            });
         }
-        let (bx, by, bz) = position_of(b, i, override_body);
-        // `r` is the event horizon (Schwarzschild radius). The shader draws
-        // the shadow at BH_SHADOW_IN_RS times this, and the disk beyond it.
-        // The floor keeps the shadow at least 4 px in radius, so a hole
-        // does not vanish at wide zoom.
-        let r_world = b.r[i].max(4.0 / (BH_SHADOW_IN_RS * zoom.max(1e-6) as f64));
-        self.blackhole_scratch.push(BlackHoleInstance {
-            pos: [(bx - cam[0]) as f32, (by - cam[1]) as f32, (bz - cam[2]) as f32],
-            radius: r_world as f32,
-            accretion: physics::accretion_level(b, i) as f32,
-        });
-    }
-    self.blackhole_count = self.blackhole_scratch.len() as u32;
+        self.blackhole_count = self.blackhole_scratch.len() as u32;
     }
 
     /// Choose which dust fields are visible, rebuild their point list when the
@@ -1558,68 +1615,69 @@ impl Renderer {
         let zoom = view.zoom as f32;
         let cam = view.cam;
         let n = b.len();
-    // Visible fields: big enough on screen and overlapping the view.
-    let z = zoom.max(1e-6) as f64;
-    let (hw, hh) = (0.5 * vp[0] as f64 / z, 0.5 * vp[1] as f64 / z);
-    let mut visible: Vec<usize> = Vec::new();
-    for (i, f) in b.dust_fields.iter().enumerate() {
-        if visible.len() >= MAX_DUST_FIELDS {
-            break;
+        // Visible fields: big enough on screen and overlapping the view.
+        let z = zoom.max(1e-6) as f64;
+        let (hw, hh) = (0.5 * vp[0] as f64 / z, 0.5 * vp[1] as f64 / z);
+        let mut visible: Vec<usize> = Vec::new();
+        for (i, f) in b.dust_fields.iter().enumerate() {
+            if visible.len() >= MAX_DUST_FIELDS {
+                break;
+            }
+            if f.primary >= n || f.grains.is_empty() {
+                continue;
+            }
+            let c = view.project([b.x[f.primary], b.y[f.primary], b.z[f.primary]]);
+            let (dx, dy) = (c[0], c[1]);
+            let ext = f.extent_gm;
+            if ext * z >= DUST_MIN_PX && dx.abs() - ext < hw && dy.abs() - ext < hh {
+                visible.push(i);
+            }
         }
-        if f.primary >= n || f.grains.is_empty() {
-            continue;
-        }
-        let c = view.project([b.x[f.primary], b.y[f.primary], b.z[f.primary]]);
-        let (dx, dy) = (c[0], c[1]);
-        let ext = f.extent_gm;
-        if ext * z >= DUST_MIN_PX && dx.abs() - ext < hw && dy.abs() - ext < hh {
-            visible.push(i);
-        }
-    }
-    let sig: Vec<(usize, u64)> = visible
-        .iter()
-        .map(|&i| (i, b.dust_fields[i].version))
-        .collect();
-    // The same set means the same slots with grains that only moved on. A new
-    // system, or a loaded save, gives its fields a version far from the old one,
-    // and must replace the old grains at once, not after the upload throttle.
-    let same_set = sig.len() == self.dust_sig.len()
-        && sig
+        let sig: Vec<(usize, u64)> = visible
             .iter()
-            .zip(&self.dust_sig)
-            .all(|(a, c)| a.0 == c.0 && a.1.wrapping_sub(c.1) < DUST_NEW_FIELD_VERSION_STEP)
-        && b.dust_fields.len() == self.dust_prev_field_count;
-    let changed = sig != self.dust_sig || b.dust_fields.len() != self.dust_prev_field_count;
-    // A different set of fields rebuilds at once; plain grain motion is
-    // throttled to DUST_UPLOAD_MIN.
-    if changed && (!same_set || self.dust_last_upload.elapsed() >= DUST_UPLOAD_MIN) {
-        let total: usize = visible.iter().map(|&i| b.dust_fields[i].grains.len()).sum();
-        let stride = total.div_ceil(MAX_DUST_POINTS).max(1);
-        self.dust_scratch.clear();
-        self.dust_scratch.reserve(total / stride + 1);
-        for (slot, &i) in visible.iter().enumerate() {
-            let f = &b.dust_fields[i];
-            let (px, py, pz) = (b.x[f.primary], b.y[f.primary], b.z[f.primary]);
-            self.dust_scratch
-                .extend(f.grains.iter().step_by(stride).map(|g| DustVertex {
-                    pos: [(g.x - px) as f32, (g.y - py) as f32, (g.z - pz) as f32],
-                    weight: g.mass as f32,
-                    field: slot as u32,
-                }));
+            .map(|&i| (i, b.dust_fields[i].version))
+            .collect();
+        // The same set means the same slots with grains that only moved on. A new
+        // system, or a loaded save, gives its fields a version far from the old one,
+        // and must replace the old grains at once, not after the upload throttle.
+        let same_set = sig.len() == self.dust_sig.len()
+            && sig
+                .iter()
+                .zip(&self.dust_sig)
+                .all(|(a, c)| a.0 == c.0 && a.1.wrapping_sub(c.1) < DUST_NEW_FIELD_VERSION_STEP)
+            && b.dust_fields.len() == self.dust_prev_field_count;
+        let changed = sig != self.dust_sig || b.dust_fields.len() != self.dust_prev_field_count;
+        // A different set of fields rebuilds at once; plain grain motion is
+        // throttled to DUST_UPLOAD_MIN.
+        if changed && (!same_set || self.dust_last_upload.elapsed() >= DUST_UPLOAD_MIN) {
+            let total: usize = visible.iter().map(|&i| b.dust_fields[i].grains.len()).sum();
+            let stride = total.div_ceil(MAX_DUST_POINTS).max(1);
+            self.dust_scratch.clear();
+            self.dust_scratch.reserve(total / stride + 1);
+            for (slot, &i) in visible.iter().enumerate() {
+                let f = &b.dust_fields[i];
+                let (px, py, pz) = (b.x[f.primary], b.y[f.primary], b.z[f.primary]);
+                self.dust_scratch
+                    .extend(f.grains.iter().step_by(stride).map(|g| DustVertex {
+                        pos: [(g.x - px) as f32, (g.y - py) as f32, (g.z - pz) as f32],
+                        weight: g.mass as f32,
+                        field: slot as u32,
+                    }));
+            }
+            self.dust_slots = visible;
+            self.dust_sig = sig;
+            self.dust_prev_field_count = b.dust_fields.len();
+            self.dust_last_upload = Instant::now();
+            self.dust_upload_pending = true;
         }
-        self.dust_slots = visible;
-        self.dust_sig = sig;
-        self.dust_prev_field_count = b.dust_fields.len();
-        self.dust_last_upload = Instant::now();
-        self.dust_upload_pending = true;
-    }
-    // Centres follow the primaries every frame (cheap, one small uniform).
-    for c in self.dust_centres.iter_mut() {
-        *c = [1e12, 1e12, 0.0, 0.0];
-    }
-    for (slot, &i) in self.dust_slots.iter().enumerate() {
-        if let Some(f) = b.dust_fields.get(i)
-            && f.primary < n {
+        // Centres follow the primaries every frame (cheap, one small uniform).
+        for c in self.dust_centres.iter_mut() {
+            *c = [1e12, 1e12, 0.0, 0.0];
+        }
+        for (slot, &i) in self.dust_slots.iter().enumerate() {
+            if let Some(f) = b.dust_fields.get(i)
+                && f.primary < n
+            {
                 self.dust_centres[slot] = [
                     (b.x[f.primary] - cam[0]) as f32,
                     (b.y[f.primary] - cam[1]) as f32,
@@ -1627,7 +1685,7 @@ impl Renderer {
                     0.0,
                 ];
             }
-    }
+        }
     }
 
     /// Upload the scratch buffers to the GPU. Does not read `Bodies`.

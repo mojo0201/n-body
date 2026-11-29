@@ -11,19 +11,19 @@
 #![allow(dead_code)]
 
 pub mod barnes_hut;
+pub mod climate;
 pub mod collisions;
 pub mod debris;
 pub mod dust;
+pub mod early;
 pub mod edit;
 pub mod energy;
 pub mod evolution;
 pub mod forces;
 pub mod integrator;
-pub mod naming;
-pub mod climate;
-pub mod early;
+pub mod migration;
 pub mod names;
-pub mod transit;
+pub mod naming;
 pub mod orbit_lines;
 pub mod orbits;
 pub mod presets;
@@ -32,8 +32,8 @@ pub mod save;
 pub mod spawn;
 #[cfg(test)]
 mod tests;
-pub mod migration;
 pub mod tides;
+pub mod transit;
 pub mod yarkovsky;
 
 pub use barnes_hut::*;
@@ -51,31 +51,31 @@ pub fn c_sim() -> f64 {
     static C: OnceLock<f64> = OnceLock::new();
     *C.get_or_init(|| 299_792_458.0 * time_unit_s() / (LEN_KM * 1000.0))
 }
+pub use climate::*;
+pub use early::*;
 pub use edit::*;
 pub use energy::*;
 pub use evolution::*;
 pub use forces::*;
 pub use integrator::*;
-pub use naming::*;
-pub use climate::*;
-pub use early::*;
+pub use migration::*;
 pub use names::*;
-pub use transit::*;
+pub use naming::*;
 pub use orbit_lines::*;
 pub use orbits::*;
 pub use presets::*;
 pub use rng::*;
 pub use save::*;
 pub use spawn::*;
-pub use migration::*;
 pub use tides::*;
+pub use transit::*;
 pub use yarkovsky::*;
 
 use rayon::prelude::*;
 use std::collections::VecDeque;
+use std::sync::OnceLock;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering as AtomicOrdering;
-use std::sync::OnceLock;
 
 static DUST_VERSION_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -734,20 +734,12 @@ pub fn physical_mode() -> bool {
 
 /// Poynting–Robertson boost in use: 1.0 in physical mode.
 pub fn pr_drag_boost() -> f64 {
-    if physical_mode() {
-        1.0
-    } else {
-        PR_DRAG_BOOST
-    }
+    if physical_mode() { 1.0 } else { PR_DRAG_BOOST }
 }
 
 /// Tidal boost in use: 1.0 in physical mode.
 pub fn tidal_boost() -> f64 {
-    if physical_mode() {
-        1.0
-    } else {
-        TIDAL_BOOST
-    }
+    if physical_mode() { 1.0 } else { TIDAL_BOOST }
 }
 
 /// Belt grinding rate in use: 0.0 in physical mode.
@@ -1611,6 +1603,9 @@ pub fn habitable_zone_au(kind: BodyKind, m: f64) -> (f64, f64) {
 }
 
 /// Sum the flux at `(x, y)` from every luminous body except `skip`.
+///
+/// The sample height is `skip`'s z (callers pass their own index, with
+/// `x`, `y` equal to that body's position), so the sum is fully 3D.
 ///
 /// Units: solar luminosities per (AU)². The distance is clamped at 1e-6 AU
 /// (d² ≥ 1e-12 AU²) to keep a body sitting on a star finite; that distance

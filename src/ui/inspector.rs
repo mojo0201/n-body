@@ -1,11 +1,10 @@
 //! Split out of the former single-file `ui.rs`; see `mod.rs`.
 
-
 use egui::Color32;
 
+use super::*;
 use crate::physics::{self as ph, Bodies, BodyKind, BodyOrigin};
 use crate::theme::theme;
-use super::*;
 
 /// Rows for the selection grid. Split out from `selection_window` so that
 /// the grid's `|ui| selection_rows(...)` closure stays readable.
@@ -117,154 +116,166 @@ pub(super) fn physical_rows(ui: &mut egui::Ui, si: bool, b: &Bodies, i: usize) {
 /// "Stellar" section for stars and stellar remnants.
 pub(super) fn stellar_rows(ui: &mut egui::Ui, si: bool, b: &Bodies, i: usize) {
     let (m, kind) = (b.m[i], b.kind[i]);
-        heading_row(ui, "Stellar");
-        // Evolution-aware accessors: they follow a star's age and the
-        // cooling of white and brown dwarfs.
-        let l = ph::luminosity_of(b, i);
-        // Solar luminosities; neutron stars and white dwarfs get
-        // very small values, which `{:e}` handles gracefully.
-        kv(ui, "luminosity", format!("{:.3e} L☉", l));
-        kv(
-            ui,
-            "temperature",
-            format!("{:.0} K", ph::temperature_of(b, i)),
-        );
-        kv(
-            ui,
-            if kind == BodyKind::Star {
-                "age"
-            } else {
-                "cooling age"
-            },
-            format!("{:.3} Gyr", b.age_gyr[i]),
-        );
-        if b.m_init[i] > 0.0 && ((b.m_init[i] - m) / b.m_init[i]).abs() > 1e-6 {
-            kv(ui, "initial mass", fmt_mass(b.m_init[i], si));
-            kv(
-                ui,
-                "mass lost",
-                format!("{:.2} %", 100.0 * (b.m_init[i] - m) / b.m_init[i]),
-            );
-        }
-        if let Some(phase) = ph::phase_of(b, i) {
-            kv(
-                ui,
-                "phase",
-                match phase {
-                    ph::StellarPhase::MainSequence => "main sequence",
-                    ph::StellarPhase::RedGiant => "red giant",
-                    ph::StellarPhase::RedSupergiant => "red supergiant",
-                },
-            );
-            let left = ph::star_time_left_gyr(b, i);
-            kv(
-                ui,
-                "time to remnant",
-                if left >= 0.1 {
-                    format!("{:.2} Gyr", left)
-                } else {
-                    format!("{:.0} Myr", left * 1000.0)
-                },
-            );
-            let (rk, rm) = ph::remnant_of(b.m_init[i]);
-            let name = match rk {
-                BodyKind::WhiteDwarf => "white dwarf",
-                BodyKind::NeutronStar => "neutron star",
-                _ => "black hole",
-            };
-            kv(
-                ui,
-                "will become",
-                format!("{} ({})", name, ph::mass_str(rm)),
-            );
+    heading_row(ui, "Stellar");
+    // Evolution-aware accessors: they follow a star's age and the
+    // cooling of white and brown dwarfs.
+    let l = ph::luminosity_of(b, i);
+    // Solar luminosities; neutron stars and white dwarfs get
+    // very small values, which `{:e}` handles gracefully.
+    kv(ui, "luminosity", format!("{:.3e} L☉", l));
+    kv(
+        ui,
+        "temperature",
+        format!("{:.0} K", ph::temperature_of(b, i)),
+    );
+    kv(
+        ui,
+        if kind == BodyKind::Star {
+            "age"
         } else {
-            kv(ui, "stage", "remnant");
-        }
-        // Habitable zone is only defined for bodies that have a
-        // luminosity; `habitable_zone_of` returns `(NaN, NaN)` for
-        // dark ones, which the `hz0.is_finite()` check filters out.
-        let (hz0, hz1) = ph::habitable_zone_of(b, i);
-        if hz0.is_finite() {
-            kv(ui, "habitable zone", format!("{:.2} – {:.2} AU", hz0, hz1));
-        }
+            "cooling age"
+        },
+        format!("{:.3} Gyr", b.age_gyr[i]),
+    );
+    if b.m_init[i] > 0.0 && ((b.m_init[i] - m) / b.m_init[i]).abs() > 1e-6 {
+        kv(ui, "initial mass", fmt_mass(b.m_init[i], si));
+        kv(
+            ui,
+            "mass lost",
+            format!("{:.2} %", 100.0 * (b.m_init[i] - m) / b.m_init[i]),
+        );
+    }
+    if let Some(phase) = ph::phase_of(b, i) {
+        kv(
+            ui,
+            "phase",
+            match phase {
+                ph::StellarPhase::MainSequence => "main sequence",
+                ph::StellarPhase::RedGiant => "red giant",
+                ph::StellarPhase::RedSupergiant => "red supergiant",
+            },
+        );
+        let left = ph::star_time_left_gyr(b, i);
+        kv(
+            ui,
+            "time to remnant",
+            if left >= 0.1 {
+                format!("{:.2} Gyr", left)
+            } else {
+                format!("{:.0} Myr", left * 1000.0)
+            },
+        );
+        let (rk, rm) = ph::remnant_of(b.m_init[i]);
+        let name = match rk {
+            BodyKind::WhiteDwarf => "white dwarf",
+            BodyKind::NeutronStar => "neutron star",
+            _ => "black hole",
+        };
+        kv(
+            ui,
+            "will become",
+            format!("{} ({})", name, ph::mass_str(rm)),
+        );
+    } else {
+        kv(ui, "stage", "remnant");
+    }
+    // Habitable zone is only defined for bodies that have a
+    // luminosity; `habitable_zone_of` returns `(NaN, NaN)` for
+    // dark ones, which the `hz0.is_finite()` check filters out.
+    let (hz0, hz1) = ph::habitable_zone_of(b, i);
+    if hz0.is_finite() {
+        kv(ui, "habitable zone", format!("{:.2} – {:.2} AU", hz0, hz1));
+    }
 }
 
 /// "Climate" section (flux, temperature, zone, rotation, tidal heating) for
 /// planets that receive stellar flux.
 pub(super) fn climate_rows(ui: &mut egui::Ui, b: &Bodies, i: usize, parent: Option<usize>) {
-        // Stellar flux at the body's current position, summed over all
-        // luminous bodies in the system. A planet in a binary system
-        // sees both stars, and this correctly accounts for that.
-        let s = ph::stellar_flux(b, b.x[i], b.y[i], i);
-        if s > 0.0 {
-            heading_row(ui, "Climate");
-            kv(ui, "stellar flux", format!("{:.2} S⊕", s));
-            // Equilibrium temperature: T = 255 K * S^(1/4) (Bond albedo 0.3). No greenhouse — actual surface
-            // temperatures are higher, but the user gets the right idea.
+    // Stellar flux at the body's current position, summed over all
+    // luminous bodies in the system. A planet in a binary system
+    // sees both stars, and this correctly accounts for that.
+    let s = ph::stellar_flux(b, b.x[i], b.y[i], i);
+    if s > 0.0 {
+        heading_row(ui, "Climate");
+        kv(ui, "stellar flux", format!("{:.2} S⊕", s));
+        // Equilibrium temperature: T = 255 K * S^(1/4) (Bond albedo 0.3). No greenhouse — actual surface
+        // temperatures are higher, but the user gets the right idea.
+        kv(
+            ui,
+            "equilibrium temp",
+            format!(
+                "{:.0} K ({:.0} °C)",
+                ph::equilibrium_temp(s),
+                ph::equilibrium_temp(s) - 273.15
+            ),
+        );
+        // "Habitable zone" here is a very rough 0.36..1.1 S_earth
+        // (the standard Kasting-ish bounds). Labeled "zone" not
+        // "habitable" because the sim doesn't know about atmosphere.
+        let (hz_in, hz_out) = ph::hz_flux_limits(ph::stellar_flux_teff(b, b.x[i], b.y[i], i));
+        let (txt, col) = if s > hz_in {
+            ("too hot", theme().colors.warn())
+        } else if s >= hz_out {
+            ("in habitable zone", theme().colors.good())
+        } else {
+            ("too cold", theme().colors.accent())
+        };
+        kv_color(ui, "zone", txt, col);
+        if matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet)
+            && b.origin[i] == BodyOrigin::Spawned
+        {
+            let c = ph::surface_climate(b, i, s, hz_in, hz_out);
+            let (label, what) = match c.atmosphere {
+                ph::Atmosphere::Giant => ("cloud-top temp", "giant planet"),
+                ph::Atmosphere::None => ("surface temp (est.)", "airless"),
+                ph::Atmosphere::Thin => ("surface temp (est.)", "thin atmosphere"),
+                ph::Atmosphere::Full if c.frozen => {
+                    ("surface temp (est.)", "atmosphere, frozen over")
+                }
+                ph::Atmosphere::Full => ("surface temp (est.)", "atmosphere"),
+                ph::Atmosphere::Runaway => ("surface temp (est.)", "runaway greenhouse"),
+            };
             kv(
                 ui,
-                "equilibrium temp",
+                label,
                 format!(
-                    "{:.0} K ({:.0} °C)",
-                    ph::equilibrium_temp(s),
-                    ph::equilibrium_temp(s) - 273.15
+                    "{:.0} K ({:.0} °C), {}",
+                    c.t_surface,
+                    c.t_surface - 273.15,
+                    what
                 ),
             );
-            // "Habitable zone" here is a very rough 0.36..1.1 S_earth
-            // (the standard Kasting-ish bounds). Labeled "zone" not
-            // "habitable" because the sim doesn't know about atmosphere.
-            let (hz_in, hz_out) =
-                ph::hz_flux_limits(ph::stellar_flux_teff(b, b.x[i], b.y[i], i));
-            let (txt, col) = if s > hz_in {
-                ("too hot", theme().colors.warn())
-            } else if s >= hz_out {
-                ("in habitable zone", theme().colors.good())
+        }
+    }
+    // Rotation and tidal heating (needs a parent to compare against).
+    if let Some(p) = parent {
+        let inertia = 0.3 * b.m[i] * b.r[i] * b.r[i];
+        if inertia > 0.0 && b.spin[i] != 0.0 {
+            let omega = b.spin[i] / inertia;
+            let o = ph::orbit_info(b, i, p);
+            let day_s = std::f64::consts::TAU / omega.abs() * ph::time_unit_s();
+            let locked = o.bound
+                && o.period.is_finite()
+                && (omega.abs() * o.period / std::f64::consts::TAU - 1.0).abs() < 0.02;
+            let txt = if locked {
+                "tidally locked".to_string()
+            } else if day_s < 172_800.0 {
+                format!("{:.1} h day", day_s / 3600.0)
             } else {
-                ("too cold", theme().colors.accent())
+                format!("{:.1} d day", day_s / 86_400.0)
             };
-            kv_color(ui, "zone", txt, col);
-            if matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet) && b.origin[i] == BodyOrigin::Spawned {
-                let c = ph::surface_climate(b, i, s, hz_in, hz_out);
-                let (label, what) = match c.atmosphere {
-                    ph::Atmosphere::Giant => ("cloud-top temp", "giant planet"),
-                    ph::Atmosphere::None => ("surface temp (est.)", "airless"),
-                    ph::Atmosphere::Thin => ("surface temp (est.)", "thin atmosphere"),
-                    ph::Atmosphere::Full if c.frozen => ("surface temp (est.)", "atmosphere, frozen over"),
-                    ph::Atmosphere::Full => ("surface temp (est.)", "atmosphere"),
-                    ph::Atmosphere::Runaway => ("surface temp (est.)", "runaway greenhouse"),
-                };
-                kv(ui, label, format!("{:.0} K ({:.0} °C), {}", c.t_surface, c.t_surface - 273.15, what));
-            }
+            kv(ui, "rotation", txt);
         }
-        // Rotation and tidal heating (needs a parent to compare against).
-        if let Some(p) = parent {
-            let inertia = 0.3 * b.m[i] * b.r[i] * b.r[i];
-            if inertia > 0.0 && b.spin[i] != 0.0 {
-                let omega = b.spin[i] / inertia;
-                let o = ph::orbit_info(b, i, p);
-                let day_s = std::f64::consts::TAU / omega.abs() * ph::time_unit_s();
-                let locked = o.bound
-                    && o.period.is_finite()
-                    && (omega.abs() * o.period / std::f64::consts::TAU - 1.0).abs() < 0.02;
-                let txt = if locked {
-                    "tidally locked".to_string()
-                } else if day_s < 172_800.0 {
-                    format!("{:.1} h day", day_s / 3600.0)
-                } else {
-                    format!("{:.1} d day", day_s / 86_400.0)
-                };
-                kv(ui, "rotation", txt);
-            }
-            let w = ph::tidal_heating_w(b, i, p);
-            if w > 1e8 {
-                let area = 4.0 * std::f64::consts::PI * (b.r[i] * ph::LEN_KM * 1e3).powi(2);
-                kv(
-                    ui,
-                    "tidal heating",
-                    format!("{:.1e} W ({:.2} W/m²)", w, w / area),
-                );
-            }
+        let w = ph::tidal_heating_w(b, i, p);
+        if w > 1e8 {
+            let area = 4.0 * std::f64::consts::PI * (b.r[i] * ph::LEN_KM * 1e3).powi(2);
+            kv(
+                ui,
+                "tidal heating",
+                format!("{:.1e} W ({:.2} W/m²)", w, w / area),
+            );
         }
+    }
 }
 
 /// "Orbit" section relative to the parent `p`.
@@ -367,12 +378,17 @@ pub(super) fn state_rows(ui: &mut egui::Ui, si: bool, b: &Bodies, i: usize, pare
     kv(
         ui,
         "position",
-        format!("{}, {}", fmt_len(b.x[i], si), fmt_len(b.y[i], si)),
+        format!(
+            "{}, {}, {}",
+            fmt_len(b.x[i], si),
+            fmt_len(b.y[i], si),
+            fmt_len(b.z[i], si)
+        ),
     );
     // "speed (frame)" is the body's speed in the simulation's inertial
     // frame — *not* relative to the primary. The orbit section shows
     // relative speed if the body has a parent.
-    let v = (b.vx[i] * b.vx[i] + b.vy[i] * b.vy[i]).sqrt();
+    let v = (b.vx[i] * b.vx[i] + b.vy[i] * b.vy[i] + b.vz[i] * b.vz[i]).sqrt();
     kv(ui, "speed (frame)", fmt_speed(v, si));
     kv(ui, "momentum", format!("{:.3e}", m * v));
     kv(ui, "kinetic energy", format!("{:.3e}", 0.5 * m * v * v));
@@ -380,15 +396,18 @@ pub(super) fn state_rows(ui: &mut egui::Ui, si: bool, b: &Bodies, i: usize, pare
         kv(ui, "spin ang. momentum", format!("{:.3e}", b.spin[i]));
     }
     if let Some(prim) = ph::primary_index(b)
-        && prim != i && parent != Some(prim) {
-            let dx = b.x[i] - b.x[prim];
-            let dy = b.y[i] - b.y[prim];
-            kv(
-                ui,
-                "distance from primary",
-                fmt_len((dx * dx + dy * dy).sqrt(), si),
-            );
-        }
+        && prim != i
+        && parent != Some(prim)
+    {
+        let dx = b.x[i] - b.x[prim];
+        let dy = b.y[i] - b.y[prim];
+        let dz = b.z[i] - b.z[prim];
+        kv(
+            ui,
+            "distance from primary",
+            fmt_len((dx * dx + dy * dy + dz * dz).sqrt(), si),
+        );
+    }
     let heavier = (0..b.len()).filter(|&k| b.m[k] > m).count();
     kv(ui, "mass rank", format!("#{} of {}", heavier + 1, b.len()));
     // Collision immunity: a short post-collision grace period during which
@@ -406,4 +425,3 @@ pub(super) fn state_rows(ui: &mut egui::Ui, si: bool, b: &Bodies, i: usize, pare
 // ---------------------------------------------------------------------------
 // Body list
 // ---------------------------------------------------------------------------
-

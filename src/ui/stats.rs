@@ -1,7 +1,5 @@
 //! Split out of the former single-file `ui.rs`; see `mod.rs`.
 
-
-
 use crate::physics::{self as ph, Bodies, BodyKind, BodyOrigin};
 
 /// Snapshot of the whole-system statistics, recomputed every 250 ms.
@@ -153,12 +151,13 @@ pub(super) fn count_moons(b: &Bodies, s: &mut StatsSnapshot) {
     let (mut moons_planet, mut moons_dwarf) = (0, 0);
     for i in (0..b.len()).filter(|&i| is_spawned_planet(i)) {
         if let Some(p) = parent_of(b, i)
-            && is_spawned_planet(p) {
-                match b.kind[i] {
-                    BodyKind::Planet => moons_planet += 1,
-                    _ => moons_dwarf += 1,
-                }
+            && is_spawned_planet(p)
+        {
+            match b.kind[i] {
+                BodyKind::Planet => moons_planet += 1,
+                _ => moons_dwarf += 1,
             }
+        }
     }
     s.moons = Some(moons_planet + moons_dwarf);
     s.planets -= moons_planet.min(s.planets);
@@ -167,14 +166,16 @@ pub(super) fn count_moons(b: &Bodies, s: &mut StatsSnapshot) {
 
 /// Mass by group, kinetic energy, barycentre motion and the oldest star.
 pub(super) fn add_mass_and_motion(b: &Bodies, s: &mut StatsSnapshot) {
-    let (mut mx, mut my, mut mvx, mut mvy) = (0.0, 0.0, 0.0, 0.0);
+    let (mut mx, mut my, mut mz, mut mvx, mut mvy, mut mvz) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     for i in 0..b.len() {
         let m = b.m[i];
         mx += m * b.x[i];
         my += m * b.y[i];
         mvx += m * b.vx[i];
         mvy += m * b.vy[i];
-        s.kinetic += 0.5 * m * (b.vx[i] * b.vx[i] + b.vy[i] * b.vy[i]);
+        mz += m * b.z[i];
+        mvz += m * b.vz[i];
+        s.kinetic += 0.5 * m * (b.vx[i] * b.vx[i] + b.vy[i] * b.vy[i] + b.vz[i] * b.vz[i]);
         match b.kind[i] {
             BodyKind::Planet | BodyKind::DwarfPlanet => {
                 let o = b.origin[i];
@@ -198,8 +199,9 @@ pub(super) fn add_mass_and_motion(b: &Bodies, s: &mut StatsSnapshot) {
     if s.total_mass > 0.0 {
         let cx = mx / s.total_mass;
         let cy = my / s.total_mass;
-        s.com_dist = (cx * cx + cy * cy).sqrt();
-        s.com_speed = (mvx * mvx + mvy * mvy).sqrt() / s.total_mass;
+        let cz = mz / s.total_mass;
+        s.com_dist = (cx * cx + cy * cy + cz * cz).sqrt();
+        s.com_speed = (mvx * mvx + mvy * mvy + mvz * mvz).sqrt() / s.total_mass;
     }
 }
 
@@ -217,11 +219,13 @@ pub(super) fn add_primary_stats(b: &Bodies, s: &mut StatsSnapshot, p: usize) {
     for i in (0..b.len()).filter(|&i| i != p) {
         let dx = b.x[i] - b.x[p];
         let dy = b.y[i] - b.y[p];
-        let r = (dx * dx + dy * dy).sqrt().max(1e-12);
+        let dz = b.z[i] - b.z[p];
+        let r = (dx * dx + dy * dy + dz * dz).sqrt().max(1e-12);
         let dvx = b.vx[i] - b.vx[p];
         let dvy = b.vy[i] - b.vy[p];
+        let dvz = b.vz[i] - b.vz[p];
         let mu = ph::G * (b.m[p] + b.m[i]);
-        if 0.5 * (dvx * dvx + dvy * dvy) - mu / r >= 0.0 {
+        if 0.5 * (dvx * dvx + dvy * dvy + dvz * dvz) - mu / r >= 0.0 {
             s.unbound += 1;
         } else if far.is_none_or(|(_, d)| r > d) {
             far = Some((i, r));
@@ -248,4 +252,3 @@ pub(super) fn count_habitable(b: &Bodies) -> usize {
         })
         .count()
 }
-

@@ -20,8 +20,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use egui::{Align2, Color32, FontId, RichText, Stroke};
 
 use crate::physics::{self as ph, Bodies, BodyKind, BodyOrigin};
-use crate::view::View3;
 use crate::theme::{bold_mono, install_fonts, medium, theme};
+use crate::view::View3;
 
 mod diagnostics;
 use diagnostics::*;
@@ -854,84 +854,162 @@ fn info_text(k: &str) -> Option<&'static str> {
     Some(match k.trim() {
         // ---- System ----
         "elapsed" => "Simulated time since this system was created.",
-        "seed" => "Base62 code that rebuilds this exact random system. Type it into the seed box and press Generate to get it again.",
+        "seed" => {
+            "Base62 code that rebuilds this exact random system. Type it into the seed box and press Generate to get it again."
+        }
         "systems" => "Number of separate planetary systems, times the target body count of each.",
         "loaded" => "Name of the library preset that is loaded.",
-        "bodies" => "Live number of bodies, with a breakdown: stars (★), brown dwarfs (☾), white dwarfs (✦), neutron stars (✹), black holes (●), planets, moons, comets and debris.",
+        "bodies" => {
+            "Live number of bodies, with a breakdown: stars (★), brown dwarfs (☾), white dwarfs (✦), neutron stars (✹), black holes (●), planets, moons, comets and debris."
+        }
         "total mass" => "Sum of the masses of every body.",
-        "phase mix" => "How many stars are on the main sequence or are giants, and how many remnants exist (white dwarfs, neutron stars, black holes).",
-        "mass split" => "Share of the total mass held by stars and remnants, by planets, and by debris.",
+        "phase mix" => {
+            "How many stars are on the main sequence or are giants, and how many remnants exist (white dwarfs, neutron stars, black holes)."
+        }
+        "mass split" => {
+            "Share of the total mass held by stars and remnants, by planets, and by debris."
+        }
         // ---- Population ----
-        "primary" => "The most massive star-like body. Most distances and orbits are measured from it.",
+        "primary" => {
+            "The most massive star-like body. Most distances and orbits are measured from it."
+        }
         "heaviest planet" => "The most massive planet that was spawned with the system.",
-        "farthest bound" => "The body farthest from the primary that is still gravitationally bound to it.",
-        "on escape orbits" => "Bodies moving fast enough to leave the primary for good (kinetic energy above the gravitational pull).",
-        "in habitable zone" => "Planets inside the habitable zone (Kopparapu limits, which depend on the star's colour; about 0.36 to 1.1 times Earth's sunlight for a Sun-like star). This ignores atmosphere, so it is a rough guide.",
+        "farthest bound" => {
+            "The body farthest from the primary that is still gravitationally bound to it."
+        }
+        "on escape orbits" => {
+            "Bodies moving fast enough to leave the primary for good (kinetic energy above the gravitational pull)."
+        }
+        "in habitable zone" => {
+            "Planets inside the habitable zone (Kopparapu limits, which depend on the star's colour; about 0.36 to 1.1 times Earth's sunlight for a Sun-like star). This ignores atmosphere, so it is a rough guide."
+        }
         "oldest star" => "Age of the oldest star, in billions of years.",
-        "planet eccentricity" => "Eccentricity is how stretched an orbit is: 0 is a circle, close to 1 is a long thin ellipse. Shows the mean and maximum over planets.",
+        "planet eccentricity" => {
+            "Eccentricity is how stretched an orbit is: 0 is a circle, close to 1 is a long thin ellipse. Shows the mean and maximum over planets."
+        }
         // ---- Events ----
         "merges" => "Collisions slow enough that two bodies joined into one.",
         "impacts" => "Fast collisions that threw out debris.",
-        "torn apart" => "Bodies broken up by tides after passing inside the Roche limit of a heavier body.",
+        "torn apart" => {
+            "Bodies broken up by tides after passing inside the Roche limit of a heavier body."
+        }
         "escaped" => "Bodies that left the system and were removed.",
         // ---- Conservation ----
-        "integrator drift" => "How much the total energy has changed because of numerical error in the solver, as a percent of the starting energy. Near 0 is good; above 1 % means the integration is struggling.",
-        "heat / escapes" => "Energy removed or added by physical events (mergers, break-ups, escapes) as a percent. This is real loss, not solver error.",
-        "ang. momentum" => "Total angular momentum (how much the whole system spins around). It should stay nearly constant when nothing leaves.",
-        "kinetic energy" => "Total energy of motion, half of mass times speed squared, summed over all bodies. In simulation units.",
+        "integrator drift" => {
+            "How much the total energy has changed because of numerical error in the solver, as a percent of the starting energy. Near 0 is good; above 1 % means the integration is struggling."
+        }
+        "heat / escapes" => {
+            "Energy removed or added by physical events (mergers, break-ups, escapes) as a percent. This is real loss, not solver error."
+        }
+        "ang. momentum" => {
+            "Total angular momentum (how much the whole system spins around). It should stay nearly constant when nothing leaves."
+        }
+        "kinetic energy" => {
+            "Total energy of motion, half of mass times speed squared, summed over all bodies. In simulation units."
+        }
         "barycentre offset" => "Distance of the system's centre of mass from the origin.",
-        "barycentre speed" => "Speed of the centre of mass. It should be near zero unless a body was kicked or left.",
+        "barycentre speed" => {
+            "Speed of the centre of mass. It should be near zero unless a body was kicked or left."
+        }
         // ---- Solver ----
-        "gravity" => "Method used to compute gravity: direct pair sums (exact), the same in parallel, or the Barnes-Hut tree (approximate, fast for many bodies; theta sets the accuracy).",
+        "gravity" => {
+            "Method used to compute gravity: direct pair sums (exact), the same in parallel, or the Barnes-Hut tree (approximate, fast for many bodies; theta sets the accuracy)."
+        }
         "base step" => "Length of one basic time step, in simulated hours.",
-        "integrator" => "Numerical method that advances the bodies: Yoshida 4th order for small calm systems, block leapfrog with variable steps otherwise.",
-        "fine ticks / step" => "Close encounters make the solver cut the step into smaller pieces. This is how many pieces were used, and the rung is the depth of subdivision.",
+        "integrator" => {
+            "Numerical method that advances the bodies: Yoshida 4th order for small calm systems, block leapfrog with variable steps otherwise."
+        }
+        "fine ticks / step" => {
+            "Close encounters make the solver cut the step into smaller pieces. This is how many pieces were used, and the rung is the depth of subdivision."
+        }
         "steps/s" => "How many base steps the simulation runs per real second.",
         "zoom" => "Screen pixels per gigametre (1 Gm = a million km).",
         // ---- Physical ----
         "mass" => "How much matter the body contains.",
         "vs Earth" => "Mass divided by the mass of Earth.",
-        "horizon radius" => "Radius of the event horizon, the point of no return around a black hole.",
+        "horizon radius" => {
+            "Radius of the event horizon, the point of no return around a black hole."
+        }
         "capture radius" => "How close another body must come to be swallowed.",
-        "escape speed" => "Speed needed to leave the body's surface and never fall back. For a black hole it is the speed of light.",
+        "escape speed" => {
+            "Speed needed to leave the body's surface and never fall back. For a black hole it is the speed of light."
+        }
         "radius" => "Distance from the centre to the surface.",
-        "bulk density" | "density" => "Mass divided by volume, in grams per cubic centimetre. Water is 1, rock about 3 to 5, iron about 8.",
+        "bulk density" | "density" => {
+            "Mass divided by volume, in grams per cubic centimetre. Water is 1, rock about 3 to 5, iron about 8."
+        }
         "surface gravity" => "Strength of gravity at the surface, in multiples of Earth's.",
         // ---- Stellar ----
         "luminosity" => "Energy output in units of the Sun's (L☉).",
         "temperature" => "Surface temperature in kelvin.",
-        "age" | "cooling age" => "Age of the star in billions of years. For a remnant it is the time since it cooled.",
+        "age" | "cooling age" => {
+            "Age of the star in billions of years. For a remnant it is the time since it cooled."
+        }
         "initial mass" => "Mass at birth, before the star lost material.",
         "mass lost" => "Share of the birth mass lost through stellar winds and evolution.",
-        "phase" => "Stage of the star's life: main sequence (fusing hydrogen), red giant or red supergiant.",
+        "phase" => {
+            "Stage of the star's life: main sequence (fusing hydrogen), red giant or red supergiant."
+        }
         "time to remnant" => "Time left until the star ends its life and leaves a remnant.",
-        "will become" => "The remnant it will leave, with its mass: white dwarf, neutron star or black hole.",
+        "will become" => {
+            "The remnant it will leave, with its mass: white dwarf, neutron star or black hole."
+        }
         "stage" => "This body is a stellar remnant and no longer evolves as a star.",
-        "habitable zone" => "Range of distances, in AU, where a planet could have liquid water on the surface.",
+        "habitable zone" => {
+            "Range of distances, in AU, where a planet could have liquid water on the surface."
+        }
         // ---- Climate ----
-        "stellar flux" => "Starlight received, as a multiple of what Earth gets from the Sun (S⊕). Summed over every luminous body.",
-        "equilibrium temp" => "Temperature a bare rock would settle to from starlight alone, without a greenhouse effect. Real surfaces are usually warmer.",
-        "rotation" => "How fast the body spins. A planet whose day equals its year always shows one face to its star (tidally locked).",
-        "tidal heating" => "Heat from flexing as the body is squeezed along an eccentric orbit (Io is the Solar System's example). Earth's internal heat is about 0.09 W/m².",
-        "zone" => "Whether the flux is too hot, in the habitable range (star-colour dependent, ~0.36 to 1.1 S⊕ for the Sun), or too cold.",
+        "stellar flux" => {
+            "Starlight received, as a multiple of what Earth gets from the Sun (S⊕). Summed over every luminous body."
+        }
+        "equilibrium temp" => {
+            "Temperature a bare rock would settle to from starlight alone, without a greenhouse effect. Real surfaces are usually warmer."
+        }
+        "rotation" => {
+            "How fast the body spins. A planet whose day equals its year always shows one face to its star (tidally locked)."
+        }
+        "tidal heating" => {
+            "Heat from flexing as the body is squeezed along an eccentric orbit (Io is the Solar System's example). Earth's internal heat is about 0.09 W/m²."
+        }
+        "zone" => {
+            "Whether the flux is too hot, in the habitable range (star-colour dependent, ~0.36 to 1.1 S⊕ for the Sun), or too cold."
+        }
         // ---- Orbit ----
         "orbits" => "The body this one is gravitationally bound to (its parent).",
         "distance" => "Current distance to the parent.",
         "speed" => "Speed relative to the parent.",
-        "direction" => "Whether it goes around its parent counter-clockwise or clockwise as seen on screen.",
-        "speed / circular" => "Current speed divided by the speed of a circular orbit at this distance. 1 is circular, above 1 is faster, and about 1.41 or more means escape.",
-        "specific ang. mom." => "Angular momentum per unit mass about the parent. It sets the shape and size of the orbit.",
+        "direction" => {
+            "Whether it goes around its parent counter-clockwise or clockwise as seen on screen."
+        }
+        "speed / circular" => {
+            "Current speed divided by the speed of a circular orbit at this distance. 1 is circular, above 1 is faster, and about 1.41 or more means escape."
+        }
+        "specific ang. mom." => {
+            "Angular momentum per unit mass about the parent. It sets the shape and size of the orbit."
+        }
         "mass / parent" => "Mass of this body divided by the mass of its parent.",
         "semi-major axis" => "Half the longest width of the orbit ellipse: the average orbit size.",
-        "eccentricity" => "How stretched the orbit is: 0 is a circle, close to 1 is a long thin ellipse.",
+        "eccentricity" => {
+            "How stretched the orbit is: 0 is a circle, close to 1 is a long thin ellipse."
+        }
         "period" => "Time for one full orbit.",
         "periapsis" => "Closest distance to the parent on the orbit.",
         "apoapsis" => "Farthest distance from the parent on the orbit.",
-        "warning" => "Shown when the orbit will pass through the parent's surface, so a collision is coming.",
-        "state" => "Shown when the orbit is unbound: the body is on an escape path and will not return.",
-        "Hill sphere of parent" => "Region around the parent where its gravity beats that of the star. A moon must stay inside it to remain bound.",
-        "Hill radius" => "Radius of the region around this planet where its own gravity wins over the star's. Moons must orbit inside it.",
-        "Roche limit" => "Distance inside which tides from the parent are stronger than the body's own gravity and tear it apart. Orange when within 1.5 times the limit.",
+        "warning" => {
+            "Shown when the orbit will pass through the parent's surface, so a collision is coming."
+        }
+        "state" => {
+            "Shown when the orbit is unbound: the body is on an escape path and will not return."
+        }
+        "Hill sphere of parent" => {
+            "Region around the parent where its gravity beats that of the star. A moon must stay inside it to remain bound."
+        }
+        "Hill radius" => {
+            "Radius of the region around this planet where its own gravity wins over the star's. Moons must orbit inside it."
+        }
+        "Roche limit" => {
+            "Distance inside which tides from the parent are stronger than the body's own gravity and tear it apart. Orange when within 1.5 times the limit."
+        }
         // ---- State ----
         "position" => "Coordinates in the simulation frame.",
         "speed (frame)" => "Speed in the simulation's own frame, not relative to the parent.",
@@ -939,14 +1017,26 @@ fn info_text(k: &str) -> Option<&'static str> {
         "spin ang. momentum" => "Angular momentum of the body's own rotation.",
         "distance from primary" => "Distance to the most massive star-like body.",
         "mass rank" => "Position in the list of all bodies sorted by mass (1 is the heaviest).",
-        "collision immunity" => "Time left of a short grace period after a collision, during which the body cannot collide again.",
-        "origin" => "How the body came to exist: comet, belt body, debris from an impact, interstellar visitor or rogue planet.",
+        "collision immunity" => {
+            "Time left of a short grace period after a collision, during which the body cannot collide again."
+        }
+        "origin" => {
+            "How the body came to exist: comet, belt body, debris from an impact, interstellar visitor or rogue planet."
+        }
         // ---- Diagnostics ----
-        "energy drift" => "Change of total energy because of solver error, in percent of the start value.",
-        "energy dissipated" => "Energy removed or added by mergers, break-ups and escapes, in percent.",
-        "ang. momentum change" => "Change of total angular momentum since the baseline, in percent.",
+        "energy drift" => {
+            "Change of total energy because of solver error, in percent of the start value."
+        }
+        "energy dissipated" => {
+            "Energy removed or added by mergers, break-ups and escapes, in percent."
+        }
+        "ang. momentum change" => {
+            "Change of total angular momentum since the baseline, in percent."
+        }
         "steps / s" => "Base simulation steps per real second.",
-        "fine steps" => "Number of small sub-steps used in the last step. More means a close encounter.",
+        "fine steps" => {
+            "Number of small sub-steps used in the last step. More means a close encounter."
+        }
         "events logged" => "Number of entries in the event log.",
         // ---- Stats sub-rows: body counts ----
         "stars" => "Hydrogen-burning stars (giants are counted here too).",
@@ -955,7 +1045,9 @@ fn info_text(k: &str) -> Option<&'static str> {
         "neutron stars" => "Neutron-star remnants of core-collapse supernovae.",
         "black holes" => "Stellar-mass black holes.",
         "planets" => "Full-sized planets orbiting the primary.",
-        "dwarf planets" => "Dwarf planets (Pluto-like: massive enough to be round, not to clear their neighbourhood).",
+        "dwarf planets" => {
+            "Dwarf planets (Pluto-like: massive enough to be round, not to clear their neighbourhood)."
+        }
         "moons" => "Moons orbiting planets and dwarf planets.",
         "comets" => "Comets (origin = Comet), reported separately from planets.",
         "interstellar" => "Interstellar objects currently passing through the system.",
@@ -1052,9 +1144,10 @@ pub fn draw(root: &mut egui::Ui, ui_state: &mut UiState, view: &ViewInfo, b: &Bo
     // falling through, which is why the check lives here and not in
     // `main.rs`'s cleanup.
     if let Some(id) = view.selected
-        && let Some(i) = b.index_of_id(id) {
-            selection_window(ctx, ui_state, view, b, i, &mut act);
-        }
+        && let Some(i) = b.index_of_id(id)
+    {
+        selection_window(ctx, ui_state, view, b, i, &mut act);
+    }
     if ui_state.show_list {
         list_window(ctx, ui_state, view, b, &mut act);
     }
@@ -1111,9 +1204,10 @@ fn nice_length(target: f64) -> f64 {
 #[inline]
 fn drawn_pos(view: &ViewInfo, b: &Bodies, i: usize) -> (f64, f64, f64) {
     if let Some((id, pos)) = view.follow_smooth
-        && b.id[i] == id {
-            return (pos[0], pos[1], pos[2]);
-        }
+        && b.id[i] == id
+    {
+        return (pos[0], pos[1], pos[2]);
+    }
     (b.x[i], b.y[i], b.z[i])
 }
 
@@ -1126,23 +1220,24 @@ fn draw_overlays(ctx: &egui::Context, st: &UiState, view: &ViewInfo, b: &Bodies)
 
     // Selection ring.
     if let Some(id) = view.selected
-        && let Some(i) = b.index_of_id(id) {
-            let (bx, by, bz) = drawn_pos(view, b, i);
-            let c = world_to_screen(view, bx, by, bz);
-            let r_px = (b.r[i] * view.zoom as f64) as f32 / view.ppp;
-            // Ring is 5 points outside the body, or 5 points outside a
-            // 5-point minimum — so a tiny body still gets a visible ring.
-            let r = r_px.max(5.0) + 5.0;
-            painter.circle_stroke(c, r, Stroke::new(1.5_f32, theme().colors.accent()));
-            let label = b.name[i].clone().unwrap_or_else(|| format!("#{}", b.id[i]));
-            painter.text(
-                c + egui::vec2(r + 4.0, -r),
-                Align2::LEFT_BOTTOM,
-                format!("{} {}", label, ph::class_name(b, i)),
-                FontId::monospace(11.0),
-                theme().colors.accent(),
-            );
-        }
+        && let Some(i) = b.index_of_id(id)
+    {
+        let (bx, by, bz) = drawn_pos(view, b, i);
+        let c = world_to_screen(view, bx, by, bz);
+        let r_px = (b.r[i] * view.zoom as f64) as f32 / view.ppp;
+        // Ring is 5 points outside the body, or 5 points outside a
+        // 5-point minimum — so a tiny body still gets a visible ring.
+        let r = r_px.max(5.0) + 5.0;
+        painter.circle_stroke(c, r, Stroke::new(1.5_f32, theme().colors.accent()));
+        let label = b.name[i].clone().unwrap_or_else(|| format!("#{}", b.id[i]));
+        painter.text(
+            c + egui::vec2(r + 4.0, -r),
+            Align2::LEFT_BOTTOM,
+            format!("{} {}", label, ph::class_name(b, i)),
+            FontId::monospace(11.0),
+            theme().colors.accent(),
+        );
+    }
 
     // Labels.
     // Gated on `b.len() <= 5000` because every label is a text shaping +
@@ -1306,7 +1401,11 @@ fn timeline_bar(root: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, act: &mu
         .frame(panel_frame().inner_margin(egui::Margin::symmetric(10, 4)))
         .show(root, |ui| {
             ui.horizontal(|ui| {
-                if ui.small_button("⏮").on_hover_text("previous frame").clicked() {
+                if ui
+                    .small_button("⏮")
+                    .on_hover_text("previous frame")
+                    .clicked()
+                {
                     act.timeline = Some(TimelineAct::Step(-1));
                 }
                 let play = if tl.playing { "⏸" } else { "▶" };
@@ -1519,8 +1618,15 @@ fn stats_section_tabs(ui: &mut egui::Ui, st: &mut UiState) {
             .enumerate()
         {
             let on = st.stats_sections[k];
-            let colour = if on { theme().colors.accent() } else { theme().colors.dim() };
-            if ui.selectable_label(on, RichText::new(*name).small().color(colour)).clicked() {
+            let colour = if on {
+                theme().colors.accent()
+            } else {
+                theme().colors.dim()
+            };
+            if ui
+                .selectable_label(on, RichText::new(*name).small().color(colour))
+                .clicked()
+            {
                 st.stats_sections[k] = !on;
             }
         }
@@ -1536,172 +1642,172 @@ fn stats_system_rows(
     b: &Bodies,
     si: bool,
 ) {
-                heading_row(ui, "System");
-                kv(ui, "elapsed", fmt_time(b.time, si));
-                kv(ui, "seed", ph::seed_to_base62(view.seed));
-                kv(
-                    ui,
-                    "systems",
-                    format!("{} × {} bodies", view.systems, view.body_count),
-                );
-                if let Some(slug) = &st.loaded_preset_slug {
-                    kv(ui, "loaded", slug.clone());
-                }
-                kv(ui, "bodies", format!("{}", s.n));
-                sub_kv(ui, "stars", format!("{}", s.stars));
-                if s.brown_dwarfs > 0 {
-                    sub_kv(ui, "brown dwarfs", format!("{}", s.brown_dwarfs));
-                }
-                if s.white_dwarfs > 0 {
-                    sub_kv(ui, "white dwarfs", format!("{}", s.white_dwarfs));
-                }
-                if s.neutron_stars > 0 {
-                    sub_kv(ui, "neutron stars", format!("{}", s.neutron_stars));
-                }
-                if s.black_holes > 0 {
-                    sub_kv(ui, "black holes", format!("{}", s.black_holes));
-                }
-                sub_kv(ui, "planets", format!("{}", s.planets));
-                if s.dwarf_planets > 0 {
-                    sub_kv(ui, "dwarf planets", format!("{}", s.dwarf_planets));
-                }
-                if let Some(m) = s.moons {
-                    sub_kv(ui, "moons", format!("{}", m));
-                }
-                if s.comets > 0 {
-                    sub_kv(ui, "comets", format!("{}", s.comets));
-                }
-                if s.interstellar > 0 {
-                    sub_kv(ui, "interstellar", format!("{}", s.interstellar));
-                }
-                if s.rogues > 0 {
-                    sub_kv(ui, "rogues", format!("{}", s.rogues));
-                }
-                let debris_val = if s.belt_bodies > 0 && s.belt_bodies == s.rubble {
-                    format!("{} (all belt)", s.rubble)
-                } else if s.belt_bodies > 0 {
-                    format!("{} ({} belt)", s.rubble, s.belt_bodies)
-                } else {
-                    format!("{}", s.rubble)
-                };
-                sub_kv(ui, "debris", debris_val);
-                kv(ui, "total mass", fmt_mass(s.total_mass, si));
-                heading_row(ui, "phase mix");
-                sub_kv(
-                    ui,
-                    "main sequence",
-                    format!("{}", s.stars.saturating_sub(s.giants)),
-                );
-                sub_kv(ui, "giants", format!("{}", s.giants));
-                sub_kv(ui, "white dwarfs", format!("{}", s.white_dwarfs));
-                sub_kv(ui, "neutron stars", format!("{}", s.neutron_stars));
-                sub_kv(ui, "black holes", format!("{}", s.black_holes));
+    heading_row(ui, "System");
+    kv(ui, "elapsed", fmt_time(b.time, si));
+    kv(ui, "seed", ph::seed_to_base62(view.seed));
+    kv(
+        ui,
+        "systems",
+        format!("{} × {} bodies", view.systems, view.body_count),
+    );
+    if let Some(slug) = &st.loaded_preset_slug {
+        kv(ui, "loaded", slug.clone());
+    }
+    kv(ui, "bodies", format!("{}", s.n));
+    sub_kv(ui, "stars", format!("{}", s.stars));
+    if s.brown_dwarfs > 0 {
+        sub_kv(ui, "brown dwarfs", format!("{}", s.brown_dwarfs));
+    }
+    if s.white_dwarfs > 0 {
+        sub_kv(ui, "white dwarfs", format!("{}", s.white_dwarfs));
+    }
+    if s.neutron_stars > 0 {
+        sub_kv(ui, "neutron stars", format!("{}", s.neutron_stars));
+    }
+    if s.black_holes > 0 {
+        sub_kv(ui, "black holes", format!("{}", s.black_holes));
+    }
+    sub_kv(ui, "planets", format!("{}", s.planets));
+    if s.dwarf_planets > 0 {
+        sub_kv(ui, "dwarf planets", format!("{}", s.dwarf_planets));
+    }
+    if let Some(m) = s.moons {
+        sub_kv(ui, "moons", format!("{}", m));
+    }
+    if s.comets > 0 {
+        sub_kv(ui, "comets", format!("{}", s.comets));
+    }
+    if s.interstellar > 0 {
+        sub_kv(ui, "interstellar", format!("{}", s.interstellar));
+    }
+    if s.rogues > 0 {
+        sub_kv(ui, "rogues", format!("{}", s.rogues));
+    }
+    let debris_val = if s.belt_bodies > 0 && s.belt_bodies == s.rubble {
+        format!("{} (all belt)", s.rubble)
+    } else if s.belt_bodies > 0 {
+        format!("{} ({} belt)", s.rubble, s.belt_bodies)
+    } else {
+        format!("{}", s.rubble)
+    };
+    sub_kv(ui, "debris", debris_val);
+    kv(ui, "total mass", fmt_mass(s.total_mass, si));
+    heading_row(ui, "phase mix");
+    sub_kv(
+        ui,
+        "main sequence",
+        format!("{}", s.stars.saturating_sub(s.giants)),
+    );
+    sub_kv(ui, "giants", format!("{}", s.giants));
+    sub_kv(ui, "white dwarfs", format!("{}", s.white_dwarfs));
+    sub_kv(ui, "neutron stars", format!("{}", s.neutron_stars));
+    sub_kv(ui, "black holes", format!("{}", s.black_holes));
 
-                if s.total_mass > 0.0 {
-                    let pc = |x: f64| 100.0 * x / s.total_mass;
-                    heading_row(ui, "mass split");
-                    sub_kv(ui, "by stars", format!("{:.2} %", pc(s.mass_stellar)));
-                    sub_kv(ui, "by planets", format!("{:.3} %", pc(s.mass_planets)));
-                    sub_kv(ui, "by debris", format!("{:.4} %", pc(s.mass_debris)));
-                }
+    if s.total_mass > 0.0 {
+        let pc = |x: f64| 100.0 * x / s.total_mass;
+        heading_row(ui, "mass split");
+        sub_kv(ui, "by stars", format!("{:.2} %", pc(s.mass_stellar)));
+        sub_kv(ui, "by planets", format!("{:.3} %", pc(s.mass_planets)));
+        sub_kv(ui, "by debris", format!("{:.4} %", pc(s.mass_debris)));
+    }
 }
 
 /// "Population": primary, heaviest planet, farthest bound body, eccentricities.
 fn stats_population_rows(ui: &mut egui::Ui, st: &UiState, s: &StatsSnapshot, si: bool) {
-                heading_row(ui, "Population");
-                if let Some((name, m)) = &s.primary {
-                    kv(ui, "primary", format!("{} ({})", name, fmt_mass(*m, si)));
-                }
-                if let Some((name, m)) = &s.heaviest_planet {
-                    kv(
-                        ui,
-                        "heaviest planet",
-                        format!("{} ({})", name, fmt_mass(*m, si)),
-                    );
-                }
-                if let Some((name, d)) = &s.farthest {
-                    heading_row(ui, "farthest bound");
-                    sub_kv(ui, "body", name.clone());
-                    sub_kv(ui, "from primary", fmt_len(*d, si));
-                }
-                kv(ui, "on escape orbits", format!("{}", s.unbound));
-                if let Some(hz) = s.hz_planets {
-                    kv(ui, "in habitable zone", format!("{}", hz));
-                }
-                if let Some(age) = s.oldest_star_gyr {
-                    kv(ui, "oldest star", format!("{:.3} Gyr", age));
-                }
-                let eccs = &st.diag.eccs;
-                if !eccs.is_empty() {
-                    let mean = eccs.iter().sum::<f64>() / eccs.len() as f64;
-                    let max = eccs.iter().copied().fold(0.0_f64, f64::max);
-                    heading_row(ui, "planet eccentricity");
-                    sub_kv(ui, "mean", format!("{:.3}", mean));
-                    sub_kv(ui, "max", format!("{:.3}", max));
-                    sub_kv(ui, "sampled", format!("{}", eccs.len()));
-                }
+    heading_row(ui, "Population");
+    if let Some((name, m)) = &s.primary {
+        kv(ui, "primary", format!("{} ({})", name, fmt_mass(*m, si)));
+    }
+    if let Some((name, m)) = &s.heaviest_planet {
+        kv(
+            ui,
+            "heaviest planet",
+            format!("{} ({})", name, fmt_mass(*m, si)),
+        );
+    }
+    if let Some((name, d)) = &s.farthest {
+        heading_row(ui, "farthest bound");
+        sub_kv(ui, "body", name.clone());
+        sub_kv(ui, "from primary", fmt_len(*d, si));
+    }
+    kv(ui, "on escape orbits", format!("{}", s.unbound));
+    if let Some(hz) = s.hz_planets {
+        kv(ui, "in habitable zone", format!("{}", hz));
+    }
+    if let Some(age) = s.oldest_star_gyr {
+        kv(ui, "oldest star", format!("{:.3} Gyr", age));
+    }
+    let eccs = &st.diag.eccs;
+    if !eccs.is_empty() {
+        let mean = eccs.iter().sum::<f64>() / eccs.len() as f64;
+        let max = eccs.iter().copied().fold(0.0_f64, f64::max);
+        heading_row(ui, "planet eccentricity");
+        sub_kv(ui, "mean", format!("{:.3}", mean));
+        sub_kv(ui, "max", format!("{:.3}", max));
+        sub_kv(ui, "sampled", format!("{}", eccs.len()));
+    }
 }
 
 /// "Events": cumulative collision and escape counters.
 fn stats_event_rows(ui: &mut egui::Ui, b: &Bodies) {
-                heading_row(ui, "Events");
-                kv(ui, "merges", fmt_count(b.stats.merges));
-                kv(ui, "impacts", fmt_count(b.stats.impacts));
-                kv(ui, "torn apart", fmt_count(b.stats.tidal));
-                kv(ui, "escaped", fmt_count(b.stats.escaped));
+    heading_row(ui, "Events");
+    kv(ui, "merges", fmt_count(b.stats.merges));
+    kv(ui, "impacts", fmt_count(b.stats.impacts));
+    kv(ui, "torn apart", fmt_count(b.stats.tidal));
+    kv(ui, "escaped", fmt_count(b.stats.escaped));
 }
 
 /// "Conservation": integrator drift, ang. momentum, barycentre motion.
 fn stats_conservation_rows(ui: &mut egui::Ui, s: &StatsSnapshot, si: bool) {
-                heading_row(ui, "Conservation");
-                // Green if drift < 1 %, orange if > 1 %, gray if no data.
-                // 1 % is a rough "this is fine for a toy" threshold; at
-                // 4th-order accuracy and rung-0 integration, well-behaved
-                // sims stay under 0.1 %, so 1 % is the point where
-                // something is likely wrong.
-                let drift_col = match s.drift {
-                    Some(d) if d.abs() > 1.0 => theme().colors.warn(),
-                    Some(_) => theme().colors.good(),
-                    None => theme().colors.dim(),
-                };
-                kv_color(ui, "integrator drift", fmt_pct(s.drift), drift_col);
-                kv(ui, "heat / escapes", fmt_pct(s.dissipated));
-                kv(ui, "ang. momentum", format!("{:.4e}", s.ang_mom));
-                kv(ui, "kinetic energy", format!("{:.4e}", s.kinetic));
-                kv(ui, "barycentre offset", fmt_len(s.com_dist, si));
-                kv(ui, "barycentre speed", fmt_speed(s.com_speed, si));
+    heading_row(ui, "Conservation");
+    // Green if drift < 1 %, orange if > 1 %, gray if no data.
+    // 1 % is a rough "this is fine for a toy" threshold; at
+    // 4th-order accuracy and rung-0 integration, well-behaved
+    // sims stay under 0.1 %, so 1 % is the point where
+    // something is likely wrong.
+    let drift_col = match s.drift {
+        Some(d) if d.abs() > 1.0 => theme().colors.warn(),
+        Some(_) => theme().colors.good(),
+        None => theme().colors.dim(),
+    };
+    kv_color(ui, "integrator drift", fmt_pct(s.drift), drift_col);
+    kv(ui, "heat / escapes", fmt_pct(s.dissipated));
+    kv(ui, "ang. momentum", format!("{:.4e}", s.ang_mom));
+    kv(ui, "kinetic energy", format!("{:.4e}", s.kinetic));
+    kv(ui, "barycentre offset", fmt_len(s.com_dist, si));
+    kv(ui, "barycentre speed", fmt_speed(s.com_speed, si));
 }
 
 /// "Solver": which gravity and integration scheme is in use right now.
 fn stats_solver_rows(ui: &mut egui::Ui, b: &Bodies, view: &ViewInfo) {
-                heading_row(ui, "Solver");
-                // The solver names are hardcoded to match `physics.rs`'s
-                // thresholds (PAR_DIRECT_MIN, BH_THRESHOLD). If those
-                // constants change, this display lies. It's cheap enough
-                // not to bother with a single source of truth.
-                let solver = if b.len() < ph::PAR_DIRECT_MIN {
-                    "direct pairs".to_string()
-                } else if b.len() < ph::BH_THRESHOLD {
-                    "direct, parallel".to_string()
-                } else {
-                    format!("Barnes-Hut θ={:.2}", ph::BH_THETA)
-                };
-                kv(ui, "gravity", solver);
-                let dt_s = ph::DT * ph::time_unit_s();
-                kv(ui, "base step", format!("{:.1} h", dt_s / 3600.0));
-                let integ = if b.stats.max_rung == 0 && b.len() < ph::YOSHIDA_MAX_N {
-                    "Yoshida 4th order"
-                } else {
-                    "block leapfrog"
-                };
-                kv(ui, "integrator", integ);
-                kv(
-                    ui,
-                    "fine ticks / step",
-                    format!("{} (rung {})", b.stats.last_nsub, b.stats.max_rung),
-                );
-                kv(ui, "steps/s", format!("{:.0}", view.steps_per_sec));
-                kv(ui, "zoom", format!("{:.4} px/Gm", view.zoom));
+    heading_row(ui, "Solver");
+    // The solver names are hardcoded to match `physics.rs`'s
+    // thresholds (PAR_DIRECT_MIN, BH_THRESHOLD). If those
+    // constants change, this display lies. It's cheap enough
+    // not to bother with a single source of truth.
+    let solver = if b.len() < ph::PAR_DIRECT_MIN {
+        "direct pairs".to_string()
+    } else if b.len() < ph::BH_THRESHOLD {
+        "direct, parallel".to_string()
+    } else {
+        format!("Barnes-Hut θ={:.2}", ph::BH_THETA)
+    };
+    kv(ui, "gravity", solver);
+    let dt_s = ph::DT * ph::time_unit_s();
+    kv(ui, "base step", format!("{:.1} h", dt_s / 3600.0));
+    let integ = if b.stats.max_rung == 0 && b.len() < ph::YOSHIDA_MAX_N {
+        "Yoshida 4th order"
+    } else {
+        "block leapfrog"
+    };
+    kv(ui, "integrator", integ);
+    kv(
+        ui,
+        "fine ticks / step",
+        format!("{} (rung {})", b.stats.last_nsub, b.stats.max_rung),
+    );
+    kv(ui, "steps/s", format!("{:.0}", view.steps_per_sec));
+    kv(ui, "zoom", format!("{:.4} px/Gm", view.zoom));
 }
 
 fn section_view(ui: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, act: &mut Actions) {
@@ -2013,7 +2119,11 @@ fn random_system_controls(ui: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, 
     if view.generating {
         ui.horizontal(|ui| {
             ui.spinner();
-            ui.label(RichText::new("generating… (the current scene keeps running)").small().color(theme().colors.dim()));
+            ui.label(
+                RichText::new("generating… (the current scene keeps running)")
+                    .small()
+                    .color(theme().colors.dim()),
+            );
         });
     }
     if ui.button("Generate").clicked() {
@@ -2058,7 +2168,11 @@ fn seed_row(ui: &mut egui::Ui, st: &mut UiState, view: &ViewInfo) {
                 RichText::new("invalid base62 seed").color(Color32::from_rgb(220, 60, 60)),
             );
         }
-        if ui.button("Random").on_hover_text("roll a new random seed").clicked() {
+        if ui
+            .button("Random")
+            .on_hover_text("roll a new random seed")
+            .clicked()
+        {
             st.pending_seed_text = ph::seed_to_base62(random_seed());
             st.seed_text_invalid = false;
         }
@@ -2152,9 +2266,10 @@ fn selection_window(
                             });
                     }
                     if sec[5]
-                        && let Some((_, _, kids)) = &st.kids {
-                            kids_section(ui, kids, si, act);
-                        }
+                        && let Some((_, _, kids)) = &st.kids
+                    {
+                        kids_section(ui, kids, si, act);
+                    }
                 });
             // ---- Edit menu, pinned under the list, closed by default ----
             ui.separator();
@@ -2207,9 +2322,9 @@ fn selection_follow_row(
                 .small_button("select parent")
                 .on_hover_text(ph::tag(b, p))
                 .clicked()
-            {
-                act.select = Some(Some(b.id[p]));
-            }
+        {
+            act.select = Some(Some(b.id[p]));
+        }
     });
 }
 
@@ -2222,7 +2337,14 @@ fn section_toggles(
     planetish: bool,
     has_parent: bool,
 ) -> [bool; 6] {
-    const NAMES: [&str; 6] = ["Physical", "Stellar", "Climate", "Orbit", "State", "Orbiting it"];
+    const NAMES: [&str; 6] = [
+        "Physical",
+        "Stellar",
+        "Climate",
+        "Orbit",
+        "State",
+        "Orbiting it",
+    ];
     let applicable = [true, stellar, planetish, has_parent, true, true];
     ui.horizontal_wrapped(|ui| {
         for k in 0..6 {
@@ -2230,8 +2352,15 @@ fn section_toggles(
                 continue;
             }
             let on = st.sel_sections[k];
-            let colour = if on { theme().colors.accent() } else { theme().colors.dim() };
-            if ui.selectable_label(on, RichText::new(NAMES[k]).small().color(colour)).clicked() {
+            let colour = if on {
+                theme().colors.accent()
+            } else {
+                theme().colors.dim()
+            };
+            if ui
+                .selectable_label(on, RichText::new(NAMES[k]).small().color(colour))
+                .clicked()
+            {
                 st.sel_sections[k] = !on;
             }
         }
@@ -2258,7 +2387,11 @@ fn kids_section(ui: &mut egui::Ui, kids: &Option<Vec<KidRow>>, si: bool, act: &m
             );
         }
         Some(rows) if rows.is_empty() => {
-            ui.label(RichText::new("Nothing orbits this body.").small().color(dim));
+            ui.label(
+                RichText::new("Nothing orbits this body.")
+                    .small()
+                    .color(dim),
+            );
         }
         Some(rows) => {
             ui.label(
@@ -2344,7 +2477,8 @@ fn assign_systems(b: &Bodies) -> SystemMap {
             for &k in &by_mass[..pos] {
                 let dx = b.x[k] - b.x[h];
                 let dy = b.y[k] - b.y[h];
-                let w = b.m[k] / (dx * dx + dy * dy).max(1e-12);
+                let dz = b.z[k] - b.z[h];
+                let w = b.m[k] / (dx * dx + dy * dy + dz * dz).max(1e-12);
                 if best.is_none_or(|(_, bw)| w > bw) {
                     best = Some((k, w));
                 }
@@ -2353,11 +2487,13 @@ fn assign_systems(b: &Bodies) -> SystemMap {
             if let Some((k, _)) = best {
                 let dx = b.x[h] - b.x[k];
                 let dy = b.y[h] - b.y[k];
-                let d = (dx * dx + dy * dy).sqrt().max(1e-12);
+                let dz = b.z[h] - b.z[k];
+                let d = (dx * dx + dy * dy + dz * dz).sqrt().max(1e-12);
                 let dvx = b.vx[h] - b.vx[k];
                 let dvy = b.vy[h] - b.vy[k];
+                let dvz = b.vz[h] - b.vz[k];
                 let mu = ph::G * (b.m[h] + b.m[k]);
-                if 0.5 * (dvx * dvx + dvy * dvy) - mu / d < 0.0 {
+                if 0.5 * (dvx * dvx + dvy * dvy + dvz * dvz) - mu / d < 0.0 {
                     root = root_of.get(&k).copied().unwrap_or(k);
                 }
             }
@@ -2449,9 +2585,10 @@ fn refresh_systems(st: &mut UiState, b: &Bodies) {
         let r = map.roots[s];
         let dx = b.x[i] - b.x[r];
         let dy = b.y[i] - b.y[r];
+        let dz = b.z[i] - b.z[r];
         counts[s] += 1;
         masses[s] += b.m[i];
-        dists[s].push((dx * dx + dy * dy).sqrt());
+        dists[s].push((dx * dx + dy * dy + dz * dz).sqrt());
     }
     let mut out = Vec::with_capacity(k);
     for (s, &root) in map.roots.iter().enumerate() {
@@ -2475,9 +2612,10 @@ fn refresh_systems(st: &mut UiState, b: &Bodies) {
     }
     st.systems = out;
     if let Some(f) = st.system_filter
-        && !st.systems.iter().any(|s| s.root_id == f) {
-            st.system_filter = None;
-        }
+        && !st.systems.iter().any(|s| s.root_id == f)
+    {
+        st.system_filter = None;
+    }
 }
 
 /// The heavier star that star `k` is bound to, if any. `hosts` lists every
@@ -2493,7 +2631,8 @@ fn host_parent(b: &Bodies, hosts: &[usize], k: usize) -> Option<usize> {
         }
         let dx = b.x[h] - b.x[k];
         let dy = b.y[h] - b.y[k];
-        let w = b.m[h] / (dx * dx + dy * dy).max(1e-12);
+        let dz = b.z[h] - b.z[k];
+        let w = b.m[h] / (dx * dx + dy * dy + dz * dz).max(1e-12);
         if best.is_none_or(|(_, bw)| w > bw) {
             best = Some((h, w));
         }
@@ -2501,11 +2640,13 @@ fn host_parent(b: &Bodies, hosts: &[usize], k: usize) -> Option<usize> {
     let (h, _) = best?;
     let dx = b.x[k] - b.x[h];
     let dy = b.y[k] - b.y[h];
-    let d = (dx * dx + dy * dy).sqrt().max(1e-12);
+    let dz = b.z[k] - b.z[h];
+    let d = (dx * dx + dy * dy + dz * dz).sqrt().max(1e-12);
     let dvx = b.vx[k] - b.vx[h];
     let dvy = b.vy[k] - b.vy[h];
+    let dvz = b.vz[k] - b.vz[h];
     let mu = ph::G * (b.m[h] + b.m[k]);
-    (0.5 * (dvx * dvx + dvy * dvy) - mu / d < 0.0).then_some(h)
+    (0.5 * (dvx * dvx + dvy * dvy + dvz * dvz) - mu / d < 0.0).then_some(h)
 }
 
 /// Every body that orbits body `i`, nearest first. `None` when the system is
