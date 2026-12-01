@@ -270,6 +270,8 @@ impl SimState {
             ui_state.set_save_msg(format!("Load failed: {e}"), false);
             return;
         }
+        // The state loaded: now apply the process-wide switches it recorded.
+        physics::apply_saved_switches(&file.app);
         // The load worked, so the old timeline is over. Cleared under the bodies
         // lock, so the physics thread cannot record the old world after it.
         lock_ok(&shared.history).clear();

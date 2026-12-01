@@ -454,6 +454,10 @@ fn capture_stats(s: &Stats) -> StatsSave {
 /// the function returns an error and `b` is **not** changed. After the swap,
 /// accelerations are recomputed once. The energy baseline from the file is
 /// kept, so the drift display continues where it stopped.
+///
+/// This restores simulation state only: the process-wide switches in
+/// `AppSave` are applied by the caller with `apply_saved_switches`, so a
+/// library restore never mutates global state as a side effect.
 pub fn restore_save(b: &mut Bodies, f: &SaveFile) -> Result<(), String> {
     check_save_header(f)?;
     let s = &f.sim;
@@ -464,8 +468,17 @@ pub fn restore_save(b: &mut Bodies, f: &SaveFile) -> Result<(), String> {
     restore_dust(&mut nb, s)?;
     nb.parent_cache_valid = false;
     compute_accel(&mut nb);
-    // Everything validated: only now touch the process-wide switches.
-    let a = &f.app;
+    *b = nb;
+    Ok(())
+}
+
+/// Apply the app-level physics switches recorded in a save.
+///
+/// Separate from `restore_save` on purpose: the switches are process-global,
+/// and tests restore saves while running in parallel, so a restore must not
+/// flip them. The app calls this once after a successful `restore_save`.
+/// Absent (older saves) or non-finite values leave the current setting alone.
+pub fn apply_saved_switches(a: &AppSave) {
     if let Some(v) = a.physical_mode {
         set_physical_mode(v);
     }
@@ -478,8 +491,6 @@ pub fn restore_save(b: &mut Bodies, f: &SaveFile) -> Result<(), String> {
     if let Some(v) = a.inclination_scale.filter(|v| v.is_finite()) {
         set_inclination_scale(v);
     }
-    *b = nb;
-    Ok(())
 }
 /// Reject files that are not saves, are too new, or are empty or too large.
 fn check_save_header(f: &SaveFile) -> Result<(), String> {
