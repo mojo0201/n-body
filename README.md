@@ -93,6 +93,9 @@ every later draw.
   0.4, `EVO_MS_LUM_GROWTH` 0.9: the Sun runs 0.7 → 1.35 L☉), normalised so a star
   46 % through its main sequence (`EVO_MS_REF_FRAC`) has exactly the mass–radius
   and mass–luminosity value — a newborn Sun is *dimmer* than 1 L☉.
+- Main-sequence winds: a Reimers-type rate (Ṁ ∝ L·R/M, about 2e-14 M☉/yr for
+  the Sun) shrinks every star over its life, so its planets drift outward
+  adiabatically; a close companion captures a fraction of the wind.
 - Giant phases, supernova kicks, white dwarf / brown dwarf cooling, remnants.
 
 **Climate**
@@ -141,7 +144,9 @@ every later draw.
   would never get to act; locked, it inspirals as observed. Distant planets
   keep their birth day — Jupiter really is supersynchronous.
 - Spin transfer stops at corotation so a light body cannot overshoot.
-- `tidal_heating_w` (Peale 1979) is shown in the planet panel with the rotation state.
+- `tidal_heating_w` (Peale 1979) is shown in the planet panel and added to the
+  climate estimate and the colour, so a tidally worked moon is warmer than
+  sunlight alone makes it.
 
 **Binaries**
 - Roche-lobe mass transfer. If the donor is too heavy relative to its partner
@@ -161,6 +166,9 @@ every later draw.
 **Small bodies**
 - Yarkovsky transverse acceleration for belt, Trojan, Hilda and debris bodies under
   100 km, with a hidden ± spin sense.
+- Radiation pressure: the dust model's β = F_rad/F_grav also acts on bodies. It is
+  negligible for planetesimals (β ≈ 1e-10 at 100 km) and passes the 1/2 blow-out
+  limit only for sub-micrometre grains.
 
 **Visuals**
 - Planet colours follow equilibrium temperature: giants by Sudarsky class, rocky
@@ -249,8 +257,3 @@ scripts/ci-slow.sh                         # the 7 ignored tests, ~15 min
   debris model with a Roche limit, not a hydrocode.
 - **Yarkovsky obliquity.** The spin sense is a hidden ± derived from the body id,
   so there is no seasonal Yarkovsky and no YORP spin-up.
-- **Tidal heating feedback.** `tidal_heating_w` is displayed; it does not feed
-  back into surface temperature, radius or evolution.
-- **Trojans in tilted systems.** The cloud is placed in the reference plane, so
-  in a strongly inclined system it sits 60° from the giant in projection rather
-  than in the giant's own orbital plane.
