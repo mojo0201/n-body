@@ -1,0 +1,53 @@
+# AGENTS.md — src/physics
+
+The gravity and evolution core. The rules here are load-bearing; ask before
+changing them.
+
+## Units and constants
+
+- Length 1 Gm (1e6 km); 1 AU ≈ 149.6 Gm. Mass 1 Earth mass. G = 7.4, so one time unit ≈ 49.9 days (`time_unit_s()`).
+- Base step `DT = 1/480`; softening `SOFT2 = 1e-8` (100 km). All constants live in `src/physics/mod.rs`; keep them there.
+- `MAX_BODIES` = 256,000. `Bodies::push` does NOT enforce it — every caller that grows a `Bodies` must check (`collisions::room`, the spawners, the UI clamp, `save::check_body_count`).
+
+## The `Bodies` struct-of-arrays invariant
+
+`Bodies` (`mod.rs`) stores every per-body value in a parallel `Vec`; all ~30
+columns must have equal length. Adding a column means touching every one of
+these hand-written lists, or you will silently break it:
+
+- `Bodies::with_capacity`
+- `Bodies::push`
+- `Bodies::compact` (both the copy loop and the truncate loop)
+- `Bodies::copy_from` (note: it intentionally drops `parent_cache` and clears the `pn_*`/`fx_*` scratch caches)
+
+Derived caches (`parent_cache`, `pn_order`/`pn_x0`, `fx_*`) are rebuilt lazily
+and are never carried by `copy_from`.
+
+## Determinism
+
+- Spawning is seeded; adding a random draw to an existing path changes every system generated after it.
+- New features use a private RNG derived from the object (e.g. a hash of the body id), not the main stream. A draw that is no longer needed is still consumed to preserve numbering (`spawn_trojan` throws away its node longitude but keeps taking it).
+- Parallel force sums reproduce the serial result: split the j-loop at fixed `DIRECT_CHUNK` boundaries and fold partials in emission order — never `rayon::reduce`. The same rule applies to `potential_energy` and `account_gw_loss`.
+- `pn_pair` and `account_gw_loss` must stay in sync: the same pair set and the same `PN_COUPLING_MIN` distance cutoff. Update both together.
+
+## Integrator and force dispatch
+
+- `advance` (`integrator.rs`) dispatches: 4th-order Yoshida for small quiet systems (`YOSHIDA_MAX_N`, `YOSHIDA_WORK_MAX`) and rung-adaptive block leapfrog otherwise. `BlockJob` builds one Barnes-Hut tree per block and rebuilds it after a `compact`.
+- Exact O(n²) pair sums below `BH_THRESHOLD` (600); Barnes-Hut octree above (θ = 0.5). Serial below `PAR_DIRECT_MIN` (150).
+- A body on rung `r` advances by `DT / 2^r`. `dtl[i]` is the largest safe step for body `i`; keep every `dtl`/`dt_limit` path finite-safe.
+
+## Parent cache
+
+- `parent_cache` maps each body to its host/moon parent. Set `parent_cache_valid = false` after any edit, spawn, or evolution event that changes relationships; it is rebuilt by `advance_begin` at most every 100 steps or via `refresh_parent_cache`.
+- `find_parent` (uncached) is linear in the body count per call, and the UI calls it per body — so an invalid cache turns that path into O(n²). Keep the cache valid while paused (see `sim_actions::apply_edit_actions`).
+
+## Save format
+
+- Types live in `save.rs`; `serde_json`'s `float_roundtrip` gives bit-exact floats on load. `capture_save` refuses NaN. `restore_save` is all-or-nothing and rebuilds `compute_accel` plus the parent cache.
+- Process-wide physics switches (physical mode, gas disk, early evolution, inclination scale) are captured into `AppSave` on save and reapplied on load. Add a new such global to both paths, with `#[serde(default)]` on the field, or old saves silently lose it.
+
+## Tests
+
+- One module per area under `src/physics/tests/` (~650 tests; 7 `#[ignore]`d and slow).
+- The physical/accelerated switch is process-global: flip it in a test only through the `SimMode` guard (`src/physics/tests/shared.rs`), which serialises and restores it on drop.
+- Add regression tests next to the code they pin (forces, orbits, spawn, presets, save); the fuzz smoke test is the canonical place for broad no-panic checks.

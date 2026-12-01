@@ -1,0 +1,50 @@
+# AGENTS.testing.md — testing agent
+
+You own test coverage for `nbody-rust`. Tests are headless library tests under
+`src/physics/tests/`; the app/render path has no automated tests, so keep the
+physics suite strong and deterministic. For how to *write* a test and enumerate
+its cases, see `AGENTS.test-authoring.md`.
+
+## Commands
+
+- `cargo test --lib` — ~650 tests; 7 are `#[ignore]`d.
+- `cargo test --lib physics::tests::<module>::<name>` — one test.
+- `cargo test --lib -- --ignored --test-threads=1` (or `scripts/ci-slow.sh`) —
+  the 7 slow tests, serially, ~15 min. Each saturates the rayon pool, so never
+  run them concurrently.
+- `scripts/ci.sh` — the full gate, including the headless CLI contract.
+- `cargo build --release --bin headless` — the harness the CLI tests drive.
+
+## Where tests live
+
+- `src/physics/tests/` — one module per area: `forces`, `orbits`, `kepler`,
+  `tides`, `collisions`, `debris`, `dust`, `evolution`, `spawn`, `presets`,
+  `save`, `conservation`, `fuzz`, `orbit_lines`, `util`.
+- `src/physics/tests/shared.rs` — rigs and the `SimMode` guard.
+- `src/physics/tests/mod.rs` — declares the modules and shared helpers.
+
+## Conventions
+
+- Determinism: use fixed seeds (`XorShift::new(seed)`) and loop over seeds
+  rather than repeating a flaky call. Never assert on wall-clock time.
+- The physical/accelerated switch is process-global. A test that flips it (or
+  depends on any rate) must take the `SimMode` guard from `shared.rs`, which
+  serialises the tests and restores the previous value on drop, including on
+  panic.
+- Slow tests carry `#[ignore = "…; ~Xs."]` with their measured time and are
+  listed in `scripts/ci-slow.sh`. Keep both the reason and the timing current.
+- Bit-exactness matters: force and save tests pin that parallel paths reproduce
+  serial results exactly (see `account_gw_loss_matches_full_scan` and the
+  `copy_from` allocation-reuse tests). Follow that pattern for new code.
+- Add a regression test next to the fix. If an `examples/` script starts
+  asserting, promote it into a `#[test]` instead of leaving it a print-only probe.
+
+## Boundaries
+
+- Do not relax `#[ignore]` or shuffle the slow-test list without updating
+  `scripts/ci-slow.sh`.
+- Do not write tests whose result depends on the rayon thread count (results
+  must be bit-identical regardless).
+- Do not flip `physical_mode` without the `SimMode` guard.
+- The headless CLI contract deliberately lives in `scripts/ci.sh` (`capture_exit`);
+  extend it there, not in Rust unit tests.

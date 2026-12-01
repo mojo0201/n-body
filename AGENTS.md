@@ -1,0 +1,66 @@
+# AGENTS.md
+
+Operating manual for AI coding agents working in `nbody-rust`: a real-time 3D
+N-body planetary-system simulator in Rust (wgpu + egui + winit), ~44,000 lines
+under `src/`. The physics is the hard part; its own rules live in
+`src/physics/AGENTS.md`. Three specialised agents expand on this file:
+`AGENTS.docs.md` (documentation), `AGENTS.testing.md` (running/CI), and
+`AGENTS.test-authoring.md` (writing tests and enumerating cases).
+
+## Commands
+
+Build and run:
+
+- `cargo run --release --bin nbody-rust` — the app (only path that exercises the renderer).
+- `cargo build --release --bin headless` — throughput/energy harness (`--json`, `--quiet`, `--solar`, `--min-ratio`).
+- `cargo build --examples` — the ~44 diagnostic examples. They are the first thing to rot when a signature changes and must always compile.
+
+Test:
+
+- `cargo test --lib` — ~650 headless physics tests; 7 are `#[ignore]`d.
+- `scripts/ci-slow.sh` — the 7 ignored slow tests, run serially, ~15 min. Use before a release or when touching the spawner, early-evolution, or moon code.
+- `scripts/ci.sh` — the whole gate: clippy, unit tests, release headless, CLI contract, examples build, sweep.sh format. Run before pushing.
+
+Lint and format:
+
+- `cargo clippy --all-targets -- -D warnings` — CI treats warnings as errors.
+- `cargo fmt` / `cargo fmt --check` — keep new code rustfmt-clean. The wider tree still has formatting drift; do not reformat unrelated files inside a feature change.
+
+Toolchain notes: edition 2024 (let-chains `if let ... && ...` are used throughout);
+`.cargo/config.toml` builds with `-C target-cpu=native`, so binaries are tied to the
+machine that built them.
+
+## Project structure
+
+- `src/main.rs` — the binary: winit event loop, wgpu setup, render/physics thread split. `SimState` methods are split across `src/sim_*.rs`.
+- `src/lib.rs` — library surface used by the bins, examples, and tests.
+- `src/bin/` — `headless.rs` (harness) and `find_planets.rs` (intentional empty stub; leave it).
+- `src/physics/` — all simulation code; see `src/physics/AGENTS.md`.
+- `src/render.rs` + `src/render.wgsl` — instanced renderer, black-hole ray tracer, colours. They share a buffer-layout contract (instance structs, attribute offsets); change both together.
+- `src/ui/*` — egui panels (dock, stats, plots, inspector, list, saves, systems, events).
+- `assets/presets/*.json` — real systems, embedded with `include_str!`. `config/ui.json` — theme/fonts.
+- `examples/`, `scripts/`, `tools/`, `saves/` — diagnostics, CI/sweep, one-off helpers, save files (`saves/` is git-ignored).
+
+## Threading
+
+Two threads share `Bodies` behind a mutex:
+
+- The render thread (winit) sets `render_wants` before taking the lock; the physics thread yields to it, so a busy simulation can never starve a frame.
+- The render thread must not block for long; `ui::draw` and renderer reads happen under that lock and stay read-only.
+- Lock order is always `bodies` -> `job` -> `history`. Never acquire them in a different order.
+- Any action that edits, deletes, saves, loads, or single-steps must call `shared.settle_step(&mut b)` first (it finishes a paused mid-step, whose indices/tree/momentum an edit would invalidate). World replacements (generate / load / preset) call `shared.world_replaced()` instead.
+
+## Code style and boundaries
+
+- Rust 2024; match surrounding conventions (struct-of-arrays indexing, `matches!`, let-chains).
+- NaN-safe numeric comparisons: write `!(x > 0.0)`, not `x <= 0.0`.
+- Never change `XorShift::next_u32` (`src/physics/rng.rs`) — its exact bit sequence is a reproducibility contract.
+- Never add a random draw to an existing spawn path: it renumbers every later generated system. New features use a private RNG seeded from the object (see `src/physics/AGENTS.md`).
+- Never change the save-file layout without bumping `SAVE_VERSION`, keeping older versions loadable, and updating the round-trip tests in `src/physics/save.rs`.
+- The release profile deliberately does not set `panic = "abort"`: `physics_supervisor` (`src/sim_thread.rs`) recovers a panicked physics thread.
+- Strip tool-scratch annotations (e.g. "signature unconfirmed", "← added") before committing.
+
+## Git workflow
+
+- Small, single-purpose commits titled `type: summary` (e.g. `fix:`, `perf:`); linear history on `main`.
+- Run `scripts/ci.sh` before merging, and `scripts/ci-slow.sh` for physics/spawn/moon changes.
