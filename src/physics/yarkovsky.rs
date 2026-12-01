@@ -67,6 +67,11 @@ pub(super) fn yarkovsky(b: &mut Bodies, dt: f64) {
     let len_m = LEN_KM * 1e3;
     // Luminosity of each host, computed once per call.
     let mut lum: Vec<Option<f64>> = vec![None; n];
+    // Belt-family bodies are unparented by design (the UI reports them
+    // relative to the primary), so they fall back to the nearest host.
+    let hosts: Vec<usize> = (0..n)
+        .filter(|&k| !b.dead[k] && is_host_kind(b.kind[k]))
+        .collect();
 
     for j in 0..n {
         if b.dead[j]
@@ -77,8 +82,12 @@ pub(super) fn yarkovsky(b: &mut Bodies, dt: f64) {
         {
             continue;
         }
-        let Some(h) = b.parent_cache.get(j).copied().flatten() else {
-            continue;
+        let h = match b.parent_cache.get(j).copied().flatten() {
+            Some(h) => h,
+            None => match nearest_host(b, &hosts, j) {
+                Some(h) => h,
+                None => continue,
+            },
         };
         if h >= n || !is_host_kind(b.kind[h]) {
             continue;
@@ -117,4 +126,23 @@ pub(super) fn yarkovsky(b: &mut Bodies, dt: f64) {
             b.stats.energy_offset += ke1 - ke0;
         }
     }
+}
+
+/// Nearest live host to body `j`, used for small bodies that have no cached
+/// parent (belt, Trojan and Hilda origins are unparented by design).
+fn nearest_host(b: &Bodies, hosts: &[usize], j: usize) -> Option<usize> {
+    let mut best: Option<(usize, f64)> = None;
+    for &h in hosts {
+        if h == j {
+            continue;
+        }
+        let dx = b.x[h] - b.x[j];
+        let dy = b.y[h] - b.y[j];
+        let dz = b.z[h] - b.z[j];
+        let d2 = dx * dx + dy * dy + dz * dz;
+        if best.is_none_or(|(_, bd)| d2 < bd) {
+            best = Some((h, d2));
+        }
+    }
+    best.map(|(h, _)| h)
 }
