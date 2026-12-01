@@ -1299,3 +1299,40 @@ const _: () = assert!(
         && CLASS_STAR_G_MAX < CLASS_STAR_F_MAX
         && CLASS_STAR_F_MAX < CLASS_STAR_A_MAX
 );
+
+// ===========================================================================
+// x — climate: equilibrium temperature and habitable-zone flux limits
+// ===========================================================================
+
+/// The albedo term clamps at zero instead of going complex: a fully
+/// reflective body (or a bogus albedo above 1) is at 0 K, a black body at
+/// 1 S⊕ is the 278.6 K reference, and the Earth-like default is ~255 K.
+#[test]
+fn x_equilibrium_temp_albedo_bounds() {
+    assert_eq!(equilibrium_temp_albedo(0.0, 0.3), 0.0);
+    assert_eq!(equilibrium_temp_albedo(1.0, 1.0), 0.0);
+    assert_eq!(equilibrium_temp_albedo(1.0, 1.5), 0.0);
+    assert!((equilibrium_temp_albedo(1.0, 0.0) - 278.6).abs() < 1e-9);
+    assert!((equilibrium_temp(1.0) - 254.8).abs() < 1.0);
+    assert!(
+        equilibrium_temp_albedo(1.0, 0.6) < equilibrium_temp_albedo(1.0, 0.2),
+        "a brighter body must be colder"
+    );
+}
+
+/// The Kopparapu fit is valid over 2600–7200 K and must clamp outside that;
+/// at solar Teff it reduces to the published runaway-greenhouse (1.107) and
+/// maximum-greenhouse (0.356) flux limits, and the inner limit is always the
+/// larger of the two.
+#[test]
+fn x_hz_flux_limits_clamp_and_stay_ordered() {
+    assert_eq!(hz_flux_limits(1000.0), hz_flux_limits(2600.0));
+    assert_eq!(hz_flux_limits(9000.0), hz_flux_limits(7200.0));
+    let (inner, outer) = hz_flux_limits(5780.0);
+    assert!((inner - 1.107).abs() < 1e-9, "inner = {inner}");
+    assert!((outer - 0.356).abs() < 1e-9, "outer = {outer}");
+    for teff in [2600.0, 3000.0, 4000.0, 5000.0, 5780.0, 6500.0, 7200.0] {
+        let (i, o) = hz_flux_limits(teff);
+        assert!(i > o && o > 0.0, "teff {teff}: inner {i}, outer {o}");
+    }
+}

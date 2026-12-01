@@ -2271,3 +2271,168 @@ fn s_spawn_moon_rejects_star() {
     let mut rng = XorShift::new(1);
     assert!(spawn_moon(&mut b, 0, &mut rng).is_none());
 }
+
+// ===========================================================================
+// Gas-disk migration and Yarkovsky drift.
+//
+// Neither module had direct tests: `gas_disk_migration` was only reached
+// through spawn statistics, and `yarkovsky` was never exercised. These use
+// descriptive names (no `xx_` group prefix) so they do not claim a bucket in
+// the `tests/mod.rs` manifest.
+// ===========================================================================
+
+/// A newborn star has a full disk, so a 100 M⊕ planet at 1 AU must migrate
+/// inward quickly, and the torque must book the kinetic energy it removes
+/// rather than leaking it into the drift readout.
+#[test]
+fn migration_shrinks_a_young_planets_orbit() {
+    let au = au_in_gm();
+    let mut b = Bodies::with_capacity(4);
+    let star = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    b.age_gyr[star] = 0.0;
+    let a0 = au;
+    let v = (G * M_SUN_ME / a0).sqrt();
+    let planet = b.push(a0, 0.0, 0.0, v, 100.0, BodyKind::Planet);
+    b.refresh_parent_cache();
+    assert_eq!(b.parent_cache[planet], Some(star));
+    assert_eq!(disk_level(&b, star), 1.0, "a newborn star has a full disk");
+
+    let before = orbit_info(&b, planet, star).semi_major;
+    let energy0 = b.stats.energy_offset;
+    for _ in 0..4000 {
+        gas_disk_migration(&mut b, DT);
+    }
+    let after = orbit_info(&b, planet, star).semi_major;
+    assert!(
+        after < 0.99 * before,
+        "migration must shrink the orbit: {before} -> {after}"
+    );
+    assert!(
+        b.stats.energy_offset != energy0,
+        "the disk torque must book its energy change"
+    );
+}
+
+/// A 50 Myr-old star has no disk left, so the torque is exactly zero and the
+/// velocities stay bit-identical.
+#[test]
+fn migration_ignores_an_old_star() {
+    let au = au_in_gm();
+    let mut b = Bodies::with_capacity(4);
+    let star = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    b.age_gyr[star] = 0.05; // 50 Myr, past the 20 Myr cut-off
+    let a0 = au;
+    let v = (G * M_SUN_ME / a0).sqrt();
+    let planet = b.push(a0, 0.0, 0.0, v, 100.0, BodyKind::Planet);
+    b.refresh_parent_cache();
+    assert_eq!(disk_level(&b, star), 0.0, "the disk must have dispersed");
+
+    let (vx0, vy0) = (b.vx[planet], b.vy[planet]);
+    for _ in 0..100 {
+        gas_disk_migration(&mut b, DT);
+    }
+    assert_eq!(b.vx[planet].to_bits(), vx0.to_bits());
+    assert_eq!(b.vy[planet].to_bits(), vy0.to_bits());
+}
+
+/// Inside the disk's inner cavity the migration torque switches off
+/// (a smoothstep of a negative argument is 0), so a planet parked there does
+/// not move even around a newborn star.
+#[test]
+fn migration_stops_inside_the_inner_edge() {
+    let au = au_in_gm();
+    let mut b = Bodies::with_capacity(4);
+    let star = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    b.age_gyr[star] = 0.0;
+    let a0 = 0.02 * au;
+    let v = (G * M_SUN_ME / a0).sqrt();
+    let planet = b.push(a0, 0.0, 0.0, v, 100.0, BodyKind::Planet);
+    b.refresh_parent_cache();
+    let inner_edge = (3.0 * b.r[star]).max(0.05 * au);
+    assert!(a0 < inner_edge, "the test needs a planet inside the cavity");
+
+    let before = orbit_info(&b, planet, star).semi_major;
+    for _ in 0..2000 {
+        gas_disk_migration(&mut b, DT);
+    }
+    let after = orbit_info(&b, planet, star).semi_major;
+    assert!(
+        (after - before).abs() < 1e-9 * before,
+        "no migration inside the cavity: {before} -> {after}"
+    );
+}
+
+/// A 1 km belt body in accelerated mode drifts along its own velocity
+/// direction (the model has no obliquity), so a purely +y motion stays purely
+/// +y while the speed changes and the work is booked.
+#[test]
+fn yarkovsky_drifts_a_small_belt_body_along_its_velocity() {
+    let _mode = accelerated();
+    let au = au_in_gm();
+    let mut b = Bodies::with_capacity(4);
+    let _star = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let a = 2.5 * au;
+    let v = (G * M_SUN_ME / a).sqrt();
+    let rock = b.push(a, 0.0, 0.0, v, 1e-10, BodyKind::DwarfPlanet);
+    b.r[rock] = 1e-6; // 1 km
+    b.origin[rock] = BodyOrigin::AsteroidBelt;
+    b.refresh_parent_cache();
+    assert_eq!(
+        b.parent_cache[rock], None,
+        "belt origins are unparented by design; the drift falls back to the nearest host"
+    );
+
+    let (vx0, vy0) = (b.vx[rock], b.vy[rock]);
+    let energy0 = b.stats.energy_offset;
+    yarkovsky(&mut b, DT);
+    assert_eq!(
+        b.vx[rock].to_bits(),
+        vx0.to_bits(),
+        "the drift must stay along the velocity"
+    );
+    assert_ne!(b.vy[rock].to_bits(), vy0.to_bits(), "the speed must change");
+    assert_ne!(
+        b.stats.energy_offset, energy0,
+        "the drift must book its kinetic-energy change"
+    );
+}
+
+/// Bodies above the 100 km cut-off, and bodies whose origin is not a small
+/// body, are left untouched by the Yarkovsky pass.
+#[test]
+fn yarkovsky_skips_large_bodies_and_regular_planets() {
+    let _mode = accelerated();
+    let au = au_in_gm();
+    let mut b = Bodies::with_capacity(6);
+    let _star = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let big_a = 2.5 * au;
+    let big_v = (G * M_SUN_ME / big_a).sqrt();
+    let big = b.push(big_a, 0.0, 0.0, big_v, 1e-6, BodyKind::DwarfPlanet);
+    b.r[big] = 1e-3; // 1000 km: above the 100 km cut-off
+    b.origin[big] = BodyOrigin::AsteroidBelt;
+    let pl_a = 3.5 * au;
+    let pl_v = (G * M_SUN_ME / pl_a).sqrt();
+    let pl = b.push(pl_a, 0.0, 0.0, pl_v, 1.0, BodyKind::Planet);
+    b.r[pl] = 1e-6; // small, but a regular body rather than a small-body origin
+    b.origin[pl] = BodyOrigin::Spawned;
+    b.refresh_parent_cache();
+
+    let before = [
+        b.vx[big].to_bits(),
+        b.vy[big].to_bits(),
+        b.vz[big].to_bits(),
+        b.vx[pl].to_bits(),
+        b.vy[pl].to_bits(),
+        b.vz[pl].to_bits(),
+    ];
+    yarkovsky(&mut b, DT);
+    let after = [
+        b.vx[big].to_bits(),
+        b.vy[big].to_bits(),
+        b.vz[big].to_bits(),
+        b.vx[pl].to_bits(),
+        b.vy[pl].to_bits(),
+        b.vz[pl].to_bits(),
+    ];
+    assert_eq!(before, after, "skipped bodies must not move");
+}

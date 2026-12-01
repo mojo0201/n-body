@@ -931,4 +931,25 @@ mod tests {
         assert_eq!(sanitize_save_name("..."), None);
         assert_eq!(sanitize_save_name("   "), None);
     }
+
+    /// The app-level switches are applied by `apply_saved_switches`, never by
+    /// `restore_save` (that keeps library restores free of global side
+    /// effects). A missing field — every save older than this feature — and a
+    /// non-finite inclination must leave the current settings alone.
+    #[test]
+    fn switches_absent_or_nonfinite_leave_globals_alone() {
+        let before = (
+            physical_mode(),
+            gas_disk(),
+            early_evolution(),
+            inclination_scale(),
+        );
+        let mut app = test_app(); // all four fields are None
+        app.inclination_scale = Some(f64::NAN);
+        apply_saved_switches(&app);
+        assert_eq!(physical_mode(), before.0);
+        assert_eq!(gas_disk(), before.1);
+        assert_eq!(early_evolution(), before.2);
+        assert_eq!(inclination_scale().to_bits(), before.3.to_bits());
+    }
 }

@@ -922,3 +922,52 @@ fn m_find_collisions_skips_dead() {
     b.dead[1] = true;
     assert!(find_collisions(&b, false, DT).is_empty());
 }
+
+// ===========================================================================
+// i / d — disruption energy and contact geometry
+// ===========================================================================
+
+/// `Q*_RD` must be positive, scale as `m^(2/3)` (the target's surface gravity
+/// times its radius), and be symmetric in the mass ratio: swapping impactor
+/// and target cannot change the energy needed to disperse half the mass.
+#[test]
+fn i_q_star_rd_scales_with_mass_and_is_symmetric_in_gamma() {
+    let small = q_star_rd(1.0, 1.0);
+    assert!(small > 0.0 && small.is_finite());
+    let big = q_star_rd(8.0, 1.0);
+    assert!(
+        (big / small - 4.0).abs() < 1e-9,
+        "Q* must scale as m^(2/3): {big} / {small}"
+    );
+    let a = q_star_rd(10.0, 0.2);
+    let c = q_star_rd(10.0, 5.0);
+    assert!(
+        (a / c - 1.0).abs() < 1e-12,
+        "gamma -> 1/gamma must be a symmetry: {a} vs {c}"
+    );
+}
+
+/// The contact normal is a unit vector whenever the closest approach is
+/// inside the contact radius (the caller's precondition), for head-on,
+/// grazing and oblique geometries. A fully degenerate pair has no defined
+/// normal, but it must stay finite rather than producing NaN.
+#[test]
+fn d_contact_normal_is_unit_within_the_contact_radius() {
+    for (dx, dy, dz, vx, vy, vz) in [
+        (0.2, 0.0, 0.0, 1.0, 0.0, 0.0),
+        (0.3, 0.0, 0.0, 0.0, 1.0, 0.0),
+        (0.1, 0.2, -0.3, 0.3, -0.4, 0.5),
+    ] {
+        let n = contact_normal(dx, dy, dz, vx, vy, vz, 0.5);
+        let len = (n.0 * n.0 + n.1 * n.1 + n.2 * n.2).sqrt();
+        assert!(
+            (len - 1.0).abs() < 1e-12,
+            "normal {n:?} is not unit for d = ({dx}, {dy}, {dz})"
+        );
+    }
+    let n = contact_normal(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0);
+    assert!(
+        n.0.is_finite() && n.1.is_finite() && n.2.is_finite(),
+        "degenerate pair produced {n:?}"
+    );
+}
