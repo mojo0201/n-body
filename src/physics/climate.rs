@@ -44,9 +44,33 @@ fn escape_speed_kms(m: f64, r: f64) -> f64 {
     V_ESC_EARTH_KMS * (m / (r / R_EARTH_GM)).sqrt()
 }
 
+/// Solar constant in W/m²: the flux 1 AU from the Sun, i.e. one S⊕.
+const SOLAR_CONSTANT_W_M2: f64 = 1361.0;
+
+/// Extra flux in S⊕ equivalent to `heat_w` watts of internal heat on a body of
+/// radius `radius_gm`. Measured over the cross-section (πR²) so it can be added
+/// to a stellar flux and fed through `equilibrium_temp`, which already folds in
+/// the 4πR² re-radiation. Io's ~10¹⁴ W comes to ~0.007 S⊕, about 80 K.
+pub fn heating_flux_s(radius_gm: f64, heat_w: f64) -> f64 {
+    let r_m = radius_gm * LEN_KM * 1e3;
+    if !(r_m > 0.0) || !(heat_w > 0.0) {
+        return 0.0;
+    }
+    heat_w / (std::f64::consts::PI * r_m * r_m * SOLAR_CONSTANT_W_M2)
+}
+
 /// Estimate the surface climate of planet `i` at stellar flux `s` (S⊕), with the
-/// habitable-zone flux limits `(hz_in, hz_out)` of its star(s).
-pub fn surface_climate(b: &Bodies, i: usize, s: f64, hz_in: f64, hz_out: f64) -> SurfaceClimate {
+/// habitable-zone flux limits `(hz_in, hz_out)` of its star(s), plus `heat_w`
+/// watts of internal (tidal) heating spread over its surface.
+pub fn surface_climate(
+    b: &Bodies,
+    i: usize,
+    s: f64,
+    hz_in: f64,
+    hz_out: f64,
+    heat_w: f64,
+) -> SurfaceClimate {
+    let s = s + heating_flux_s(b.r[i], heat_w);
     let giant = b.m[i] > 10.0 && b.bulk_density[i] < 2.5;
     if giant {
         return SurfaceClimate {

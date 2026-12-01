@@ -9,7 +9,8 @@ fn main() {
         let Some(i) = (0..b.len()).find(|&i| b.name[i].as_deref() == Some(n)) else { println!("{n}: ?"); continue };
         let s = stellar_flux(&b, b.x[i], b.y[i], i);
         let (hi, ho) = hz_flux_limits(stellar_flux_teff(&b, b.x[i], b.y[i], i));
-        let c = surface_climate(&b, i, s, hi, ho);
+        let heat = find_parent(&b, i).map_or(0.0, |p| tidal_heating_w(&b, i, p));
+        let c = surface_climate(&b, i, s, hi, ho, heat);
         println!("{n:>8}: S={s:.3} {:?} albedo {:.2} T={:.0} K frozen {}", c.atmosphere, c.albedo, c.t_surface, c.frozen);
     }
 }

@@ -220,7 +220,11 @@ fn planet_equilibrium_temp(b: &Bodies, i: usize) -> Option<f64> {
         .hypot(b.z[i] - b.z[p])
         / physics::au_in_gm())
     .max(1e-4);
-    Some(physics::equilibrium_temp(l / (d_au * d_au)))
+    // Tidal heat adds to the stellar flux: a tidally worked moon (Io) is
+    // warmer than sunlight alone makes it.
+    let heat = physics::tidal_heating_w(b, i, p);
+    let s = l / (d_au * d_au) + physics::heating_flux_s(b.r[i], heat);
+    Some(physics::equilibrium_temp(s))
 }
 
 /// Piecewise-linear colour ramp over `ln T`.

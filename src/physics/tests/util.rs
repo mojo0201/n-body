@@ -1336,3 +1336,33 @@ fn x_hz_flux_limits_clamp_and_stay_ordered() {
         assert!(i > o && o > 0.0, "teff {teff}: inner {i}, outer {o}");
     }
 }
+
+// ===========================================================================
+// x — climate: internal (tidal) heat adds to the stellar flux
+// ===========================================================================
+
+/// Zero heat reproduces the unheated estimate exactly, and a strongly heated
+/// airless body is hotter; degenerate inputs stay finite.
+#[test]
+fn x_surface_climate_adds_internal_heat() {
+    let mut b = Bodies::with_capacity(2);
+    b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let p = b.push(au_in_gm(), 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+    b.bulk_density[p] = 5.5;
+    b.r[p] = radius_from_density(1.0, 5.5);
+    let (hi, ho) = hz_flux_limits(5780.0);
+    let cold = surface_climate(&b, p, 1.0, hi, ho, 0.0);
+    let again = surface_climate(&b, p, 1.0, hi, ho, 0.0);
+    assert_eq!(cold.t_surface.to_bits(), again.t_surface.to_bits());
+    // 1e17 W over an Earth-sized cross-section is ~0.6 S⊕ extra.
+    let hot = surface_climate(&b, p, 1.0, hi, ho, 1e17);
+    assert!(
+        hot.t_surface > cold.t_surface + 20.0,
+        "heated {} K vs unheated {} K",
+        hot.t_surface,
+        cold.t_surface
+    );
+    assert_eq!(heating_flux_s(0.0, 1e17), 0.0);
+    assert_eq!(heating_flux_s(1e-3, 0.0), 0.0);
+    assert!(heating_flux_s(1e-3, 1e17).is_finite());
+}

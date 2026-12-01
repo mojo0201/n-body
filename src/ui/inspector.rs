@@ -224,7 +224,9 @@ pub(super) fn climate_rows(ui: &mut egui::Ui, b: &Bodies, i: usize, parent: Opti
         if matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet)
             && b.origin[i] == BodyOrigin::Spawned
         {
-            let c = ph::surface_climate(b, i, s, hz_in, hz_out);
+            // Tidal heating adds to the stellar flux: Io is warmed by both.
+            let heat = parent.map_or(0.0, |p| ph::tidal_heating_w(b, i, p));
+            let c = ph::surface_climate(b, i, s, hz_in, hz_out, heat);
             let (label, what) = match c.atmosphere {
                 ph::Atmosphere::Giant => ("cloud-top temp", "giant planet"),
                 ph::Atmosphere::None => ("surface temp (est.)", "airless"),
