@@ -37,7 +37,7 @@ pub const SEED_SPACE: u128 = 62u128.pow(SEED_LEN as u32); // 62^16
 
 #[inline]
 pub fn seed_to_base62(mut seed: u128) -> String {
-    seed %= SEED_SPACE; // <-- new; u128 has ~32 bits of headroom above 62^16
+    seed %= SEED_SPACE;
     let mut buf = [0u8; SEED_LEN];
     for k in (0..SEED_LEN).rev() {
         buf[k] = SEED_ALPHABET[(seed % 62) as usize];

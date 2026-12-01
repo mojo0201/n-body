@@ -110,7 +110,11 @@ pub fn evolve_early(b: &mut Bodies) -> EarlyReport {
 pub fn evolve_early_scaled(b: &mut Bodies, relax_frac: f64) -> EarlyReport {
     let n = b.len();
     let planets: Vec<usize> = (0..n).filter(|&i| is_primary_planet(b, i)).collect();
-    let mut rep = EarlyReport { planets_before: planets.len(), planets_after: planets.len(), ..Default::default() };
+    let mut rep = EarlyReport {
+        planets_before: planets.len(),
+        planets_after: planets.len(),
+        ..Default::default()
+    };
     if planets.len() < 2 {
         rep.skipped = true;
         return rep;
@@ -152,7 +156,9 @@ pub fn evolve_early_scaled(b: &mut Bodies, relax_frac: f64) -> EarlyReport {
 
     // Disk lifetime/mass varies by orders of magnitude between systems: draw the
     // e-folding time log-uniformly over a decade, so most systems migrate little.
-    let mut drng = XorShift::new(sb.id.iter().fold(0x51ED_270Bu128, |h, &i| h.wrapping_mul(131).wrapping_add(i as u128)));
+    let mut drng = XorShift::new(sb.id.iter().fold(0x51ED_270Bu128, |h, &i| {
+        h.wrapping_mul(131).wrapping_add(i as u128)
+    }));
     let efold = EARLY_DISK_EFOLD * 10f64.powf(-drng.next_f64());
     let mut n_young = 0;
     let mut packed = false;
@@ -200,8 +206,12 @@ pub fn evolve_early_scaled(b: &mut Bodies, relax_frac: f64) -> EarlyReport {
         match sb.index_of_id(b.id[i]) {
             Some(j) if !sb.dead[j] => {
                 shift[i] = Some([
-                    sb.x[j] - b.x[i], sb.y[j] - b.y[i], sb.z[j] - b.z[i],
-                    sb.vx[j] - b.vx[i], sb.vy[j] - b.vy[i], sb.vz[j] - b.vz[i],
+                    sb.x[j] - b.x[i],
+                    sb.y[j] - b.y[i],
+                    sb.z[j] - b.z[i],
+                    sb.vx[j] - b.vx[i],
+                    sb.vy[j] - b.vy[i],
+                    sb.vz[j] - b.vz[i],
                 ]);
                 if !host {
                     b.m[i] = sb.m[j];
@@ -220,7 +230,11 @@ pub fn evolve_early_scaled(b: &mut Bodies, relax_frac: f64) -> EarlyReport {
         if b.dead[i] {
             continue;
         }
-        let key = if is_host_kind(b.kind[i]) { Some(i) } else { carrier[i] };
+        let key = if is_host_kind(b.kind[i]) {
+            Some(i)
+        } else {
+            carrier[i]
+        };
         let Some(c) = key else { continue };
         if lost[c] {
             b.dead[i] = true;
@@ -228,20 +242,24 @@ pub fn evolve_early_scaled(b: &mut Bodies, relax_frac: f64) -> EarlyReport {
         }
         if let Some(d) = shift[c] {
             // Moons keep their offset from their planet: shift by the planet's change.
-            b.x[i] += d[0]; b.y[i] += d[1]; b.z[i] += d[2];
-            b.vx[i] += d[3]; b.vy[i] += d[4]; b.vz[i] += d[5];
-            b._px[i] = b.x[i]; b._py[i] = b.y[i]; b._pz[i] = b.z[i];
+            b.x[i] += d[0];
+            b.y[i] += d[1];
+            b.z[i] += d[2];
+            b.vx[i] += d[3];
+            b.vy[i] += d[4];
+            b.vz[i] += d[5];
+            b._px[i] = b.x[i];
+            b._py[i] = b.y[i];
+            b._pz[i] = b.z[i];
         }
     }
     for &p in &planets {
         if let (Some(_), false) = (shift[p], lost[p])
-            && let Some(j) = sb.index_of_id(b.id[p]) {
-                if let Some(h) = find_parent(&sb, j) {
-                    let _ = h;
-                } else {
-                    rep.ejected += 1;
-                }
-            }
+            && let Some(j) = sb.index_of_id(b.id[p])
+            && find_parent(&sb, j).is_none()
+        {
+            rep.ejected += 1;
+        }
     }
     rep.merged = planets.iter().filter(|&&p| lost[p]).count();
     rep.packed = n_young;
@@ -264,7 +282,9 @@ fn choose_dt(sb: &mut Bodies) -> f64 {
         if sb.dead[i] || is_host_kind(sb.kind[i]) {
             continue;
         }
-        let Some(h) = sb.parent_cache[i] else { continue };
+        let Some(h) = sb.parent_cache[i] else {
+            continue;
+        };
         let (dx, dy, dz) = (sb.x[i] - sb.x[h], sb.y[i] - sb.y[h], sb.z[i] - sb.z[h]);
         let r = (dx * dx + dy * dy + dz * dz).sqrt();
         let p = std::f64::consts::TAU * (r * r * r / (G * (sb.m[h] + sb.m[i]))).sqrt();
@@ -363,12 +383,24 @@ fn merge_touching(sb: &mut Bodies) {
             let (k, o) = if sb.m[i] >= sb.m[j] { (i, j) } else { (j, i) };
             let mt = sb.m[k] + sb.m[o];
             let w = |a: f64, b: f64| (a * sb.m[k] + b * sb.m[o]) / mt;
-            let (x, y, z) = (w(sb.x[k], sb.x[o]), w(sb.y[k], sb.y[o]), w(sb.z[k], sb.z[o]));
-            let (vx, vy, vz) = (w(sb.vx[k], sb.vx[o]), w(sb.vy[k], sb.vy[o]), w(sb.vz[k], sb.vz[o]));
+            let (x, y, z) = (
+                w(sb.x[k], sb.x[o]),
+                w(sb.y[k], sb.y[o]),
+                w(sb.z[k], sb.z[o]),
+            );
+            let (vx, vy, vz) = (
+                w(sb.vx[k], sb.vx[o]),
+                w(sb.vy[k], sb.vy[o]),
+                w(sb.vz[k], sb.vz[o]),
+            );
             sb.dead[o] = true;
             sb.set_mass(k, mt);
-            sb.x[k] = x; sb.y[k] = y; sb.z[k] = z;
-            sb.vx[k] = vx; sb.vy[k] = vy; sb.vz[k] = vz;
+            sb.x[k] = x;
+            sb.y[k] = y;
+            sb.z[k] = z;
+            sb.vx[k] = vx;
+            sb.vy[k] = vy;
+            sb.vz[k] = vz;
             sb.m_init[k] = sb.m_init[k].max(mt);
             if i == o {
                 break;
@@ -387,7 +419,11 @@ const PACK_DELTA: (f64, f64) = (1.8, 3.4);
 /// Move the outer planet of some adjacent giant pairs inward to 1.8–3.4 mutual
 /// Hill radii, keeping its eccentricity and phase. Returns the number moved.
 fn youngify_giants(sb: &mut Bodies) -> usize {
-    let mut rng = XorShift::new(sb.id.iter().fold(0x9E37_79B9u128, |h, &i| h.wrapping_mul(31).wrapping_add(i as u128)) ^ 0xE4_12_1A);
+    let mut rng = XorShift::new(
+        sb.id.iter().fold(0x9E37_79B9u128, |h, &i| {
+            h.wrapping_mul(31).wrapping_add(i as u128)
+        }) ^ 0xE4_12_1A,
+    );
     let au = au_in_gm();
     let n = sb.len();
     sb.parent_cache.resize(n, None);
@@ -396,7 +432,9 @@ fn youngify_giants(sb: &mut Bodies) -> usize {
         if sb.dead[i] || sb.kind[i] != BodyKind::Planet || sb.m[i] < GIANT_MIN_M {
             continue;
         }
-        let Some(h) = find_parent(sb, i) else { continue };
+        let Some(h) = find_parent(sb, i) else {
+            continue;
+        };
         let (dx, dy, dz) = (sb.x[i] - sb.x[h], sb.y[i] - sb.y[h], sb.z[i] - sb.z[h]);
         by_host.push((h, (dx * dx + dy * dy + dz * dz).sqrt(), i));
     }
@@ -409,8 +447,14 @@ fn youngify_giants(sb: &mut Bodies) -> usize {
             continue;
         }
         let rel = |i: usize| {
-            ([sb.x[i] - sb.x[h], sb.y[i] - sb.y[h], sb.z[i] - sb.z[h]],
-             [sb.vx[i] - sb.vx[h], sb.vy[i] - sb.vy[h], sb.vz[i] - sb.vz[h]])
+            (
+                [sb.x[i] - sb.x[h], sb.y[i] - sb.y[h], sb.z[i] - sb.z[h]],
+                [
+                    sb.vx[i] - sb.vx[h],
+                    sb.vy[i] - sb.vy[h],
+                    sb.vz[i] - sb.vz[h],
+                ],
+            )
         };
         let (ri, _) = rel(inner);
         let (ro, vo) = rel(outer);

@@ -86,7 +86,7 @@ impl SimState {
         }
         if act.reset {
             self.reset(b, shared);
-            self.fit(b, vp); // ← added
+            self.fit(b, vp);
             ui_state.set_pending_seed(self.seed);
         }
     }
