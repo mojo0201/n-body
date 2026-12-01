@@ -118,9 +118,21 @@ pub(super) fn yarkovsky(b: &mut Bodies, dt: f64) {
         let a_sim = spin_sign(b.id[j]) * a_si * boost * tu * tu / len_m;
         let dv = a_sim * dt;
         let ke0 = 0.5 * b.m[j] * (b.vx[j] * b.vx[j] + b.vy[j] * b.vy[j] + b.vz[j] * b.vz[j]);
+        // Diurnal Yarkovsky: along the orbital velocity.
         b.vx[j] += dv * dvx / v;
         b.vy[j] += dv * dvy / v;
         b.vz[j] += dv * dvz / v;
+        // Radiation pressure: β times the host's gravity, radially outward.
+        // Negligible for planetesimals (β ~ 1e-10 at 100 km) and dominant for
+        // the sub-micrometre grains that the dust model tracks separately.
+        let beta = radiation_beta(b.r[j], b.bulk_density[j], l, b.m[h] / M_SUN_ME);
+        if beta > 0.0 {
+            let mu = G * (b.m[h] + b.m[j]);
+            let dvr = beta * mu / (d2 * d2.sqrt()) * dt;
+            b.vx[j] += dvr * dx;
+            b.vy[j] += dvr * dy;
+            b.vz[j] += dvr * dz;
+        }
         if b.e_pre.is_none() {
             let ke1 = 0.5 * b.m[j] * (b.vx[j] * b.vx[j] + b.vy[j] * b.vy[j] + b.vz[j] * b.vz[j]);
             b.stats.energy_offset += ke1 - ke0;
@@ -145,4 +157,19 @@ fn nearest_host(b: &Bodies, hosts: &[usize], j: usize) -> Option<usize> {
         }
     }
     best.map(|(h, _)| h)
+}
+
+/// Radiation-pressure ratio β = F_rad / F_grav (Q_pr = 1) for a body of radius
+/// `radius_gm` and bulk density `rho_gcc` about a host of luminosity `l` (L☉)
+/// and mass `m_host_sun` (M☉).
+///
+/// Vanishes for planetesimals — a 100 km rock is ≈1e-10 — and passes the 1/2
+/// blow-out limit only for sub-micrometre grains, which is why the dust model
+/// tracks those separately.
+pub(super) fn radiation_beta(radius_gm: f64, rho_gcc: f64, l: f64, m_host_sun: f64) -> f64 {
+    if !(radius_gm > 0.0) || !(rho_gcc > 0.0) || !(l > 0.0) || !(m_host_sun > 0.0) {
+        return 0.0;
+    }
+    let s_um = radius_gm * 1e15; // 1 Gm = 1e15 µm
+    (0.57 * (l / m_host_sun) / (rho_gcc * s_um)).max(0.0)
 }

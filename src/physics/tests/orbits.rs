@@ -2362,9 +2362,9 @@ fn migration_stops_inside_the_inner_edge() {
     );
 }
 
-/// A 1 km belt body in accelerated mode drifts along its own velocity
-/// direction (the model has no obliquity), so a purely +y motion stays purely
-/// +y while the speed changes and the work is booked.
+/// A 1 km belt body in accelerated mode gets two velocity kicks: the diurnal
+/// Yarkovsky term along its velocity (here +y) and radiation pressure radially
+/// outward (here +x). Both must act and the work must be booked.
 #[test]
 fn yarkovsky_drifts_a_small_belt_body_along_its_velocity() {
     let _mode = accelerated();
@@ -2385,11 +2385,13 @@ fn yarkovsky_drifts_a_small_belt_body_along_its_velocity() {
     let (vx0, vy0) = (b.vx[rock], b.vy[rock]);
     let energy0 = b.stats.energy_offset;
     yarkovsky(&mut b, DT);
-    assert_eq!(
-        b.vx[rock].to_bits(),
-        vx0.to_bits(),
-        "the drift must stay along the velocity"
+    // Radiation pressure pushes radially outward, +x here.
+    assert!(
+        b.vx[rock] > vx0,
+        "radiation pressure must push outward: {vx0} -> {}",
+        b.vx[rock]
     );
+    // Yarkovsky pushes along the orbital velocity, +y here.
     assert_ne!(b.vy[rock].to_bits(), vy0.to_bits(), "the speed must change");
     assert_ne!(
         b.stats.energy_offset, energy0,
@@ -2435,4 +2437,25 @@ fn yarkovsky_skips_large_bodies_and_regular_planets() {
         b.vz[pl].to_bits(),
     ];
     assert_eq!(before, after, "skipped bodies must not move");
+}
+
+/// Radiation pressure β = F_rad/F_grav scales as L/(ρ·s): a 100 km rock is
+/// effectively unaffected, while sub-micrometre grains pass the 1/2
+/// blow-out limit.
+#[test]
+fn yarkovsky_radiation_beta_scales_and_blows_out_grains() {
+    // 100 km (1e-4 Gm) rock at 3 g/cm³ around the Sun.
+    let rock = radiation_beta(1e-4, 3.0, 1.0, 1.0);
+    assert!(rock > 0.0 && rock < 1e-8, "planetesimal beta = {rock}");
+    // 0.3 µm grain: above the blow-out limit.
+    let grain = radiation_beta(3e-16, 3.0, 1.0, 1.0);
+    assert!(grain > 0.5, "grain beta = {grain}");
+    // Linear in luminosity, inverse in density and radius.
+    assert!((radiation_beta(3e-16, 3.0, 2.0, 1.0) / grain - 2.0).abs() < 1e-12);
+    assert!((radiation_beta(3e-16, 6.0, 1.0, 1.0) / grain - 0.5).abs() < 1e-12);
+    assert!((radiation_beta(6e-16, 3.0, 1.0, 1.0) / grain - 0.5).abs() < 1e-12);
+    // Degenerate inputs are zero, never NaN.
+    assert_eq!(radiation_beta(0.0, 3.0, 1.0, 1.0), 0.0);
+    assert_eq!(radiation_beta(1e-4, 0.0, 1.0, 1.0), 0.0);
+    assert_eq!(radiation_beta(1e-4, 3.0, 0.0, 1.0), 0.0);
 }
