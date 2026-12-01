@@ -857,6 +857,8 @@ pub(super) fn evolve_stars(b: &mut Bodies, dt: f64) {
         return;
     }
     let dage = dt * b.evolution_rate;
+    // Host list once per call: wind capture needs the companions.
+    let hosts = host_list(b);
     let mut dying: Vec<usize> = Vec::new();
     let mut mass_changed = false;
     for i in 0..b.len() {
@@ -898,9 +900,25 @@ pub(super) fn evolve_stars(b: &mut Bodies, dt: f64) {
         }
 
         if age < t_ms {
-            // Still on the MS: no mass loss, just grow the radius in
-            // place. Luminosity and T are recomputed lazily by
-            // `luminosity_of` / `temperature_of` when needed.
+            // Main sequence: a slow wind (the Sun loses ~2e-14 M☉/yr) shrinks
+            // the star, and `adiabatic_expand` makes its planets drift out as
+            // the binding mass falls.
+            let l = star_state(m0, b.m[i], age).luminosity;
+            let m_sun = (b.m[i] / M_SUN_ME).max(1e-6);
+            let r_sun = (b.r[i] / R_SUN_GM).max(1e-6);
+            let rate = MS_WIND_MDOT_SUN * l * r_sun / m_sun; // M☉/yr
+            let dm = (rate * 1e9 * dage * M_SUN_ME).min(0.5 * b.m[i]);
+            let m_new = (b.m[i] - dm).max(STAR_M_MIN);
+            if m_new < b.m[i] {
+                mark_energy(b);
+                adiabatic_expand(b, i, b.m[i], m_new);
+                b.set_mass(i, m_new);
+                mass_changed = true;
+                // A close companion captures a fraction of the wind.
+                if let Some(comp) = wind_companion(b, &hosts, i) {
+                    accrete_wind(b, i, comp, dm * WIND_ACCRETION_FRAC);
+                }
+            }
             let f = (age / t_ms).clamp(0.0, 1.0);
             b.r[i] = physical_radius(BodyKind::Star, b.m[i]) * ms_radius_factor(f);
         } else {
@@ -926,4 +944,39 @@ pub(super) fn evolve_stars(b: &mut Bodies, dt: f64) {
     if mass_changed || !dying.is_empty() {
         compute_accel(b);
     }
+}
+
+/// Nearest other host within `WIND_ACCRETION_MAX_GM`: a wind-capturing
+/// companion. Approximate — the real capture fraction is Bondi–Hoyle — but it
+/// keeps the wind's mass inside the system when a companion is close.
+fn wind_companion(b: &Bodies, hosts: &[usize], i: usize) -> Option<usize> {
+    let mut best: Option<(usize, f64)> = None;
+    for &h in hosts {
+        if h == i || b.dead[h] {
+            continue;
+        }
+        let dx = b.x[h] - b.x[i];
+        let dy = b.y[h] - b.y[i];
+        let dz = b.z[h] - b.z[i];
+        let d2 = dx * dx + dy * dy + dz * dz;
+        if best.is_none_or(|(_, bd)| d2 < bd) {
+            best = Some((h, d2));
+        }
+    }
+    best.filter(|&(_, d2)| d2 < WIND_ACCRETION_MAX_GM * WIND_ACCRETION_MAX_GM)
+        .map(|(h, _)| h)
+}
+
+/// Mix `dm` of `donor`'s wind into `acc`, conserving momentum: the donor keeps
+/// its velocity and the accretor takes the momentum-weighted mean.
+fn accrete_wind(b: &mut Bodies, donor: usize, acc: usize, dm: f64) {
+    if dm <= 0.0 || b.m[acc] <= 0.0 || acc == donor {
+        return;
+    }
+    let m_a = b.m[acc];
+    let f = dm / (m_a + dm);
+    b.vx[acc] += f * (b.vx[donor] - b.vx[acc]);
+    b.vy[acc] += f * (b.vy[donor] - b.vy[acc]);
+    b.vz[acc] += f * (b.vz[donor] - b.vz[acc]);
+    b.set_mass(acc, m_a + dm);
 }

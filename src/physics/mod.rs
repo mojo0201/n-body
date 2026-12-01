@@ -299,6 +299,16 @@ pub const EVO_COOL_FRAC: f64 = 0.25;
 /// Fraction of its mass a massive star loses in winds before it explodes.
 pub const EVO_WIND_LOSS_MASSIVE: f64 = 0.2;
 
+/// Main-sequence wind mass-loss rate at L = R = M = 1 M☉ (the Sun loses about
+/// 2e-14 M☉/yr). Scales as L·R/M in solar units (Reimers form).
+pub const MS_WIND_MDOT_SUN: f64 = 2e-14;
+
+/// Fraction of that wind captured by a close companion.
+pub const WIND_ACCRETION_FRAC: f64 = 0.1;
+
+/// Companions farther than this (Gm, about 6.7 AU) capture no wind.
+pub const WIND_ACCRETION_MAX_GM: f64 = 1000.0;
+
 /// Natal kick: per-component Maxwellian sigma for a neutron star (Hobbs et al.
 /// 2005).
 pub const SN_KICK_SIGMA_KMS: f64 = 265.0;

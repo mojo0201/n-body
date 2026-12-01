@@ -991,3 +991,65 @@ fn al_hz_expands_as_star_brightens() {
     assert!(i1 > 10.0 * i0);
     assert!(o1 > 10.0 * o0);
 }
+
+/// Main-sequence winds remove mass slowly and expand the planets' orbits
+/// adiabatically; a star at the hydrogen-burning limit keeps its mass.
+#[test]
+fn al_main_sequence_wind_expands_the_orbit() {
+    let mut b = Bodies::with_capacity(4);
+    let star = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let a0 = au_in_gm();
+    let v = (G * M_SUN_ME / a0).sqrt();
+    let planet = b.push(a0, 0.0, 0.0, v, 1.0, BodyKind::Planet);
+    b.refresh_parent_cache();
+    set_evolution_rate(&mut b, 1.0); // 1 Gyr per time unit
+    let m0 = b.m[star];
+    let a_before = orbit_info(&b, planet, star).semi_major;
+    for _ in 0..5 {
+        evolve_stars(&mut b, 0.01); // 0.05 Gyr in total
+    }
+    assert!(
+        b.m[star] < m0,
+        "the wind must remove mass: {m0} -> {}",
+        b.m[star]
+    );
+    let a_after = orbit_info(&b, planet, star).semi_major;
+    assert!(
+        a_after > a_before,
+        "the orbit must expand: {a_before} -> {a_after}"
+    );
+
+    // At the hydrogen-burning limit the floor stops the loss.
+    let mut c = Bodies::with_capacity(2);
+    let tiny = c.push(0.0, 0.0, 0.0, 0.0, STAR_M_MIN, BodyKind::Star);
+    c.refresh_parent_cache();
+    set_evolution_rate(&mut c, 1.0);
+    let m_before = c.m[tiny];
+    evolve_stars(&mut c, 0.01);
+    assert_eq!(c.m[tiny].to_bits(), m_before.to_bits());
+}
+
+/// A close companion captures a fraction of the wind, gaining mass while the
+/// donor loses it.
+#[test]
+fn al_wind_accretes_onto_a_close_companion() {
+    let mut b = Bodies::with_capacity(4);
+    let s0 = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let m1 = 0.5 * M_SUN_ME;
+    let a = 15.0; // ~0.1 AU, inside WIND_ACCRETION_MAX_GM
+    let v = (G * (M_SUN_ME + m1) / a).sqrt();
+    let s1 = b.push(a, 0.0, 0.0, v, m1, BodyKind::Star);
+    b.refresh_parent_cache();
+    set_evolution_rate(&mut b, 1.0);
+    let m0_before = b.m[s0];
+    let m1_before = b.m[s1];
+    for _ in 0..5 {
+        evolve_stars(&mut b, 0.01);
+    }
+    assert!(b.m[s0] < m0_before, "the donor must lose mass");
+    assert!(
+        b.m[s1] > m1_before,
+        "the companion must capture wind: {m1_before} -> {}",
+        b.m[s1]
+    );
+}
