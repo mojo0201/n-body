@@ -220,17 +220,17 @@ pub(in crate::physics) fn spawn_belt_body(
     i
 }
 
-/// Angle (rad) and mass (M⊕) of the spawned giant nearest to `a_au`
-/// about `centre`, if one lies within 10 %. A single planet scan yields
-/// both, so callers that need both (trojan placement + Hilda gating)
+/// Angle (rad), mass (M⊕) and index of the spawned giant nearest to `a_au`
+/// about `centre`, if one lies within 10 %. A single planet scan yields all
+/// three, so callers that need more than one (trojan placement + Hilda gating)
 /// only pay for one pass.
 pub(in crate::physics) fn giant_near(
     b: &Bodies,
     centre: (f64, f64, f64, f64, f64),
     a_au: f64,
-) -> Option<(f64, f64)> {
+) -> Option<(f64, f64, usize)> {
     let au = au_in_gm();
-    let mut best: Option<(f64, f64, f64)> = None; // (delta, angle, mass)
+    let mut best: Option<(f64, f64, f64, usize)> = None; // (delta, angle, mass, index)
     for i in 0..b.len() {
         if b.dead[i]
             || b.kind[i] != BodyKind::Planet
@@ -252,11 +252,11 @@ pub(in crate::physics) fn giant_near(
             continue; // unbound
         }
         let d = (1.0 / inv_a / au - a_au).abs();
-        if d < 0.1 * a_au && best.is_none_or(|(bd, _, _)| d < bd) {
-            best = Some((d, dy.atan2(dx), b.m[i]));
+        if d < 0.1 * a_au && best.is_none_or(|(bd, _, _, _)| d < bd) {
+            best = Some((d, dy.atan2(dx), b.m[i], i));
         }
     }
-    best.map(|(_, ang, m)| (ang, m))
+    best.map(|(_, ang, m, i)| (ang, m, i))
 }
 
 /// Angle (rad) of the spawned giant nearest to `a_au` about `centre`,
@@ -266,7 +266,7 @@ pub(in crate::physics) fn giant_angle(
     centre: (f64, f64, f64, f64, f64),
     a_au: f64,
 ) -> Option<f64> {
-    giant_near(b, centre, a_au).map(|(ang, _)| ang)
+    giant_near(b, centre, a_au).map(|(ang, _, _)| ang)
 }
 
 /// Mass (M⊕) of the spawned giant nearest to `a_au` about `centre`, if
@@ -276,22 +276,20 @@ pub(in crate::physics) fn giant_mass_near(
     centre: (f64, f64, f64, f64, f64),
     a_au: f64,
 ) -> Option<f64> {
-    giant_near(b, centre, a_au).map(|(_, m)| m)
+    giant_near(b, centre, a_au).map(|(_, m, _)| m)
 }
 
-/// Spawn a Trojan at the L4 (`lead = +1`) or L5 (`lead = -1`) point of
-/// a giant at `a_gm`. `giant_angle` is that giant's current azimuth.
+/// Spawn a Trojan at the L4 (`lead = +1`) or L5 (`lead = -1`) point of the
+/// giant at index `giant`, in that giant's own orbital plane.
 ///
-/// Known simplification: the azimuth is measured in the reference (z = 0)
-/// plane and only the *inclination* of the Trojan orbit is randomised, so in a
-/// strongly tilted system the cloud stays 60° from the giant in projection
-/// rather than in the giant's own orbital plane. Aligning it properly needs the
-/// giant's orbit normal (see `orbit_normal`, which the moon spawner uses).
+/// The L4/L5 offset is measured from the giant's current direction in the
+/// plane normal to its angular momentum, so a tilted system gets its cloud in
+/// the giant's plane rather than 60° away from it in projection.
 pub(in crate::physics) fn spawn_trojan(
     b: &mut Bodies,
     centre: (f64, f64, f64, f64, f64),
     a_gm: f64,
-    giant_angle: f64,
+    giant: usize,
     lead: f64,
     m: f64,
     rng: &mut XorShift,
@@ -299,8 +297,29 @@ pub(in crate::physics) fn spawn_trojan(
     let e = rng.next_f64() * 0.05;
     // A little scatter around the Lagrange point.
     let jitter = (rng.next_f64() - 0.5) * 0.7; // ±20 degrees
-    let omega = giant_angle + lead * std::f64::consts::PI / 3.0 + jitter;
+    let omega = lead * std::f64::consts::PI / 3.0 + jitter;
     let (cx, cy, cvx, cvy, mc) = centre;
+    // Build the cloud in the giant's orbital plane: `u` points from the host to
+    // the giant, `n` is its orbit normal, and `v = n × u` completes the frame.
+    let c3 = [cx, cy, 0.0, cvx, cvy, 0.0];
+    let n = orbit_normal(b, giant, c3);
+    let rx = b.x[giant] - cx;
+    let ry = b.y[giant] - cy;
+    let rz = b.z[giant];
+    let rm = (rx * rx + ry * ry + rz * rz).sqrt();
+    let (u, v) = if rm > 0.0 {
+        let u = [rx / rm, ry / rm, rz / rm];
+        (
+            u,
+            [
+                n[1] * u[2] - n[2] * u[1],
+                n[2] * u[0] - n[0] * u[2],
+                n[0] * u[1] - n[1] * u[0],
+            ],
+        )
+    } else {
+        plane_basis_pub(n)
+    };
     // Only the inclination is taken from the tilt draw: a random longitude of
     // the ascending node would rotate the orbit's azimuth, which is exactly
     // where the L4/L5 offset lives — a random node smears the cloud around
@@ -310,9 +329,19 @@ pub(in crate::physics) fn spawn_trojan(
         tilt_key(&[omega, a_gm, e]),
         population_sigma_deg(BodyOrigin::Trojan, 0.0).unwrap_or(12.0),
     );
-    let (x, y, z, vx, vy, vz) = kepler_state_incl(G * mc, a_gm, e, 0.0, omega, inc, 0.0);
+    let (lx, ly, lz, lvx, lvy, lvz) = kepler_state_incl(G * mc, a_gm, e, 0.0, omega, inc, 0.0);
     let kind = classify_small_body(m);
-    let i = push3(b, [cx + x, cy + y, z], [cvx + vx, cvy + vy, vz], m, kind);
+    let pos = [
+        cx + u[0] * lx + v[0] * ly + n[0] * lz,
+        cy + u[1] * lx + v[1] * ly + n[1] * lz,
+        u[2] * lx + v[2] * ly + n[2] * lz,
+    ];
+    let vel = [
+        cvx + u[0] * lvx + v[0] * lvy + n[0] * lvz,
+        cvy + u[1] * lvx + v[1] * lvy + n[1] * lvz,
+        u[2] * lvx + v[2] * lvy + n[2] * lvz,
+    ];
+    let i = push3(b, pos, vel, m, kind);
     b.origin[i] = BodyOrigin::Trojan;
     // Trojan clouds are icy planetesimals trapped at L4/L5.
     b.class[i] = BodyClass::Icy;
@@ -389,7 +418,7 @@ pub(in crate::physics) fn spawn_belts(
     // Resolve the giant each trojan cluster sits near, once per cluster:
     // its mass gates the Hilda block below, its angle places the L4/L5
     // bodies. One planet scan per cluster instead of two.
-    let trojan_giants: Vec<Option<(f64, f64)>> = spec
+    let trojan_giants: Vec<Option<(f64, f64, usize)>> = spec
         .trojans
         .iter()
         .map(|t| giant_near(b, centre, t.giant_a_au))
@@ -401,7 +430,7 @@ pub(in crate::physics) fn spawn_belts(
         .trojans
         .iter()
         .zip(&trojan_giants)
-        .find(|(_, g)| g.is_some_and(|(_, m)| m >= 95.0))
+        .find(|(_, g)| g.is_some_and(|(_, m, _)| m >= 95.0))
         .map(|(t, _)| t.giant_a_au);
     let n_hilda = if hilda_giant.is_some() {
         (budget / 20).clamp(1, 30).min(budget)
@@ -434,7 +463,7 @@ pub(in crate::physics) fn spawn_belts(
         // L4/L5 need a giant and are stable only if m_giant / m_host < 0.0385
         // (Routh limit).
         match g {
-            Some((_, mg)) if mg / centre.4 <= 0.0385 => {}
+            Some((_, mg, _)) if mg / centre.4 <= 0.0385 => {}
             _ => continue,
         }
         plan.push((
@@ -527,23 +556,24 @@ pub(in crate::physics) fn spawn_belts(
             }
             BeltPart::Trojan(troj, ti) => {
                 // Trojans are only planned when a giant was found.
-                let ang = trojan_giants[*ti].map_or(0.0, |(a, _)| a);
-                let m_total = spec.total_mass * troj.mass_frac;
-                let masses = draw_masses_to_total(
-                    rng,
-                    *n,
-                    MASS_ASTEROID_MIN,
-                    MASS_ASTEROID_MAX,
-                    MASS_PLAW_ASTEROID,
-                    m_total,
-                );
-                for (k, &m) in masses.iter().enumerate() {
-                    let lead = if (k as f64) < troj.leading_frac * *n as f64 {
-                        1.0
-                    } else {
-                        -1.0
-                    };
-                    spawn_trojan(b, centre, troj.giant_a_au * au, ang, lead, m, rng);
+                if let Some((_, _, giant)) = trojan_giants[*ti] {
+                    let m_total = spec.total_mass * troj.mass_frac;
+                    let masses = draw_masses_to_total(
+                        rng,
+                        *n,
+                        MASS_ASTEROID_MIN,
+                        MASS_ASTEROID_MAX,
+                        MASS_PLAW_ASTEROID,
+                        m_total,
+                    );
+                    for (k, &m) in masses.iter().enumerate() {
+                        let lead = if (k as f64) < troj.leading_frac * *n as f64 {
+                            1.0
+                        } else {
+                            -1.0
+                        };
+                        spawn_trojan(b, centre, troj.giant_a_au * au, giant, lead, m, rng);
+                    }
                 }
             }
         }

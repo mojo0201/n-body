@@ -1812,3 +1812,40 @@ fn copy_from_then_refresh_restores_parent_cache() {
         assert_eq!(c.parent_cache[i], find_parent(&c, i));
     }
 }
+
+/// Trojans sit in the giant's own orbital plane, not the reference plane: the
+/// cloud must be close to perpendicular to the giant's angular momentum and
+/// 60° from it in that plane.
+#[test]
+fn trojan_cloud_follows_the_giant_orbital_plane() {
+    let au = au_in_gm();
+    let mut b = Bodies::with_capacity(8);
+    b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let a = 5.2 * au;
+    // A giant inclined 60° to the reference plane.
+    let (x, y, z, vx, vy, vz) =
+        kepler_state_incl(G * M_SUN_ME, a, 0.05, 0.0, 0.3, 60f64.to_radians(), 0.0);
+    let giant = push3(&mut b, [x, y, z], [vx, vy, vz], 318.0, BodyKind::Planet);
+    b.origin[giant] = BodyOrigin::Spawned;
+
+    let centre = (0.0, 0.0, 0.0, 0.0, M_SUN_ME);
+    let mut rng = XorShift::new(7);
+    let t = spawn_trojan(&mut b, centre, a, giant, 1.0, 1e-10, &mut rng);
+
+    let n = orbit_normal(&b, giant, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    let rt = [b.x[t], b.y[t], b.z[t]];
+    let rg = [b.x[giant], b.y[giant], b.z[giant]];
+    let rt_len = (rt[0] * rt[0] + rt[1] * rt[1] + rt[2] * rt[2]).sqrt();
+    let rg_len = (rg[0] * rg[0] + rg[1] * rg[1] + rg[2] * rg[2]).sqrt();
+    let out_of_plane = (rt[0] * n[0] + rt[1] * n[1] + rt[2] * n[2]).abs();
+    assert!(
+        out_of_plane < 0.6 * rt_len,
+        "trojan is {:.0}° out of the giant's plane",
+        (out_of_plane / rt_len).asin().to_degrees()
+    );
+    let cos = (rt[0] * rg[0] + rt[1] * rg[1] + rt[2] * rg[2]) / (rt_len * rg_len);
+    assert!(
+        (cos - 0.5).abs() < 0.25,
+        "in-plane angle cos = {cos}, expected ~0.5"
+    );
+}
