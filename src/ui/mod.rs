@@ -1187,6 +1187,20 @@ pub fn draw(root: &mut egui::Ui, ui_state: &mut UiState, view: &ViewInfo, b: &Bo
 /// that the end ticks and the label's backing do not touch the panel borders.
 const SCALE_BAR_INSET: f32 = 16.0;
 
+/// Narrowest useful timeline slider, in points. Below this the slider is only
+/// a few pixels per frame, so the timeline drops it rather than showing a stub.
+const MIN_TIMELINE_SLIDER_W: f32 = 120.0;
+
+/// Width of `text` in `font`, in points. Used to reserve space for the widgets
+/// that close a row (see `timeline_bar`): egui has no cheaper way to ask "how
+/// wide would this label be" without adding it to the layout.
+fn text_width(ui: &egui::Ui, text: &str, font: egui::FontId) -> f32 {
+    ui.painter()
+        .layout_no_wrap(text.to_owned(), font, Color32::WHITE)
+        .size()
+        .x
+}
+
 /// Convert world → screen **points** (not pixels). egui works in points
 /// (logical pixels), so the result is divided by `ppp`. The `viewport_px`
 /// field name is a bit of a misnomer — it's pixels, but we're converting
@@ -1378,6 +1392,10 @@ fn status_bar(root: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, b: &Bodies
         .frame(panel_frame().inner_margin(egui::Margin::symmetric(10, 4)))
         .show(root, |ui| {
             ui.horizontal(|ui| {
+                // Facts are separated by space, not by rules: six separators in
+                // a 20-point strip read as a comb and cost more width than the
+                // numbers between them.
+                let gap = 9.0;
                 // If the dock is hidden, surface a way to bring it back. The
                 // button label is "☰ panel" to match the hamburger menu
                 // idiom; the tooltip shows the keyboard shortcut.
@@ -1389,7 +1407,7 @@ fn status_bar(root: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, b: &Bodies
                     {
                         st.show_dock = true;
                     }
-                    ui.separator();
+                    ui.add_space(gap);
                 }
                 let (txt, col) = if view.paused {
                     ("■ paused", theme().colors.warn())
@@ -1397,24 +1415,36 @@ fn status_bar(root: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, b: &Bodies
                     ("▶ running", theme().colors.good())
                 };
                 ui.label(RichText::new(txt).color(col).strong());
-                ui.separator();
+                ui.add_space(gap);
                 ui.label(RichText::new(format!("{:.2}×", view.speed)).monospace());
-                ui.separator();
+                ui.add_space(gap);
                 ui.label(
                     RichText::new(format!("t = {}", fmt_time(b.time, st.units_si))).monospace(),
                 );
-                ui.separator();
+                ui.add_space(gap);
                 let count_txt = if view.systems > 1 {
                     format!("{} bodies ({} systems)", view.total_bodies, view.systems)
                 } else {
                     format!("{} bodies", view.total_bodies)
                 };
                 ui.label(RichText::new(count_txt).monospace());
-                ui.separator();
+                ui.add_space(gap);
+                // fps alone hides a bogged-down simulation (a paused or slow
+                // physics thread still renders at the display rate), so the
+                // step rate sits next to it.
                 ui.label(
                     RichText::new(format!("{:.0} fps", view.fps))
                         .monospace()
                         .color(theme().colors.dim()),
+                );
+                ui.add_space(gap);
+                ui.label(
+                    RichText::new(format!("{:.0} steps/s", view.steps_per_sec))
+                        .monospace()
+                        .color(theme().colors.dim()),
+                )
+                .on_hover_text(
+                    "physics steps per second; this is what drops when the simulation gets heavy",
                 );
                 // Right-aligned "? help" so the top-right corner is a
                 // consistent affordance regardless of what's left-aligned.
@@ -1505,23 +1535,37 @@ fn timeline_bar(
                         format_sim_time(tl.t_max - now)
                     )
                 };
-                let reserve = 330.0;
-                let w = (ui.available_width() - reserve).max(80.0);
-                if tl.t_max - tl.t_min > 1e-9 {
-                    let mut t = now;
-                    ui.spacing_mut().slider_width = w;
-                    let r = ui.add(
-                        egui::Slider::new(&mut t, tl.t_min..=tl.t_max)
-                            .show_value(false)
-                            .trailing_fill(true),
-                    );
-                    if r.changed() {
-                        act.timeline = Some(TimelineAct::Scrub(t));
+                // Reserve exactly what the trailing widgets need, measured in
+                // the fonts they are drawn with: a hard-coded reserve overflows
+                // the row as soon as the replay label grows (the old 330 points
+                // did, pushing whatever came last off the right edge) and wastes
+                // row space on a wide window.
+                let reserve =
+                    text_width(ui, &label, egui::TextStyle::Monospace.resolve(ui.style()))
+                        + text_width(ui, "● Live", egui::TextStyle::Body.resolve(ui.style()))
+                        + 2.0 * ui.spacing().button_padding.x
+                        + 4.0 * ui.spacing().item_spacing.x;
+                let w = ui.available_width() - reserve;
+                // Below this the slider is a stub that scrubs by whole frames,
+                // so drop it and leave the label to describe the replay.
+                if w >= MIN_TIMELINE_SLIDER_W {
+                    if tl.t_max - tl.t_min > 1e-9 {
+                        let mut t = now;
+                        ui.spacing_mut().slider_width = w;
+                        let r = ui.add(
+                            egui::Slider::new(&mut t, tl.t_min..=tl.t_max)
+                                .show_value(false)
+                                .trailing_fill(true),
+                        );
+                        if r.changed() {
+                            act.timeline = Some(TimelineAct::Scrub(t));
+                        }
+                    } else {
+                        ui.add_space(w);
                     }
-                } else {
-                    ui.add_space(w);
                 }
-                ui.label(RichText::new(label).monospace());
+                ui.label(RichText::new(label).monospace())
+                    .on_hover_text(format!("{} frames recorded, {:.0} MB", tl.frames, tl.mb));
                 if ui
                     .selectable_label(live, "● Live")
                     .on_hover_text("return to the running simulation")
@@ -1529,11 +1573,6 @@ fn timeline_bar(
                 {
                     act.timeline = Some(TimelineAct::Live);
                 }
-                ui.label(
-                    RichText::new(format!("{} frames, {:.0} MB", tl.frames, tl.mb))
-                        .weak()
-                        .small(),
-                );
             });
         });
     Some(shown.response.rect)
@@ -1588,7 +1627,10 @@ fn dock(
                     // immediately reset a system they just made.
                     section_simulation(ui, st, view, b, act);
                     ui.add_space(4.0);
-                    ui.horizontal(|ui| {
+                    // Wrapped, not a plain row: four tabs do not fit on one
+                    // line at the dock's 190-point minimum width, and a clipped
+                    // tab is unreachable.
+                    ui.horizontal_wrapped(|ui| {
                         for (k, name) in
                             ["Stats", "View", "Generate", "Advanced"].iter().enumerate()
                         {
@@ -1639,24 +1681,32 @@ fn section_simulation(
             // dragging the slider doesn't spam `act.speed` every frame.
             act.speed = Some(10f64.powf(speed_log));
         }
-        // Quick-speed buttons for the common values. Clicking sets the
-        // exact value (not a factor), so a user who wants "1×" gets
-        // exactly 1× regardless of where the slider was.
+        // Relative speed steps. Six absolute buttons (`0.1×` … `64×`) needed
+        // two rows in the dock's minimum width, and a user who wants 1× has the
+        // `1×` button; the slider's own label shows the current value.
         ui.horizontal(|ui| {
-            for s in [0.1, 0.5, 1.0, 4.0, 16.0, 64.0] {
-                if ui.small_button(format!("{}×", s)).clicked() {
-                    act.speed = Some(s);
-                }
+            if ui
+                .small_button("÷10")
+                .on_hover_text("ten times slower")
+                .clicked()
+            {
+                act.speed = Some(view.speed / 10.0);
+            }
+            if ui
+                .small_button("1×")
+                .on_hover_text("real-time speed")
+                .clicked()
+            {
+                act.speed = Some(1.0);
+            }
+            if ui
+                .small_button("×10")
+                .on_hover_text("ten times faster")
+                .clicked()
+            {
+                act.speed = Some(view.speed * 10.0);
             }
         });
-        let mut pause_ev = view.pause_on_event;
-        if ui
-            .checkbox(&mut pause_ev, "pause on merger / impact")
-            .on_hover_text("pause when a merger, impact or tidal break-up happens")
-            .changed()
-        {
-            act.pause_on_event = Some(pause_ev);
-        }
     });
 }
 
@@ -2039,6 +2089,16 @@ fn section_advanced(ui: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, act: &
                 .small()
                 .color(theme().colors.accent()),
         );
+        // Lives here rather than next to Play/Pause: it is a behaviour switch,
+        // not a transport control, and it cost a row in the dock's first screen.
+        let mut pause_ev = view.pause_on_event;
+        if ui
+            .checkbox(&mut pause_ev, "pause on merger / impact")
+            .on_hover_text("pause when a merger, impact or tidal break-up happens")
+            .changed()
+        {
+            act.pause_on_event = Some(pause_ev);
+        }
         let mut sn = view.sn_kicks;
         if ui
             .checkbox(&mut sn, "supernova kicks")
