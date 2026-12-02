@@ -181,10 +181,68 @@ pub fn spawn_interstellar_object(b: &mut Bodies) -> Option<usize> {
     Some(i)
 }
 
-/// Add a ring of up to 30 particles between 1.4 and 2.6 planet radii.
+/// Inner edge of the edit panel's ring, in planet radii (1.4 R_p is just outside
+/// the classical Roche limit for an icy body).
+pub const RING_DEFAULT_R_INNER: f64 = 1.4;
+
+/// Outer edge of the edit panel's ring, in planet radii.
+pub const RING_DEFAULT_R_OUTER: f64 = 2.6;
+
+/// Mass of the edit panel's ring as a fraction of the planet's mass.
+/// Deliberately generous: Saturn's rings are ~1.5e-7 M_Saturn, which is
+/// invisible at system zoom, so the panel defaults to a visible-but-unrealistic
+/// 1e-4. A preset that wants the real thing declares its own `mass_frac`.
+pub const RING_DEFAULT_MASS_FRAC: f64 = 1e-4;
+
+/// Above this share of its planet's mass a ring is worth warning about: it would
+/// torque the planet's moons harder than the moons can survive.
+pub const RING_WARN_MASS_FRAC: f64 = 1e-3;
+
+/// Add a ring of up to 30 particles between 1.4 and 2.6 planet radii, with the
+/// edit panel's default mass. Logs the event, since the panel path is a user
+/// action; `add_ring_with` stays silent for the preset path.
 pub fn add_ring(b: &mut Bodies, i: usize, n: usize, rng: &mut XorShift) -> Vec<usize> {
+    let out = add_ring_with(
+        b,
+        i,
+        n,
+        RING_DEFAULT_MASS_FRAC,
+        RING_DEFAULT_R_INNER,
+        RING_DEFAULT_R_OUTER,
+        rng,
+    );
+    if !out.is_empty() {
+        let (x, y) = (b.x[i], b.y[i]);
+        let text = format!("ring added around {} ({} particles)", tag(b, i), out.len());
+        b.log(EventKind::User, text, x, y);
+    }
+    out
+}
+
+/// Add a ring of up to 30 particles of `mass_frac · m_planet` between `r_in` and
+/// `r_out` planet radii, on circular orbits in the planet's orbital plane.
+///
+/// The radial band and mass are parameters because a *preset* wants the measured
+/// numbers (Saturn: 1.24–2.33 R_Saturn, ~1.5e-7 of its mass) while the edit
+/// panel wants something visible. Draws come from the caller's stream; a preset
+/// passes a private one, since `place_preset_planet`'s draw order is a
+/// reproducibility contract.
+pub fn add_ring_with(
+    b: &mut Bodies,
+    i: usize,
+    n: usize,
+    mass_frac: f64,
+    r_in: f64,
+    r_out: f64,
+    rng: &mut XorShift,
+) -> Vec<usize> {
     let mut out = Vec::new();
     if !matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet) {
+        return out;
+    }
+    // A degenerate band or a non-positive mass is a preset typo; the caller
+    // reports it, this just refuses to build nonsense.
+    if !(r_in > 0.0) || !(r_out > r_in) || !(mass_frac > 0.0) || !mass_frac.is_finite() {
         return out;
     }
     let n = n.clamp(1, 30).min(MAX_BODIES.saturating_sub(b.len()));
@@ -192,11 +250,9 @@ pub fn add_ring(b: &mut Bodies, i: usize, n: usize, rng: &mut XorShift) -> Vec<u
         return out;
     }
     let r0 = b.r[i];
-    let m_total = 1e-4 * b.m[i];
-    // 2.6 / 1.4 — hoisted so the ratio isn't recomputed per particle.
-    const RING_RATIO: f64 = 2.6 / 1.4;
+    let m_total = mass_frac * b.m[i];
     let radii: Vec<f64> = (0..n)
-        .map(|_| r0 * 1.4 * RING_RATIO.powf(rng.next_f64()))
+        .map(|_| r0 * r_in * (r_out / r_in).powf(rng.next_f64()))
         .collect();
     // The `w = sqrt(r / r0)` weights are cheap to recompute; storing
     // them in a second `Vec` only bought an allocation.
@@ -222,9 +278,6 @@ pub fn add_ring(b: &mut Bodies, i: usize, n: usize, rng: &mut XorShift) -> Vec<u
     }
     if !out.is_empty() {
         b.parent_cache_valid = false;
-        let (x, y) = (b.x[i], b.y[i]);
-        let text = format!("ring added around {} ({} particles)", tag(b, i), out.len());
-        b.log(EventKind::User, text, x, y);
     }
     out
 }

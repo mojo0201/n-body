@@ -13,6 +13,27 @@ fn ak_fuzz_solar_conservation() {
     let m0 = mass(&b);
     let l0 = total_angular_momentum(&b);
     let n0 = b.len();
+    // Rings, moons and belts are interleaved in the body list (a ring is spawned
+    // right after its planet's moons), so the first nine slots are no longer the
+    // Sun and the eight planets. Track every hosted body that exists at spawn —
+    // the Sun, the planets and their moons — by id instead. Belt, Kuiper, ring
+    // and comet bodies are excluded: those are the ones allowed to coalesce or
+    // sublimate away.
+    let major_ids: Vec<u64> = (0..n0)
+        .filter(|&i| {
+            b.origin[i] == BodyOrigin::Spawned
+                && matches!(
+                    b.kind[i],
+                    BodyKind::Star | BodyKind::Planet | BodyKind::DwarfPlanet
+                )
+        })
+        .map(|i| b.id[i])
+        .collect();
+    assert!(
+        major_ids.len() >= 9,
+        "only {} hosted bodies at spawn",
+        major_ids.len()
+    );
 
     for step in 0..steps {
         advance(&mut b, DT);
@@ -34,15 +55,12 @@ fn ak_fuzz_solar_conservation() {
         b.stats.merges
     );
     assert_eq!(b.stats.escaped, 0, "unexpected escape in solar system");
-    // Belt and comet bodies are far smaller than any planet, so the
-    // Sun + 8 planets must all still be present by ID.
-    let n_major = 9.min(n0);
-    for i in 0..n_major {
+    // Belt and comet bodies are far smaller than any planet, so the Sun, the
+    // planets and their moons must all still be present by ID.
+    for (n, id) in major_ids.iter().enumerate() {
         assert!(
-            b.index_of_id(b.id[i]).is_some(),
-            "major body #{} (id {}) vanished from the Solar System",
-            i,
-            b.id[i],
+            b.index_of_id(*id).is_some(),
+            "hosted body #{n} (id {id}) vanished from the Solar System",
         );
     }
     let m1 = mass(&b);

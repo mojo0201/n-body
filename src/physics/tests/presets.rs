@@ -826,6 +826,203 @@ fn preset_can_author_a_centaur_and_a_near_earth_object() {
     assert!(b.origin[neo].is_small_body() && !b.origin[neo].is_belt());
 }
 
+/// A preset ring spawns its declared particle count, inside its declared band,
+/// with the declared share of the planet's mass.
+#[test]
+fn preset_ring_spawns_the_declared_particles() {
+    let json = r#"{
+        "name": "ringed",
+        "star": { "name": "S", "mass_earth": 333000.0, "age_gyr": 4.6, "metallicity": 0.0 },
+        "planets": [
+            { "name": "Giant", "a_au": 5.2, "e": 0.05, "m_earth": 318.0, "density_gcc": 1.33,
+              "rings": { "particles": 12, "mass_frac": 1.5e-7, "r_in": 1.3, "r_out": 2.4 } }
+        ]
+    }"#;
+    let preset: SystemPreset = serde_json::from_str(json).expect("parse");
+    let mut b = Bodies::with_capacity(0);
+    let warnings = spawn_from_preset_seeded(&mut b, &preset, 5);
+    assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
+
+    let giant = find_named(&b, "Giant").expect("Giant");
+    let parts: Vec<usize> = (0..b.len())
+        .filter(|&i| b.origin[i] == BodyOrigin::ImpactDebris)
+        .collect();
+    assert_eq!(parts.len(), 12, "ring particle count");
+
+    let mut m_ring = 0.0;
+    for &k in &parts {
+        let dx = b.x[k] - b.x[giant];
+        let dy = b.y[k] - b.y[giant];
+        let dz = b.z[k] - b.z[giant];
+        let r_p = dx.hypot(dy).hypot(dz) / b.r[giant];
+        assert!(
+            (1.3..=2.4).contains(&r_p),
+            "particle {k} at {r_p} planet radii, outside the declared band"
+        );
+        assert_eq!(b.class[k], BodyClass::Icy, "rings are icy");
+        m_ring += b.m[k];
+    }
+    let frac = m_ring / b.m[giant];
+    assert!(
+        (frac / 1.5e-7 - 1.0).abs() < 0.05,
+        "ring mass fraction {frac:e}, expected 1.5e-7"
+    );
+}
+
+/// A ring must not take a draw from the shared stream.
+///
+/// `place_preset_planet` draws the phase, then the density, then each moon's
+/// phase and density; a ring inserted in the middle of that would renumber every
+/// later body. So the ring has its own seeded stream, and every *named* body is
+/// bit-identical whether or not the ring is declared.
+#[test]
+fn preset_ring_does_not_shift_the_shared_stream() {
+    let json = r#"{
+        "name": "ringed",
+        "star": { "name": "S", "mass_earth": 333000.0, "age_gyr": 4.6, "metallicity": 0.0 },
+        "planets": [
+            { "name": "Giant", "a_au": 5.2, "e": 0.05, "m_earth": 318.0, "density_gcc": 1.33,
+              "rings": { "particles": 12, "mass_frac": 1.5e-7, "r_in": 1.3, "r_out": 2.4 },
+              "moons": [ { "name": "M1", "a_au": 0.0125, "e": 0.007, "m_earth": 0.018 } ] },
+            { "name": "Inner", "a_au": 0.4, "e": 0.0, "m_earth": 5.0, "density_gcc": 5.5 }
+        ]
+    }"#;
+    let preset: SystemPreset = serde_json::from_str(json).expect("parse");
+    let mut with = Bodies::with_capacity(0);
+    spawn_from_preset_seeded(&mut with, &preset, 5);
+
+    let mut bare = preset.clone();
+    bare.planets[0].rings = None;
+    let mut without = Bodies::with_capacity(0);
+    spawn_from_preset_seeded(&mut without, &bare, 5);
+
+    // Adding the ring's mass moves the system's centre of mass — in position *and*
+    // in velocity — so every body's absolute state changes by that translation.
+    // Compare what a stream shift would actually move: the orbital radius, the
+    // angle around the host, and the body's own mass. A ring that stole a draw
+    // from `b.rng` would change the phase (the angle) by whole radians; the
+    // centre-of-mass correction only moves these by ~1e-13 Gm (sub-millimetre).
+    let orbits = |b: &Bodies| -> Vec<(String, f64, f64, u64)> {
+        let star = find_named(b, "S").expect("primary");
+        (0..b.len())
+            .filter(|&i| i != star)
+            .filter_map(|i| {
+                b.name[i].as_ref().map(|n| {
+                    let dx = b.x[i] - b.x[star];
+                    let dy = b.y[i] - b.y[star];
+                    (n.clone(), dx.hypot(dy), dy.atan2(dx), b.m[i].to_bits())
+                })
+            })
+            .collect()
+    };
+    let (a_orb, c_orb) = (orbits(&with), orbits(&without));
+    assert_eq!(a_orb.len(), c_orb.len(), "named-body count differs");
+    for ((wn, wr, wa, wm), (on, or, oa, om)) in a_orb.iter().zip(c_orb.iter()) {
+        assert_eq!((wn, wm), (on, om), "orbit/mass differs for {wn} vs {on}");
+        assert!(
+            (wr - or).abs() < 1e-9,
+            "{wn}: orbital radius {wr} vs {or} Gm — the ring shifted the stream"
+        );
+        assert!(
+            (wa - oa).abs() < 1e-9,
+            "{wn}: orbital angle {wa} vs {oa} rad — the ring shifted the stream"
+        );
+    }
+    assert_eq!(
+        with.len(),
+        without.len() + 12,
+        "ring particles were not added"
+    );
+}
+
+/// The Solar System's three ringed giants declare their measured rings, and
+/// Saturn's comes out at the real mass.
+#[test]
+fn solar_system_giants_declare_their_measured_rings() {
+    let mut b = Bodies::with_capacity(0);
+    spawn_solar_system(&mut b);
+
+    let ring_parts = |b: &Bodies, host: usize, within: f64| -> Vec<usize> {
+        (0..b.len())
+            .filter(|&i| b.origin[i] == BodyOrigin::ImpactDebris)
+            .filter(|&i| {
+                (b.x[i] - b.x[host])
+                    .hypot(b.y[i] - b.y[host])
+                    .hypot(b.z[i] - b.z[host])
+                    < within * b.r[host]
+            })
+            .collect()
+    };
+
+    let saturn = find_named(&b, "Saturn").expect("Saturn");
+    let parts = ring_parts(&b, saturn, 3.5);
+    assert_eq!(parts.len(), 30, "Saturn's ring particle count");
+    let m_ring: f64 = parts.iter().map(|&k| b.m[k]).sum();
+    let frac = m_ring / b.m[saturn];
+    assert!(
+        (frac / 1.5e-7 - 1.0).abs() < 0.05,
+        "Saturn ring mass fraction {frac:e}, expected 1.5e-7"
+    );
+    for &k in &parts {
+        let r_p = (b.x[k] - b.x[saturn])
+            .hypot(b.y[k] - b.y[saturn])
+            .hypot(b.z[k] - b.z[saturn])
+            / b.r[saturn];
+        assert!(
+            (1.24..=2.33).contains(&r_p),
+            "Saturn particle at {r_p} planet radii"
+        );
+        assert_eq!(b.class[k], BodyClass::Icy);
+    }
+
+    for name in ["Jupiter", "Uranus"] {
+        let p = find_named(&b, name).expect(name);
+        assert!(
+            !ring_parts(&b, p, 4.0).is_empty(),
+            "{name} has no ring particles"
+        );
+    }
+    // Neptune has none: its arcs are transient features, not a ring system.
+    let neptune = find_named(&b, "Neptune").expect("Neptune");
+    assert!(
+        ring_parts(&b, neptune, 6.0).is_empty(),
+        "Neptune should have no rings in the preset"
+    );
+}
+
+/// A ring the mass model cannot justify is reported, not silently clipped: an
+/// over-heavy ring, one starting inside the planet, and a moon sitting in the
+/// band each produce a warning.
+#[test]
+fn preset_ring_warnings_flag_heavy_inside_and_overlapping_rings() {
+    let json = r#"{
+        "name": "bad-rings",
+        "star": { "name": "S", "mass_earth": 333000.0, "age_gyr": 4.6, "metallicity": 0.0 },
+        "planets": [
+            { "name": "Giant", "a_au": 5.2, "e": 0.05, "m_earth": 318.0, "density_gcc": 1.33,
+              "rings": { "particles": 6, "mass_frac": 1e-2, "r_in": 0.8, "r_out": 2.4 },
+              "moons": [ { "name": "InRing", "a_au": 0.0007, "e": 0.0, "m_earth": 1e-4 } ] }
+        ]
+    }"#;
+    let preset: SystemPreset = serde_json::from_str(json).expect("parse");
+    let mut b = Bodies::with_capacity(0);
+    let warnings = spawn_from_preset_seeded(&mut b, &preset, 5);
+    assert!(
+        warnings.iter().any(|w| w.contains("torques the moons")),
+        "no over-mass warning: {warnings:?}"
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("at or inside the planet")),
+        "no inside-planet warning: {warnings:?}"
+    );
+    assert!(
+        warnings.iter().any(|w| w.contains("inside the rings of")),
+        "no moon-in-ring warning: {warnings:?}"
+    );
+}
+
 #[test]
 fn preset_phase_pinning_places_body_at_perihelion() {
     // `phase: Some(x)` pins the mean anomaly to `x * 2π`, which — for a

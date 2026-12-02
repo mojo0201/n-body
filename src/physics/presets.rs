@@ -1106,6 +1106,46 @@ pub struct PlanetPreset {
     /// planet, not the star.
     #[serde(default)]
     pub moons: Vec<MoonPreset>,
+    /// A ring system, in planet radii. Only the Solar System's giants have one.
+    #[serde(default)]
+    pub rings: Option<RingPreset>,
+}
+
+/// A planetary ring declared by a preset, measured in planet radii.
+///
+/// The defaults are Saturn-like — a faint ring spanning the classical ring
+/// system — so `"rings": {}` gives a realistic gas-giant ring. The edit panel's
+/// `add_ring` deliberately uses a much heavier default (1e-4 of the planet)
+/// because a real ring is invisible at system zoom; a preset that wants the
+/// measured object passes its own `mass_frac` and radii.
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RingPreset {
+    /// Particles to spawn, clamped to 1..=30 like the edit panel.
+    #[serde(default = "default_ring_particles")]
+    pub particles: usize,
+    /// Ring mass as a fraction of the planet's mass. Saturn's is ~1.5e-7.
+    #[serde(default = "default_ring_mass_frac")]
+    pub mass_frac: f64,
+    /// Inner edge, in planet radii (must exceed 1: the ring is outside the disc).
+    #[serde(default = "default_ring_r_inner")]
+    pub r_in: f64,
+    /// Outer edge, in planet radii.
+    #[serde(default = "default_ring_r_outer")]
+    pub r_out: f64,
+}
+
+fn default_ring_particles() -> usize {
+    24
+}
+fn default_ring_mass_frac() -> f64 {
+    1.5e-7
+}
+fn default_ring_r_inner() -> f64 {
+    RING_DEFAULT_R_INNER
+}
+fn default_ring_r_outer() -> f64 {
+    RING_DEFAULT_R_OUTER
 }
 
 /// A moon of a preset planet. The eccentricity defaults to 0 because most
@@ -1295,6 +1335,8 @@ pub(super) fn spawn_from_preset_bodies(
             .map(|c| c.a_au * HW_MARGIN_P)
             .unwrap_or(f64::INFINITY),
         hosts: &hosts,
+        // Carried for the ring stream: a ring must not draw from `b.rng`.
+        phase_seed,
     };
     for p in &preset.planets {
         place_preset_planet(b, preset, &ctx, p, &mut warnings);
@@ -1313,6 +1355,10 @@ struct PlanetContext<'a> {
     snow_line: f64,
     p_type_cutoff: f64,
     hosts: &'a [(String, usize, Option<usize>)],
+    /// The spawn's phase seed: the ring stream is derived from it, so a ring
+    /// never takes a draw from `b.rng` (whose order is a reproducibility
+    /// contract).
+    phase_seed: u128,
 }
 
 /// Start from an empty `Bodies` sized for the whole preset.
@@ -1494,6 +1540,74 @@ fn place_preset_planet(
     b.r[idx] = b.radius_now(idx);
 
     place_preset_moons(b, p, idx, host.index, circumbinary, warnings);
+    place_preset_rings(b, p, idx, ctx.phase_seed, warnings);
+}
+
+/// Spawn the ring a preset declares, from a private stream.
+///
+/// `place_preset_planet`'s draw order is a documented reproducibility contract
+/// (the phase, then the density, then each moon's phase and density), so the
+/// ring must not take a draw from `b.rng`. A preset mistake that the mass model
+/// would turn into a moon-destroying disc is reported as a warning rather than
+/// silently clipped: the author can see it and decide.
+fn place_preset_rings(
+    b: &mut Bodies,
+    p: &PlanetPreset,
+    idx: usize,
+    phase_seed: u128,
+    warnings: &mut Vec<String>,
+) {
+    let Some(ring) = &p.rings else {
+        return;
+    };
+    if ring.mass_frac > RING_WARN_MASS_FRAC {
+        warnings.push(format!(
+            "preset: {} rings hold {:.0e} of the planet's mass; real rings are ~1e-7, and this torques the moons",
+            p.name, ring.mass_frac
+        ));
+    }
+    if !(ring.r_in > 1.0) {
+        warnings.push(format!(
+            "preset: {} rings start at {:.2} planet radii, at or inside the planet",
+            p.name, ring.r_in
+        ));
+    }
+    // A moon inside the band sits *in* the ring, which the two-body model cannot
+    // represent: the particles and the moon pass straight through each other.
+    for moon in &p.moons {
+        let r_p = moon.a_au * au_in_gm() / b.r[idx];
+        if r_p > ring.r_in && r_p < ring.r_out {
+            warnings.push(format!(
+                "preset: moon {} orbits at {:.2} planet radii, inside the rings of {}",
+                moon.name, r_p, p.name
+            ));
+        }
+    }
+    let mut rng = XorShift::new(ring_seed(&p.name, phase_seed));
+    let parts = add_ring_with(
+        b,
+        idx,
+        ring.particles,
+        ring.mass_frac,
+        ring.r_in,
+        ring.r_out,
+        &mut rng,
+    );
+    if parts.is_empty() && ring.particles > 0 && ring.mass_frac > 0.0 && ring.r_out > ring.r_in {
+        warnings.push(format!("preset: {} rings were not spawned", p.name));
+    }
+}
+
+/// Private stream seed for a preset's ring: the planet's name hashed with the
+/// system's phase seed, so two planets (and two spawns with different phases)
+/// get different rings while the shared stream stays untouched.
+fn ring_seed(name: &str, phase_seed: u128) -> u128 {
+    // FNV-1a over the name, then folded with the phase seed.
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in name.bytes() {
+        h = (h ^ byte as u64).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    (h as u128) ^ (phase_seed << 32) ^ 0x5249_4E47_0000_0000
 }
 
 /// Class comes from the body's position relative to the snow line, except
@@ -1872,34 +1986,32 @@ pub(super) fn spawn_solar_systems_impl(b: &mut Bodies, count: usize) -> (f64, Ve
     let count = count.clamp(1, MAX_SOLAR_SYSTEMS);
     let preset = solar_system_preset();
 
-    // Capacity must cover the full body count (star + planets + moons +
-    // belt bodies) per system; otherwise `append_system` reallocates every
-    // SoA column once per system, which is a measurable fraction of spawn
-    // time for n=256.
-    let n_moons: usize = preset.planets.iter().map(|p| p.moons.len()).sum();
-    let belt_capacity = preset
-        .belts
-        .as_ref()
-        .map(|bp| bp.belt_budget.unwrap_or(PRESET_BELT_BUDGET))
-        .unwrap_or(0);
-    let per_system = 1 + preset.planets.len() + n_moons + belt_capacity;
-    // Never build more than the engine can hold (243 systems at 1052 bodies).
-    let n = count.min((MAX_BODIES / per_system.max(1)).max(1));
-    *b = Bodies::with_capacity(per_system * n + 16);
-    b.metallicity = preset.star.metallicity;
-
-    // Build each system as bodies only. `spawn_from_preset_bodies` replaces
-    // `*temp` wholesale, so the placeholder capacity is irrelevant.
-    let mut temps: Vec<Bodies> = Vec::with_capacity(n);
-    for k in 0..n {
-        // Each system has its own planet phases. The multiplier is an
-        // odd prime so the sequence of phase seeds has no short cycle
-        // relative to typical `n` values.
+    // Build each system as bodies only (`spawn_from_preset_bodies` replaces
+    // `*temp` wholesale, so the placeholder capacity is irrelevant), and stop as
+    // soon as the next one would not fit. The engine cap is enforced against the
+    // bodies a system *actually* produces: a hand-written estimate went stale the
+    // moment the Solar System preset grew rings, whose 48 particles come out of
+    // budget arithmetic that no estimate of `planets + moons + belt_budget` sees.
+    let mut temps: Vec<Bodies> = Vec::with_capacity(count);
+    let mut total = 0usize;
+    for k in 0..count {
+        // Each system has its own planet phases. The multiplier is an odd prime
+        // so the sequence of phase seeds has no short cycle relative to typical
+        // `count` values.
         let seed = SOLAR_PHASE_SEED.wrapping_add((k as u128).wrapping_mul(0x9E37_79B9));
         let mut temp = Bodies::with_capacity(0);
         spawn_from_preset_bodies(&mut temp, &preset, seed);
+        // One system is nearly three orders of magnitude below `MAX_BODIES`, so
+        // the first pass always fits and `temps` is never empty.
+        if total + temp.len() > MAX_BODIES {
+            break;
+        }
+        total += temp.len();
         temps.push(temp);
     }
+    let n = temps.len();
+    *b = Bodies::with_capacity(total + 16);
+    b.metallicity = preset.star.metallicity;
 
     // Cluster layout needs each system's physical reach and total mass, so
     // compute those before deciding slot positions. Both are cheap
