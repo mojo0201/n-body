@@ -739,26 +739,11 @@ fn draw_planet_density(rng: &mut XorShift, class: BodyClass, m: f64, flux: f64) 
     }
 }
 
-/// Cold-giant bulk density from an M-R table anchored on Neptune, Saturn and
-/// Jupiter; radii saturate near 1 R_J from ~1 to 10 M_J (Fortney 2007).
-/// Uses exactly one RNG draw, like the code it replaces.
+/// Cold-giant bulk density from the shared `GIANT_R_TABLE` (anchored on
+/// Neptune, Saturn and Jupiter; radii saturate near 1 R_J from ~1 to 10 M_J,
+/// Fortney 2007). Uses exactly one RNG draw, like the code it replaces.
 fn giant_density(m: f64, rng: &mut XorShift) -> f64 {
-    const T: [(f64, f64); 5] = [
-        (17.0, 3.9),
-        (95.0, 9.45),
-        (318.0, 11.2),
-        (1000.0, 11.4),
-        (3180.0, 11.2),
-    ];
-    let r = if m <= T[0].0 {
-        T[0].1
-    } else if m >= T[4].0 {
-        T[4].1
-    } else {
-        let k = T.windows(2).position(|w| m < w[1].0).unwrap_or(3);
-        let f = (m / T[k].0).ln() / (T[k + 1].0 / T[k].0).ln();
-        (T[k].1.ln() + f * (T[k + 1].1.ln() - T[k].1.ln())).exp()
-    };
+    let r = giant_radius_earth(m);
     5.514 * m / (r * r * r) * (0.85 + 0.30 * rng.next_f64())
 }
 

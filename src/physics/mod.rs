@@ -174,10 +174,56 @@ pub const R_SUN_GM: f64 = 0.696;
 /// Earth radius in Gm.
 pub const R_EARTH_GM: f64 = 0.006371;
 
-/// Main-sequence mass–radius exponent: R ∝ M^0.8.
-pub const STAR_MR_EXP: f64 = 0.8;
-/// Mass–radius exponent above 1 M☉ (CNO-cycle stars expand more slowly).
-pub const STAR_MR_EXP_HI: f64 = 0.57;
+/// Main-sequence radius anchors: `(M / M☉, R / R☉)`, present-day (half-way
+/// through an MS lifetime) values from the empirical tables — Pecaut &
+/// Mamajek (2013) below the Sun, Schmidt-Kaler above it.
+///
+/// Two fitted power laws (R ∝ M^0.8 below 1 M☉, M^0.57 above) reproduce the
+/// Sun but are 32 % too large at 0.1 M☉ and 25 % too small at 8 M☉; the
+/// log–log interpolation over measured anchors is good to ~10 % everywhere.
+/// These anchors must stay in step with `STAR_L_TABLE`: `star_temperature`
+/// combines them through Stefan-Boltzmann, so changing one without the other
+/// silently reddens or blues the main sequence.
+pub const STAR_R_TABLE: [(f64, f64); 16] = [
+    (0.08, 0.11),
+    (0.10, 0.12),
+    (0.20, 0.22),
+    (0.30, 0.32),
+    (0.50, 0.47),
+    (0.80, 0.78),
+    (1.00, 1.00),
+    (1.20, 1.25),
+    (1.50, 1.60),
+    (2.00, 1.80),
+    (3.00, 2.30),
+    (5.00, 3.20),
+    (10.0, 4.80),
+    (20.0, 7.50),
+    (40.0, 11.0),
+    (100.0, 16.0),
+];
+
+/// Main-sequence luminosity anchors: `(M / M☉, L / L☉)`, the same objects as
+/// `STAR_R_TABLE`. Implied effective temperatures run 2 500 K at the hydrogen
+/// limit to 43 000 K at 100 M☉, which is the observed main sequence.
+pub const STAR_L_TABLE: [(f64, f64); 16] = [
+    (0.08, 4.5e-4),
+    (0.10, 8.0e-4),
+    (0.20, 3.6e-3),
+    (0.30, 1.25e-2),
+    (0.50, 4.5e-2),
+    (0.80, 0.35),
+    (1.00, 1.00),
+    (1.20, 2.6),
+    (1.50, 7.0),
+    (2.00, 20.0),
+    (3.00, 65.0),
+    (5.00, 550.0),
+    (10.0, 5.5e3),
+    (20.0, 4.0e4),
+    (40.0, 1.5e5),
+    (100.0, 8.0e5),
+];
 
 /// Schwarzschild radius in Gm per Earth mass: R_s = 2GM/c².
 pub const SCHWARZSCHILD_GM_PER_ME: f64 = 8.87e-12;
@@ -200,8 +246,9 @@ pub const BD_M_MIN: f64 = 13.0 * JUPITER_MASS;
 
 pub const BD_M_MAX: f64 = 80.0 * JUPITER_MASS;
 
-/// Brown dwarf radius in Earth radii at the reference mass.
-pub const BD_R_EARTH: f64 = 11.21;
+/// Brown dwarf radius in Earth radii at the reference mass (1 M♃). Field
+/// brown dwarfs span 0.85–1.0 R♃ from 13 to 80 M♃.
+pub const BD_R_EARTH: f64 = 10.97;
 
 /// Brown dwarf mass–radius exponent (slightly negative: more massive is
 /// slightly smaller).
@@ -213,19 +260,50 @@ pub const WD_M_MIN: f64 = 0.5 * M_SUN_ME;
 
 pub const WD_M_MAX: f64 = 1.4 * M_SUN_ME;
 
-pub const WD_R_EARTH: f64 = 1.0;
-
-/// White dwarf mass–radius exponent: R ∝ M^(-1/3).
-pub const WD_R_EXP: f64 = -1.0 / 3.0;
+/// White dwarf mass–radius anchors: `(M / M☉, R / R⊕)`.
+///
+/// The classic `R ∝ M^(-1/3)` law is the *non-relativistic* degenerate result
+/// and is much too shallow: real white dwarfs steepen toward `R ∝ M^(-0.8)` as
+/// the electrons go relativistic on the way to the Chandrasekhar limit. The
+/// middle anchors are measured objects — 40 Eri B (0.573 M☉, 8 600 km),
+/// Procyon B (0.592 M☉, 8 600 km) and Sirius B (1.017 M☉, 5 840 km); the ends
+/// come from zero-temperature carbon/oxygen models, with the high-mass branch
+/// flattened by finite temperature and partial crystallization (a pure
+/// Chandrasekhar model would give ~1 500 km at 1.4 M☉ instead of 3 900).
+pub const WD_R_TABLE: [(f64, f64); 7] = [
+    (0.20, 2.40), // 15 300 km
+    (0.40, 1.73), // 11 000 km
+    (0.60, 1.37), //  8 700 km
+    (0.80, 1.10), //  7 000 km
+    (1.00, 0.93), //  5 900 km
+    (1.20, 0.75), //  4 800 km
+    (1.40, 0.61), //  3 900 km
+];
 
 // ---- Neutron stars ---------------------------------------------------------
 
-pub const NS_M_MIN: f64 = 1.4 * M_SUN_ME;
+/// Lowest measured neutron-star mass: the companion of PSR J0453+1559, 1.174 M☉.
+pub const NS_M_MIN: f64 = 1.17 * M_SUN_ME;
 
-pub const NS_M_MAX: f64 = 2.5 * M_SUN_ME;
+/// Highest measured neutron-star mass: PSR J0952−0607, 2.35 M☉.
+pub const NS_M_MAX: f64 = 2.35 * M_SUN_ME;
 
-/// Typical neutron-star radius: 10 km = 1e-5 Gm.
-pub const NS_R_GM: f64 = 1e-5;
+/// Neutron-star radius at the `NS_R_M_REF` reference mass: 12.5 km. NICER's
+/// PSR J0030+0451 (1.4 M☉) and PSR J0740+6620 (2.08 M☉) posteriors overlap at
+/// 12.4–13.0 km, so the relation is nearly flat over the observed range.
+pub const NS_R_GM: f64 = 1.25e-5;
+
+/// Mass at which `NS_R_GM` applies.
+pub const NS_R_M_REF: f64 = 1.4 * M_SUN_ME;
+
+/// Neutron-star mass–radius exponent, `R ∝ M^(-0.12)`: the mild slope between
+/// the two NICER mass–radius measurements (13.0 km at 1.4 M☉ → 12.4 at 2.08).
+pub const NS_R_EXP: f64 = -0.12;
+
+/// Radius clamps (10.5–13 km); they only bind outside the observed mass range.
+pub const NS_R_MIN_GM: f64 = 1.05e-5;
+
+pub const NS_R_MAX_GM: f64 = 1.3e-5;
 
 /// Largest mass still classed as a dwarf planet: 0.005 M⊕ (≈ Ceres is 1.6e-4).
 pub const DWARF_M_MAX: f64 = 0.005;
@@ -594,11 +672,30 @@ pub const DISK_R_SPAN: f64 = 5.0;
 /// Threshold below which a body counts as "small" for the mass-radius law.
 pub const SMALL_BODY_M: f64 = 0.1;
 
-/// Jupiter radius in Earth radii.
-pub const JUPITER_R_EARTH: f64 = 11.21;
+/// Upper end of the rocky regime in `radius_earth`, in Earth masses. Above
+/// it the Neptunian/gas-giant branch takes over.
+pub const ROCKY_R_M_MAX: f64 = 2.04;
 
-/// Gas-giant mass–radius exponent: R ∝ M^-0.04.
-pub const GIANT_R_EXP: f64 = -0.04;
+/// Jupiter radius in Earth radii (69 911 / 6 371).
+pub const JUPITER_R_EARTH: f64 = 10.97;
+
+/// Cold gas-giant mass–radius anchors: `(M⊕, R⊕)`.
+///
+/// A cold giant's radius saturates near 1 R♃ between roughly 1 and 10 M♃
+/// (Fortney et al. 2007) and turns over slowly above that, which no single
+/// power law reproduces — hence a table. The anchors are measured planets
+/// (Neptune 17.1 M⊕ / 3.88 R⊕, Saturn 95.2 / 9.45, Jupiter 318 / 10.97) plus
+/// the model turnover points 1 000 / 11.4 and 3 180 / 11.2. The first anchor
+/// continues the rocky law at `ROCKY_R_M_MAX`, so the mass–radius law stays
+/// continuous (and monotone) across the join.
+pub const GIANT_R_TABLE: [(f64, f64); 6] = [
+    (ROCKY_R_M_MAX, 1.221), // (2.04)^0.279 — rocky branch endpoint
+    (17.1, 3.88),           // Neptune
+    (95.2, 9.45),           // Saturn
+    (318.0, 10.97),         // Jupiter
+    (1000.0, 11.4),         // ~3 M♃ turnover
+    (3180.0, 11.2),         // ~10 M♃
+];
 
 /// Spread of debris kick velocities, relative to escape velocity.
 pub const DEBRIS_VEL_RANGE: f64 = 2.5;
@@ -924,23 +1021,81 @@ pub fn is_host_kind(k: BodyKind) -> bool {
     )
 }
 
+/// Interpolate a monotone law given as `(x, y)` anchors at `x`, linearly in
+/// log–log space — a power law between neighbouring anchors, which is how
+/// every mass–radius law behaves. Values outside the table clamp to the
+/// nearest anchor. Returns 0 for an empty table and for a non-positive `x`.
+pub fn interp_log(tab: &[(f64, f64)], x: f64) -> f64 {
+    let Some(&(x0, y0)) = tab.first() else {
+        return 0.0;
+    };
+    if tab.len() < 2 || !(x > 0.0) || x <= x0 {
+        return y0;
+    }
+    let (xn, yn) = tab[tab.len() - 1];
+    if x >= xn {
+        return yn;
+    }
+    let k = tab
+        .windows(2)
+        .position(|w| x < w[1].0)
+        .unwrap_or(tab.len() - 2);
+    let ((xa, ya), (xb, yb)) = (tab[k], tab[k + 1]);
+    let f = (x / xa).ln() / (xb / xa).ln();
+    if !(ya > 0.0 && yb > 0.0) {
+        return ya + f * (yb - ya);
+    }
+    (ya.ln() + f * (yb.ln() - ya.ln())).exp()
+}
+
+/// Main-sequence radius in R☉ for a star of mass `m` (Earth masses).
+///
+/// Log–log interpolation over `STAR_R_TABLE`; masses outside 0.08–100 M☉
+/// clamp to the end anchors (a 0.01 M☉ "star" is not physical, and the edit
+/// UI clamps to `STAR_M_MIN` anyway). A non-positive mass has no radius.
+pub fn star_radius_sun(m: f64) -> f64 {
+    if !(m > 0.0) {
+        return 0.0;
+    }
+    interp_log(&STAR_R_TABLE, m / M_SUN_ME)
+}
+
+/// White dwarf radius in Gm for a remnant of mass `m` (Earth masses).
+pub fn wd_radius_gm(m: f64) -> f64 {
+    R_EARTH_GM * interp_log(&WD_R_TABLE, m / M_SUN_ME)
+}
+
+/// Neutron-star radius in Gm for a remnant of mass `m` (Earth masses).
+///
+/// A mild power law rather than a fixed 10 km: the radius shrinks as the star
+/// gets heavier, and the clamps keep unphysical edit values finite.
+pub fn ns_radius_gm(m: f64) -> f64 {
+    let x = (m / NS_R_M_REF).max(1e-6);
+    (NS_R_GM * x.powf(NS_R_EXP)).clamp(NS_R_MIN_GM, NS_R_MAX_GM)
+}
+
+/// Cold gas-giant radius in Earth radii for a planet of mass `m` (M⊕).
+pub fn giant_radius_earth(m: f64) -> f64 {
+    interp_log(&GIANT_R_TABLE, m)
+}
+
 /// Piecewise planet mass–radius law, in Earth radii.
 ///
 /// * `m < SMALL_BODY_M`: constant-density extrapolation from the
 ///   `SMALL_BODY_M` threshold, R ∝ m^(1/3).
-/// * `m < 2.04 M⊕`: rocky regime, R ∝ m^0.279.
-/// * `m ≥ 2.04 M⊕`: min(Neptunian R ∝ m^0.589, Jovian R ∝ m^-0.04). A gas
-///   giant is slightly *smaller* than a Neptune-mass body of equal mass, and
-///   the `min` picks whichever branch applies.
+/// * `m < ROCKY_R_M_MAX`: rocky regime, R ∝ m^0.279 (Chen & Kipping 2017),
+///   anchored on Earth, Venus and Mars.
+/// * `m ≥ ROCKY_R_M_MAX`: `GIANT_R_TABLE`, interpolated in log–log space: the
+///   Neptunian slope continues out of the rocky branch, flattens through
+///   Saturn and Saturn-to-Jupiter, and turns over above ~3 M♃, where a more
+///   massive giant is slightly *smaller*.
 fn radius_earth(m: f64) -> f64 {
     if m < SMALL_BODY_M {
         radius_earth(SMALL_BODY_M) * (m / SMALL_BODY_M).cbrt()
-    } else if m < 2.04 {
+    } else if m < ROCKY_R_M_MAX {
         m.powf(0.279)
     } else {
-        let nept = 0.79 * m.powf(0.589);
-        let giant = JUPITER_R_EARTH * (m / JUPITER_MASS).powf(GIANT_R_EXP);
-        nept.min(giant)
+        giant_radius_earth(m)
     }
 }
 
@@ -975,18 +1130,17 @@ pub fn radius_from_density(m: f64, rho_gcc: f64) -> f64 {
     (K * m / rho_kg_m3).cbrt() * INV_GM_PER_M
 }
 
-/// True radius in Gm. For a black hole this is the Schwarzschild radius; for
-/// a neutron star it is the fixed `NS_R_GM`; for a planet it is
-/// `planet_true_r`. Used for collisions and Roche geometry.
+/// True radius in Gm. For a black hole this is the Schwarzschild radius, for
+/// a neutron star `ns_radius_gm` (a mild decreasing mass–radius relation, not
+/// a constant), for a white dwarf `wd_radius_gm` (the measured mass–radius
+/// table), and for a planet `planet_true_r`. Used for collisions and Roche
+/// geometry.
 pub fn physical_radius(kind: BodyKind, m: f64) -> f64 {
     match kind {
-        BodyKind::Star => {
-            let x = m / M_SUN_ME;
-            R_SUN_GM * x.powf(if x < 1.0 { STAR_MR_EXP } else { STAR_MR_EXP_HI })
-        }
+        BodyKind::Star => R_SUN_GM * star_radius_sun(m),
         BodyKind::BrownDwarf => R_EARTH_GM * BD_R_EARTH * (m / JUPITER_MASS).powf(BD_R_EXP),
-        BodyKind::WhiteDwarf => R_EARTH_GM * WD_R_EARTH * (m / M_SUN_ME).powf(WD_R_EXP),
-        BodyKind::NeutronStar => NS_R_GM,
+        BodyKind::WhiteDwarf => wd_radius_gm(m),
+        BodyKind::NeutronStar => ns_radius_gm(m),
         BodyKind::BlackHole => m * SCHWARZSCHILD_GM_PER_ME,
         BodyKind::Planet | BodyKind::DwarfPlanet => planet_true_r(m),
     }

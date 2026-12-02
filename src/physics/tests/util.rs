@@ -885,42 +885,22 @@ fn w_body_class_equals_class_name_for_non_moons() {
 #[test]
 fn x_luminosity_mass_law() {
     assert!((star_luminosity(BodyKind::Star, M_SUN_ME) - 1.0).abs() < 1e-6);
-    // Piecewise main-sequence relation (see `star_luminosity`): M^4 up to
-    // 2 M☉, 1.4·M^3.5 up to 55 M☉, then linear. 10 M☉ → 1.4·10^3.5 = 4427.
+    // Measured anchors (see `STAR_L_TABLE`): 2 M☉ → 20 L☉, 10 M☉ → 5 500 L☉.
+    let l2 = star_luminosity(BodyKind::Star, 2.0 * M_SUN_ME);
+    assert!((l2 - 20.0).abs() < 0.2, "2 M☉ L = {}", l2);
     let l10 = star_luminosity(BodyKind::Star, 10.0 * M_SUN_ME);
-    assert!(
-        (l10 / (1.4 * 3162.28) - 1.0).abs() < 0.01,
-        "10 M☉ L = {}",
-        l10
-    );
-    // The four branches are independent fits, so each join agrees only to a
-    // few percent (and the 2 M☉ one steps *down* by 1 %); what must hold is
-    // that the steps are small and that each branch grows with mass.
-    for m in [0.43f64, 2.0, 55.0] {
-        let s = m * M_SUN_ME;
-        let (lo, hi) = (
-            star_luminosity(BodyKind::Star, s * (1.0 - 1e-9)),
-            star_luminosity(BodyKind::Star, s * (1.0 + 1e-9)),
-        );
-        assert!(
-            (hi / lo - 1.0).abs() < 0.05,
-            "join at {m} M☉ must be within 5 %: {lo} vs {hi}"
-        );
-    }
-    for m in [0.2f64, 0.5, 1.0, 1.5, 5.0, 30.0] {
+    assert!((l10 - 5.5e3).abs() < 50.0, "10 M☉ L = {}", l10);
+    // The interpolation is monotone in mass everywhere, with no joins to test.
+    for m in [0.09f64, 0.2, 0.5, 1.0, 1.5, 5.0, 30.0, 99.0] {
         let s = m * M_SUN_ME;
         assert!(
             star_luminosity(BodyKind::Star, s * 1.001) > star_luminosity(BodyKind::Star, s),
-            "luminosity must grow with mass inside a branch: {m} M☉"
+            "luminosity must grow with mass: {m} M☉"
         );
     }
-    // Low-mass end: below 0.43 M☉ the relation flattens to 0.23·M^2.3.
+    // Low-mass end: a 0.1 M☉ M dwarf is ~8e-4 L☉ (the relation is very steep).
     let l01 = star_luminosity(BodyKind::Star, 0.1 * M_SUN_ME);
-    assert!(
-        (l01 / (0.23 * 0.1f64.powf(2.3)) - 1.0).abs() < 1e-9,
-        "0.1 M☉ L = {}",
-        l01
-    );
+    assert!((l01 - 8.0e-4).abs() < 1e-5, "0.1 M☉ L = {}", l01);
     assert_eq!(star_luminosity(BodyKind::Planet, 1.0), 0.0);
 }
 
@@ -975,9 +955,10 @@ fn x_temperature_at_bd_boundary() {
 #[test]
 fn x_main_sequence_lifetime() {
     assert!((star_lifetime_gyr(BodyKind::Star, M_SUN_ME) - 10.0).abs() < 0.01);
-    // t = 10 Gyr · M/L with the piecewise L: 10·10/4427 = 0.0226 Gyr.
+    // t = 10 Gyr · M/L with the tabulated L: 10·10/5500 = 0.0182 Gyr = 18 Myr,
+    // against ~20 Myr observed for a 10 M☉ star.
     let l10 = star_lifetime_gyr(BodyKind::Star, 10.0 * M_SUN_ME);
-    assert!((l10 - 0.0226).abs() < 1e-3, "10 M☉ lifetime {}", l10);
+    assert!((l10 - 0.0182).abs() < 1e-3, "10 M☉ lifetime {}", l10);
     assert!(star_lifetime_gyr(BodyKind::BrownDwarf, BD_M_MIN).is_infinite());
 }
 

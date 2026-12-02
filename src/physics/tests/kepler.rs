@@ -30,7 +30,7 @@ fn step_block(b: &mut Bodies, dt: f64, kmax: u8) {
 #[test]
 fn f_radius_law() {
     let rj = planet_true_r(JUPITER_MASS) / R_EARTH_GM;
-    assert!((rj - 11.21).abs() < 0.2, "Jupiter {}", rj);
+    assert!((rj - 10.97).abs() < 0.2, "Jupiter {}", rj);
     let mars = planet_true_r(0.107) / R_EARTH_GM * 6371.0;
     assert!((mars - 3390.0).abs() / 3390.0 < 0.1, "Mars {}", mars);
     let moon = planet_true_r(0.0123) / R_EARTH_GM * 6371.0;
@@ -56,24 +56,135 @@ fn f_radius_law() {
 // ===========================================================================
 // i — radius / survivor / primary / Chandrasekhar
 // ===========================================================================
-/// Per-kind radius anchors: brown dwarfs are Jupiter-sized at `BD_M_MIN`,
-/// white dwarfs are sub-Earth at 0.6 M☉, neutron stars sit at the 10 km
-/// floor, and `DwarfPlanet` returns the same radius as `Planet` at equal
-/// mass (the kind is a label, not a different radius law).
+/// Per-kind radius anchors: a 13 M♃ brown dwarf is 0.90 R♃, a 0.6 M☉ white
+/// dwarf is sub-Earth, a neutron star is 12 km at 1.4 M☉ and shrinks with
+/// mass, and `DwarfPlanet` returns the same radius as `Planet` at equal mass
+/// (the kind is a label, not a different radius law).
 #[test]
 fn i_radius_laws() {
     let r_bd = physical_radius(BodyKind::BrownDwarf, BD_M_MIN) / R_EARTH_GM;
-    assert!((r_bd - 11.0).abs() < 1.0, "BD radius: {}", r_bd);
+    assert!((r_bd - 9.9).abs() < 0.5, "BD radius: {}", r_bd);
 
     let r_wd = physical_radius(BodyKind::WhiteDwarf, 0.6 * M_SUN_ME) / R_EARTH_GM;
     assert!(r_wd > 0.7 && r_wd < 2.0, "WD radius: {}", r_wd);
 
-    let r_ns = physical_radius(BodyKind::NeutronStar, 1.4 * M_SUN_ME);
-    assert!((r_ns - 1e-5).abs() < 1e-6, "NS radius: {}", r_ns);
+    let r_ns = physical_radius(BodyKind::NeutronStar, NS_R_M_REF) * LEN_KM;
+    assert!((r_ns - 12.5).abs() < 0.5, "NS radius: {}", r_ns);
+    let r_ns_heavy = physical_radius(BodyKind::NeutronStar, 2.0 * M_SUN_ME) * LEN_KM;
+    assert!(
+        r_ns_heavy < r_ns,
+        "NS radius must shrink with mass: {} vs {}",
+        r_ns_heavy,
+        r_ns
+    );
 
     let r_dp = physical_radius(BodyKind::DwarfPlanet, 0.002);
     let r_p = physical_radius(BodyKind::Planet, 0.002);
     assert!((r_dp - r_p).abs() < 1e-12);
+}
+
+/// Reference table: every mass–radius law pinned at the object it was fitted
+/// to, so a future tweak to an exponent or an anchor cannot silently drift.
+///
+/// Sources, in order: main sequence — Pecaut & Mamajek (2013) for the low-mass
+/// end, Schmidt-Kaler for the OB stars; white dwarfs — 40 Eri B, Procyon B
+/// and Sirius B (measured), plus zero-temperature C/O models at 1.4 M☉;
+/// neutron stars — NICER PSR J0030+0451 and PSR J0740+6620; planets — the
+/// measured radii of Venus, Earth, Mars, Neptune, Saturn and Jupiter; brown
+/// dwarfs — field objects at the hydrogen and deuterium limits; black holes —
+/// the exact Schwarzschild value.
+#[test]
+fn i_mass_radius_reference_table() {
+    // Gm -> km, and the two "Earth radii" / "solar radii" projections.
+    let km = |r_gm: f64| r_gm * LEN_KM;
+    let planet = |m: f64| planet_true_r(m) / R_EARTH_GM;
+    let star = |m_sun: f64| physical_radius(BodyKind::Star, m_sun * M_SUN_ME) / R_SUN_GM;
+    let close = |got: f64, want: f64, tol: f64, what: &str| {
+        assert!(
+            (got - want).abs() / want < tol,
+            "{what}: {got} vs {want} ({:.1} % off)",
+            100.0 * (got / want - 1.0)
+        );
+    };
+
+    // ---- Main sequence -----------------------------------------------------
+    assert!(
+        (star(1.0) - 1.0).abs() < 1e-12,
+        "the Sun is 1 R☉ by definition"
+    );
+    close(star(0.1), 0.12, 0.10, "0.1 M☉ M8V");
+    close(star(1.5), 1.60, 0.05, "1.5 M☉ F2V");
+    close(star(2.0), 1.80, 0.05, "2 M☉ A2V");
+    close(star(8.0), 4.10, 0.05, "8 M☉ B2V");
+    close(star(20.0), 7.50, 0.05, "20 M☉ O9V");
+    // The red-giant tip of a 1 M☉ star: 170–215 R☉ observed.
+    let life = star_total_life_gyr(M_SUN_ME);
+    let tip = star_state(M_SUN_ME, M_SUN_ME, life * 0.999).radius_gm / R_SUN_GM;
+    close(tip, 200.0, 0.10, "1 M☉ RGB tip");
+
+    // ---- White dwarfs ------------------------------------------------------
+    // 40 Eri B: 0.573 M☉, 8 600 km. Procyon B: 0.592 M☉, 8 600 km.
+    close(
+        km(physical_radius(BodyKind::WhiteDwarf, 0.573 * M_SUN_ME)),
+        8_600.0,
+        0.05,
+        "40 Eri B",
+    );
+    close(
+        km(physical_radius(BodyKind::WhiteDwarf, 0.592 * M_SUN_ME)),
+        8_600.0,
+        0.05,
+        "Procyon B",
+    );
+    // Sirius B: 1.017 M☉, 5 840 km.
+    close(
+        km(physical_radius(BodyKind::WhiteDwarf, 1.017 * M_SUN_ME)),
+        5_840.0,
+        0.05,
+        "Sirius B",
+    );
+    // Near the Chandrasekhar limit the radius collapses (~3 900 km, where a
+    // non-relativistic R ∝ M^-1/3 would still give 5 700 km).
+    let r_ch = km(physical_radius(BodyKind::WhiteDwarf, 1.4 * M_SUN_ME));
+    close(r_ch, 3_900.0, 0.05, "1.4 M☉ white dwarf");
+
+    // ---- Neutron stars -----------------------------------------------------
+    // PSR J0030+0451 (1.4 M☉) and PSR J0740+6620 (2.08 M☉).
+    close(
+        km(physical_radius(BodyKind::NeutronStar, 1.4 * M_SUN_ME)),
+        12.5,
+        0.05,
+        "PSR J0030+0451",
+    );
+    close(
+        km(physical_radius(BodyKind::NeutronStar, 2.08 * M_SUN_ME)),
+        12.0,
+        0.06,
+        "PSR J0740+6620",
+    );
+
+    // ---- Planets -----------------------------------------------------------
+    close(planet(0.815), 0.949, 0.05, "Venus");
+    close(planet(1.0), 1.0, 0.02, "Earth");
+    close(planet(0.107), 0.532, 0.08, "Mars");
+    close(planet(17.1), 3.88, 0.05, "Neptune");
+    close(planet(95.2), 9.45, 0.05, "Saturn");
+    close(planet(318.0), 10.97, 0.02, "Jupiter");
+
+    // ---- Brown dwarfs: 0.90 R♃ at the deuterium limit, 0.84 at the H limit --
+    let rj = |m_jup: f64| {
+        physical_radius(BodyKind::BrownDwarf, m_jup * JUPITER_MASS) / R_EARTH_GM / JUPITER_R_EARTH
+    };
+    close(rj(13.0), 0.90, 0.05, "13 M♃ brown dwarf");
+    close(rj(80.0), 0.84, 0.05, "80 M♃ brown dwarf");
+
+    // ---- Black holes: Schwarzschild, 2.95 km per M☉ -----------------------
+    close(
+        km(physical_radius(BodyKind::BlackHole, 10.0 * M_SUN_ME)),
+        29.5,
+        0.01,
+        "10 M☉ black hole",
+    );
 }
 
 /// `pick_survivor` ranks by kind first, then mass, then argument order.

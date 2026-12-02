@@ -84,8 +84,11 @@ every later draw.
   gravitational-wave inspiral of very tight pairs.
 
 **Stars**
-- Piecewise main-sequence mass–luminosity (0.23 M^2.3 below 0.43 M☉, M⁴ to 2 M☉,
-  1.4 M^3.5 to 55 M☉, then linear) and mass–radius (M^0.8 below 1 M☉, M^0.57 above).
+- Main-sequence mass–luminosity and mass–radius from log–log interpolation over
+  measured anchors (`STAR_L_TABLE`, `STAR_R_TABLE`: Pecaut & Mamajek 2013 below
+  the Sun, Schmidt-Kaler above; 0.08–100 M☉, exact at 1 M☉). Implied effective
+  temperatures run 2 500 K to 43 000 K, so the drawn star colours are the
+  observed ones; the two tables must move together or the HR diagram drifts.
 - Lifetime t = 10 Gyr · M / L, floored at 3 Myr for stars. Brown dwarfs,
   remnants and non-positive masses have no main sequence and return infinity,
   so `age / t_life` stays finite for degenerate input.
@@ -271,3 +274,13 @@ scripts/ci-slow.sh                         # the 15 ignored tests, ~14 min
   debris model with a Roche limit, not a hydrocode.
 - **Yarkovsky obliquity.** The spin sense is a hidden ± derived from the body id,
   so there is no seasonal Yarkovsky and no YORP spin-up.
+- **Interior structure of compact objects.** Remnant radii come from closed-form
+  mass–radius laws, not an equation of state: white dwarfs interpolate a
+  measured/model table (`WD_R_TABLE`, 0.2–1.4 M☉) and neutron stars a mild
+  `R ∝ M^-0.12` anchored on the NICER measurements. There is no TOV solve and
+  no crystallization, magnetic-field or spin-down evolution.
+- **Planet interiors.** A spawned planet's radius comes from its sampled bulk
+  density, not from a composition model; `planet_true_r` (the `ROCKY_R_M_MAX` /
+  `GIANT_R_TABLE` law) is the fallback used for defaults, insights and new
+  bodies, so a rocky planet's radius responds to its class only through the
+  density draw, not through an iron-fraction model.

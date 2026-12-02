@@ -7,6 +7,7 @@ changing them.
 
 - Length 1 Gm (1e6 km); 1 AU ≈ 149.6 Gm. Mass 1 Earth mass. G = 7.4, so one time unit ≈ 49.9 days (`time_unit_s()`).
 - Base step `DT = 1/480`; softening `SOFT2 = 1e-8` (100 km). All constants live in `src/physics/mod.rs`; keep them there.
+- Mass–radius laws are tables (`STAR_R_TABLE`, `STAR_L_TABLE`, `WD_R_TABLE`, `GIANT_R_TABLE`) interpolated by `interp_log`, plus two power laws (`ns_radius_gm`, `BD_R_*`). `STAR_R_TABLE` and `STAR_L_TABLE` must move **together**: `star_temperature` combines them through Stefan-Boltzmann, so retuning one silently shifts every star colour, habitable zone and snow line (the snow line is `2.7·√L`). Before touching any of these, read `physics::tests::kepler::i_mass_radius_reference_table`, which pins each law at the real object it came from.
 - `MAX_BODIES` = 256,000. `Bodies::push` does NOT enforce it — every caller that grows a `Bodies` must check (`collisions::room`, the spawners, the UI clamp, `save::check_body_count`).
 
 ## The `Bodies` struct-of-arrays invariant

@@ -12,29 +12,20 @@ use super::*;
 
 /// Bolometric luminosity in L☉ for a body of mass `m` (internal units).
 ///
-/// Stars follow the standard main-sequence mass-luminosity relation
-/// L ∝ M^3.5. Brown dwarfs scale as M^2.5 (no stable hydrogen burning).
-/// Remnants are given flat representative values here; their real
-/// brightness comes from the cooling tracks (`wd_luminosity`,
-/// `bd_state`) in `luminosity_of`.
+/// Main-sequence stars interpolate `STAR_L_TABLE` in log–log space over the
+/// measured anchors (the old piecewise L ∝ M^4 / 1.4 M^3.5 fit ran 25 % bright
+/// at 2 M☉ and 300 % bright above 50 M☉). Brown dwarfs scale as M^2.5 (no
+/// stable hydrogen burning). Remnants are given flat representative values
+/// here; their real brightness comes from the cooling tracks
+/// (`wd_luminosity`, `bd_state`) in `luminosity_of`.
 pub fn star_luminosity(kind: BodyKind, m: f64) -> f64 {
     match kind {
         BodyKind::Star => {
-            // Piecewise main-sequence mass–luminosity relation: M<0.43:
-            // 0.23 M^2.3; <2: M^4; <55: 1.4 M^3.5; else 32000 M. The branch
-            // coefficients are fits over each mass range, so the joins agree
-            // only to a few percent (3 % at 0.43 M☉, 1 % at 2 M☉) — close
-            // enough to be visually continuous, and the anchors that matter
-            // (1 L☉ at 1 M☉, 1.4·10^3.5 at 10 M☉) are exact.
             let s = m / M_SUN_ME;
-            if s < 0.43 {
-                0.23 * s.powf(2.3)
-            } else if s < 2.0 {
-                s.powi(4)
-            } else if s < 55.0 {
-                1.4 * s.powi(3) * s.sqrt()
+            if !(s > 0.0) {
+                0.0
             } else {
-                32_000.0 * s
+                interp_log(&STAR_L_TABLE, s)
             }
         }
         BodyKind::BrownDwarf => {

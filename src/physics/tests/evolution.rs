@@ -130,7 +130,8 @@ fn al_sunlike_star_becomes_a_white_dwarf() {
 }
 
 /// A 12 M☉ progenitor lands in the NS branch of `remnant_of`. The
-/// section-B model gives 1.4 + 0.6·(12−8)/(20−8) = 1.6 M☉.
+/// section-B model gives `NS_M_MIN` + 0.6·(12−8)/(20−8), i.e. 1.17 + 0.2 =
+/// 1.37 M☉ — the low end of the measured neutron-star mass range.
 /// `sn_kicks` is disabled so the mass test isn't perturbed by a
 /// random velocity draw.
 #[test]
@@ -146,8 +147,9 @@ fn al_massive_star_becomes_a_neutron_star() {
     run_to_remnant(&mut b, 1000);
     assert_eq!(b.kind[0], BodyKind::NeutronStar);
     let ms = b.m[0] / M_SUN_ME;
-    // NS mass = 1.4 + 0.6 * (12-8)/(20-8) = 1.6.
-    assert!((ms - 1.6).abs() < 0.05, "NS mass {ms}");
+    // NS mass = NS_M_MIN + 0.6 * (12-8)/(20-8) = 1.17 + 0.2.
+    let want = NS_M_MIN / M_SUN_ME + 0.2;
+    assert!((ms - want).abs() < 0.05, "NS mass {ms}, want {want}");
 }
 
 /// A 25 M☉ progenitor lands in the BH branch: 25% retention, floored
