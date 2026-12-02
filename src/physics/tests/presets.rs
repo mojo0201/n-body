@@ -260,6 +260,24 @@ fn psr_b1257_host_is_a_neutron_star() {
 }
 
 #[test]
+fn preset_pulsars_declare_their_measured_millisecond_period() {
+    // Real rotation periods: B1257+12 is a 6.22 ms pulsar, B1620-26 A an 11 ms
+    // one. Both are recycled, so both must read as millisecond pulsars rather
+    // than as the 0.5 s median that a birth-spin draw would give them.
+    for (slug, period_s) in [("psr_b1257_plus_12", 0.00622), ("psr_b1620_26", 0.011)] {
+        let mut b = Bodies::with_capacity(0);
+        spawn_from_preset(&mut b, &load_preset_by_slug(slug).unwrap());
+        assert_eq!(b.kind[0], BodyKind::NeutronStar, "{slug}");
+        let p = spin_period_s(&b, 0);
+        assert!(
+            (p / period_s - 1.0).abs() < 1e-6,
+            "{slug}: spawned period {p} s, JSON says {period_s} s"
+        );
+        assert_eq!(class_name(&b, 0), "millisecond pulsar", "{slug}");
+    }
+}
+
+#[test]
 fn preset_wd_1145_host_is_a_white_dwarf() {
     let mut b = Bodies::with_capacity(0);
     spawn_from_preset(&mut b, &load_preset_by_slug("wd_1145_plus_017").unwrap());

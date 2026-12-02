@@ -6,7 +6,8 @@
         "mass_earth": 449500.0,
         "age_gyr": 12.7,
         "metallicity": -1.2,
-        "kind": "neutron_star"
+        "kind": "neutron_star",
+        "spin_period_s": 0.011
     },
     "companions": [
         {

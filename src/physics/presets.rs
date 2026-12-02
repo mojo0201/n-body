@@ -657,6 +657,10 @@ pub struct CompanionPreset {
     pub age_gyr: Option<f64>,
     #[serde(default)]
     pub kind: Option<String>,
+    /// Rotation period in seconds. Absent: a neutron star gets its id-seeded
+    /// birth spin and everything else keeps its lazy default.
+    #[serde(default)]
+    pub spin_period_s: Option<f64>,
     pub a_au: f64,
     #[serde(default)]
     pub e: f64,
@@ -825,6 +829,11 @@ pub(super) fn place_companion(b: &mut Bodies, c: &CompanionPreset, default_age: 
     b.name[idx] = Some(c.name.clone());
     b.age_gyr[idx] = c.age_gyr.unwrap_or(default_age);
     b.set_mass(idx, c.mass_earth);
+    if let Some(p) = c.spin_period_s {
+        b.spin[idx] = spin_for_period(kind, b.m[idx], b.r[idx], p);
+    } else if kind == BodyKind::NeutronStar {
+        b.spin[idx] = ns_birth_spin(b, idx);
+    }
     idx
 }
 
@@ -1044,6 +1053,12 @@ pub struct StarPreset {
     /// "brown_dwarf" | "star". Defaults by mass.
     #[serde(default)]
     pub kind: Option<String>,
+    /// Rotation period in seconds — this is what makes a preset pulsar read as a
+    /// millisecond pulsar rather than as the 0.5 s median a birth-spin draw
+    /// gives it. Absent: the id-seeded birth spin for a neutron star, nothing
+    /// for everything else.
+    #[serde(default)]
+    pub spin_period_s: Option<f64>,
 }
 
 /// A planet in a preset. Orbits are expressed relative to the primary (or,
@@ -1326,6 +1341,14 @@ fn place_primary_star(b: &mut Bodies, preset: &SystemPreset) -> usize {
     b.name[star] = preset.star.name.clone();
     b.age_gyr[star] = preset.star.age_gyr;
     b.set_mass(star, preset.star.mass_earth);
+    // Rotation: a preset may pin it (B1257+12 is a 6 ms pulsar, not the 0.5 s
+    // median a draw would give it). A neutron star otherwise takes its
+    // id-seeded birth spin so it is never an inert, non-rotating remnant.
+    if let Some(p) = preset.star.spin_period_s {
+        b.spin[star] = spin_for_period(kind, b.m[star], b.r[star], p);
+    } else if kind == BodyKind::NeutronStar {
+        b.spin[star] = ns_birth_spin(b, star);
+    }
     star
 }
 

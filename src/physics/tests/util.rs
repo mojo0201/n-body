@@ -840,6 +840,71 @@ fn w_class_name_planet_without_host_light_falls_back_to_mass_class() {
     assert_eq!(class_name(&c, q), "rocky", "falls back to the mass class");
 }
 
+/// The neutron-star label follows its rotation: a recycled millisecond pulsar,
+/// an ordinary radio pulsar, or a remnant spun past the 30 s death line. A body
+/// that was never spun has no period to report and reads as a plain neutron star.
+#[test]
+fn w_neutron_star_label_follows_its_spin_period() {
+    let cases = [
+        (NS_SPIN_MS_MIN_S, "millisecond pulsar"),
+        (0.00622, "millisecond pulsar"), // PSR B1257+12
+        // Probe just inside each boundary, never on it: the spin↔period round
+        // trip is good to an ulp, so exactly 0.03 s can come back a hair above.
+        (NS_SPIN_MS_MAX_S * 0.999, "millisecond pulsar"),
+        (NS_SPIN_MS_MAX_S * 1.05, "pulsar"),
+        (0.5, "pulsar"),
+        (NS_SPIN_NORMAL_MAX_S, "pulsar"),
+        (NS_SPIN_PULSAR_MAX_S * 0.999, "pulsar"),
+        (NS_SPIN_PULSAR_MAX_S * 1.05, "neutron star"),
+    ];
+    for &(p, expected) in &cases {
+        let mut b = Bodies::with_capacity(1);
+        let i = b.push(0.0, 0.0, 0.0, 0.0, 1.4 * M_SUN_ME, BodyKind::NeutronStar);
+        b.spin[i] = spin_for_period(BodyKind::NeutronStar, b.m[i], b.r[i], p);
+        assert_eq!(class_name(&b, i), expected, "P = {p} s");
+    }
+
+    // No spin at all: `spin_period_s` reports infinity, which is neither a
+    // millisecond pulsar nor a pulsar.
+    let mut b = Bodies::with_capacity(1);
+    let i = b.push(0.0, 0.0, 0.0, 0.0, 1.4 * M_SUN_ME, BodyKind::NeutronStar);
+    assert_eq!(spin_period_s(&b, i), f64::INFINITY, "unspun period");
+    assert_eq!(class_name(&b, i), "neutron star");
+}
+
+/// `spin_for_period` and `spin_period_s` are exact inverses for every kind, so a
+/// preset can declare a period and get that period back. A zero spin reports an
+/// infinite period rather than 0 s, which would read as an ultra-fast rotator.
+#[test]
+fn w_spin_period_round_trips() {
+    let mut b = Bodies::with_capacity(1);
+    let i = b.push(0.0, 0.0, 0.0, 0.0, 1.4 * M_SUN_ME, BodyKind::NeutronStar);
+    for kind in [BodyKind::NeutronStar, BodyKind::Planet, BodyKind::Star] {
+        b.kind[i] = kind;
+        for p in [NS_SPIN_MS_MIN_S, 0.5, 24.0 * 3600.0, 1e9] {
+            b.spin[i] = spin_for_period(kind, b.m[i], b.r[i], p);
+            let back = spin_period_s(&b, i);
+            assert!(
+                (back / p - 1.0).abs() < 1e-12,
+                "{kind:?}: {p} s came back as {back} s"
+            );
+        }
+        b.spin[i] = 0.0;
+        assert_eq!(spin_period_s(&b, i), f64::INFINITY, "{kind:?} with no spin");
+        // A nonsensical period must not produce a phantom spin.
+        assert_eq!(
+            spin_for_period(kind, b.m[i], b.r[i], 0.0),
+            0.0,
+            "zero period"
+        );
+        assert_eq!(
+            spin_for_period(kind, b.m[i], b.r[i], f64::NAN),
+            0.0,
+            "NaN period"
+        );
+    }
+}
+
 /// `Spawned` DwarfPlanets ignore mass and return the fixed string — the
 /// kind label is authoritative, not the mass.
 #[test]

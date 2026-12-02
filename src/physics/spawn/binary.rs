@@ -51,6 +51,10 @@ pub(in crate::physics) fn spawn_aged_primary(
         b.age_gyr[i] = age;
         // Radius (e.g. a cooling brown dwarf) depends on age.
         b.set_mass(i, m_init);
+        // A remnant born this way is a real pulsar, not an inert sphere.
+        if kind == BodyKind::NeutronStar {
+            b.spin[i] = ns_birth_spin(b, i);
+        }
         return i;
     }
     // Age from the star-formation history; a star older than its lifetime is
@@ -68,6 +72,9 @@ pub(in crate::physics) fn spawn_aged_primary(
         let i = b.push(0.0, 0.0, 0.0, 0.0, m_rem, rkind);
         b.m_init[i] = m_init; // keep progenitor mass for evolution bookkeeping
         b.age_gyr[i] = cool_age;
+        if rkind == BodyKind::NeutronStar {
+            b.spin[i] = ns_birth_spin(b, i);
+        }
         i
     } else {
         let i = b.push(0.0, 0.0, 0.0, 0.0, m_init, BodyKind::Star);

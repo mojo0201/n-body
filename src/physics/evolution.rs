@@ -775,6 +775,29 @@ pub(super) fn adiabatic_expand(b: &mut Bodies, i: usize, m_old: f64, m_new: f64)
     }
 }
 
+/// Salt that separates the neutron-star spin draw from any other id-seeded
+/// private stream (the Yarkovsky spin sign, moon tilts).
+const NS_SPIN_SEED_SALT: u64 = 0x9e37_79b9_7f4a_7c15;
+
+/// Birth spin (angular momentum, sim units) for neutron star `i`.
+///
+/// Drawn from a **private RNG seeded from the body id**, never from `b.rng`: a
+/// draw on the shared stream would renumber every system generated after it, and
+/// the id survives save/load, so a reloaded remnant keeps the rotation it was
+/// born with. The period is log-uniform inside one of the two populations (see
+/// `NS_SPIN_MS_FRAC` and its neighbours), then converted through
+/// `spin_for_period`, so `spin_period_s` inverts it back to a real period.
+pub fn ns_birth_spin(b: &Bodies, i: usize) -> f64 {
+    let mut rng = XorShift::new((b.id[i] ^ NS_SPIN_SEED_SALT) as u128);
+    let (lo, hi) = if rng.next_f64() < NS_SPIN_MS_FRAC {
+        (NS_SPIN_MS_MIN_S, NS_SPIN_MS_MAX_S)
+    } else {
+        (NS_SPIN_NORMAL_MIN_S, NS_SPIN_NORMAL_MAX_S)
+    };
+    let period_s = lo * (hi / lo).powf(rng.next_f64());
+    spin_for_period(BodyKind::NeutronStar, b.m[i], b.r[i], period_s)
+}
+
 /// End of a star's life: turn it into its remnant.
 ///
 /// The evolutionary path matters:
@@ -786,6 +809,9 @@ pub(super) fn adiabatic_expand(b: &mut Bodies, i: usize, m_old: f64, m_new: f64)
 ///     unbound. A stochastic kick is added if `sn_kicks` is enabled.
 ///     Black holes receive the same impulse as a canonical neutron
 ///     star, so a heavier remnant moves more slowly.
+///   * A neutron star keeps the core's rotation, so `ns_birth_spin` sets its
+///     spin (born near breakup, log-uniform within the pulsar populations).
+///     Black holes get no spin: there is no Kerr parameter to carry one.
 pub(super) fn become_remnant(b: &mut Bodies, i: usize) {
     mark_energy(b);
     let (kind, m_rem) = remnant_of(b.m_init[i]);
@@ -832,6 +858,12 @@ pub(super) fn become_remnant(b: &mut Bodies, i: usize) {
                 }
             }
         }
+    }
+    // A neutron star carries the angular momentum of the collapsing core with it:
+    // born near breakup, then spinning down through the pulsar population. This
+    // is a private id-seeded draw, so it does not shift the SN-kick stream above.
+    if kind == BodyKind::NeutronStar {
+        b.spin[i] = ns_birth_spin(b, i);
     }
     b._px[i] = b.x[i];
     b._py[i] = b.y[i];

@@ -85,6 +85,27 @@ fn g_ic_primary_diversity() {
     assert!(seen[4], "no black holes in 1500 seeds");
 }
 
+/// A neutron-star primary is spawned with a birth spin, and doing so consumes no
+/// extra draws from the caller's RNG: the spin comes from the body id, so the
+/// shared stream stays aligned with a white-dwarf spawn (which also takes exactly
+/// one age draw). This is the invariant that keeps seeded systems reproducible.
+#[test]
+fn aa_spawned_neutron_star_primary_keeps_the_rng_stream_aligned() {
+    let mut a = Bodies::with_capacity(1);
+    let mut ra = XorShift::new(7);
+    let ns = spawn_aged_primary(&mut a, 1.3 * M_SUN_ME, BodyKind::NeutronStar, &mut ra);
+    assert_eq!(a.kind[ns], BodyKind::NeutronStar);
+    assert!(a.spin[ns] > 0.0, "a spawned pulsar must rotate");
+
+    let mut w = Bodies::with_capacity(1);
+    let mut rw = XorShift::new(7);
+    let wd = spawn_aged_primary(&mut w, 1.3 * M_SUN_ME, BodyKind::WhiteDwarf, &mut rw);
+    assert_eq!(w.kind[wd], BodyKind::WhiteDwarf);
+    assert_eq!(w.spin[wd], 0.0, "a white dwarf gets no birth spin");
+
+    assert_eq!(ra.next_u32(), rw.next_u32(), "NS spawn consumed extra RNG");
+}
+
 /// `sample_primary` returns a stellar-mass primary 85 % of the time
 /// (Kroupa-integral approximation). This tests the sampler directly, so the
 /// 15 % brown-dwarf branch is visible *before* `spawn_aged_primary` filters

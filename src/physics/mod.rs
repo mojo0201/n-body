@@ -312,6 +312,34 @@ pub const NS_R_MIN_GM: f64 = 1.05e-5;
 
 pub const NS_R_MAX_GM: f64 = 1.4e-5;
 
+// Neutron-star rotation. A neutron star is born spinning near breakup and spins
+// down through the radio-pulsar population: the ATNF catalogue's median period
+// is ~0.5 s, about 10 % of the population has been recycled to millisecond
+// periods by accretion, and past ~30 s the beam mechanism fails (the death
+// line), so a slow remnant is a bare neutron star rather than a pulsar. The
+// birth spin is drawn per body from a private id-seeded RNG — see
+// `evolution::ns_birth_spin`.
+
+/// Share of neutron stars recycled into millisecond pulsars.
+pub const NS_SPIN_MS_FRAC: f64 = 0.10;
+
+/// Millisecond-pulsar period range: PSR J1748−2446ad is 1.396 ms (the fastest
+/// known), and 30 ms is the conventional millisecond boundary.
+pub const NS_SPIN_MS_MIN_S: f64 = 0.0016;
+
+pub const NS_SPIN_MS_MAX_S: f64 = 0.03;
+
+/// Ordinary radio-pulsar period range: log-uniform from 50 ms to 3 s, which
+/// brackets the catalogue's median. A young remnant is born at the fast end;
+/// spin-down makes the old ones slow.
+pub const NS_SPIN_NORMAL_MIN_S: f64 = 0.05;
+
+pub const NS_SPIN_NORMAL_MAX_S: f64 = 3.0;
+
+/// Pulsar death line: a neutron star spinning slower than this no longer emits
+/// a coherent radio beam, so `class_name` calls it a plain neutron star.
+pub const NS_SPIN_PULSAR_MAX_S: f64 = 30.0;
+
 /// Largest mass still classed as a dwarf planet: 0.005 M⊕ (≈ Ceres is 1.6e-4).
 pub const DWARF_M_MAX: f64 = 0.005;
 

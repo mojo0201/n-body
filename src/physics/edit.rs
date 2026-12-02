@@ -98,7 +98,10 @@ fn scale_mass_raw(b: &mut Bodies, i: usize, factor: f64) -> bool {
 ///
 /// `class` is reset to `Rocky` unconditionally rather than sampled,
 /// because this function has no RNG access — the result must be
-/// deterministic for a given `(body, kind)` pair.
+/// deterministic for a given `(body, kind)` pair. The one draw it does make is
+/// the neutron-star birth spin, which is seeded from the body id and is
+/// therefore deterministic too; every other kind's rotation is reset, since a
+/// despun planet's lazy birth day is preferable to an inherited pulsar spin.
 fn set_kind_raw(b: &mut Bodies, i: usize, kind: BodyKind) {
     let m = b.m[i];
     let new_m = match kind {
@@ -118,6 +121,13 @@ fn set_kind_raw(b: &mut Bodies, i: usize, kind: BodyKind) {
     b.m_init[i] = new_m;
     b.age_gyr[i] = default_age_gyr(kind);
     b.set_mass(i, new_m);
+    // Rotation belongs to the old body, not the new class: reset it, except for
+    // a neutron star, which gets the id-seeded birth spin a fresh pulsar would.
+    b.spin[i] = if kind == BodyKind::NeutronStar {
+        ns_birth_spin(b, i)
+    } else {
+        0.0
+    };
     let text = format!("{} changed type", tag(b, i));
     b.log(EventKind::User, text, b.x[i], b.y[i]);
 }

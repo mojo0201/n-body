@@ -191,6 +191,105 @@ fn al_supernova_kick_is_optional() {
     }
 }
 
+/// A supernova leaves a rotating neutron star, and that rotation comes from the
+/// private id-seeded draw rather than from `b.rng`.
+///
+/// `sn_kicks` is off so the kick impulses — the only other consumer of the shared
+/// generator in this path — are gone; the stream must then not advance at all.
+/// That is the property a spawn path needs: a remnant forming mid-run must not
+/// renumber the systems generated after it. A black hole stays unspun, because
+/// nothing in the model carries a Kerr parameter.
+#[test]
+fn al_remnant_neutron_star_gets_an_id_seeded_spin() {
+    let mut b = Bodies::with_capacity(1);
+    b.push(0.0, 0.0, 0.0, 0.0, 12.0 * M_SUN_ME, BodyKind::Star);
+    b.sn_kicks = false;
+    let mut shared = b.rng.clone();
+    become_remnant(&mut b, 0);
+    assert_eq!(b.kind[0], BodyKind::NeutronStar);
+    assert!(b.spin[0] > 0.0, "a pulsar must rotate");
+    assert_eq!(
+        b.spin[0],
+        ns_birth_spin(&b, 0),
+        "spin must be the id-seeded draw"
+    );
+    let p = spin_period_s(&b, 0);
+    assert!(
+        p > NS_SPIN_MS_MIN_S * 0.999 && p <= NS_SPIN_NORMAL_MAX_S,
+        "period {p} s outside the pulsar populations"
+    );
+    assert_eq!(b.rng.next_u32(), shared.next_u32(), "shared RNG advanced");
+
+    let mut c = Bodies::with_capacity(1);
+    c.push(0.0, 0.0, 0.0, 0.0, 30.0 * M_SUN_ME, BodyKind::Star);
+    c.sn_kicks = false;
+    become_remnant(&mut c, 0);
+    assert_eq!(c.kind[0], BodyKind::BlackHole);
+    assert_eq!(c.spin[0], 0.0, "black holes stay unspun");
+}
+
+/// The birth-spin draw is a function of the body id alone: repeated calls agree
+/// exactly, distinct ids get distinct periods, and every draw lands inside one of
+/// the two catalogued populations (a period outside 1.6 ms–3 s would be a pulsar
+/// nobody has observed).
+///
+/// The id is what survives save/load, so this is also what makes a reloaded
+/// remnant keep the rotation it was born with.
+#[test]
+fn al_ns_birth_spin_is_id_seeded_and_within_the_population() {
+    let mut b = Bodies::with_capacity(200);
+    for _ in 0..200 {
+        b.push(0.0, 0.0, 0.0, 0.0, 1.4 * M_SUN_ME, BodyKind::NeutronStar);
+    }
+    let mut ms = 0;
+    let mut normal = 0;
+    for i in 0..b.len() {
+        let spin = ns_birth_spin(&b, i);
+        assert_eq!(spin, ns_birth_spin(&b, i), "id {}", b.id[i]);
+        assert!(spin > 0.0, "id {}: spin {spin}", b.id[i]);
+        // Store it, as `become_remnant` does: `spin_period_s` reads the column.
+        b.spin[i] = spin;
+        let p = spin_period_s(&b, i);
+        assert!(p.is_finite() && p > 0.0, "id {}: period {p}", b.id[i]);
+        if p <= NS_SPIN_MS_MAX_S {
+            ms += 1;
+            assert!(
+                p >= NS_SPIN_MS_MIN_S / 1.001,
+                "id {}: {p} s below the millisecond floor",
+                b.id[i]
+            );
+        } else {
+            normal += 1;
+            assert!(
+                (NS_SPIN_NORMAL_MIN_S / 1.001..=NS_SPIN_NORMAL_MAX_S * 1.001).contains(&p),
+                "id {}: {p} s outside the radio-pulsar range",
+                b.id[i]
+            );
+        }
+    }
+    // 200 draws at a 10 % recycled share: both populations must appear (the
+    // chance of a miss is 0.9^200 ≈ 10⁻⁹). Not testing the exact share, because
+    // id-adjacent seeds are not required to decorrelate.
+    assert!(ms > 0, "no millisecond pulsar in 200 draws");
+    assert!(normal > 0, "no ordinary pulsar in 200 draws");
+
+    // Distinct ids must not share a period; a collision means the seeding
+    // collapsed (e.g. all ids folding to the same 32-bit state). 200² / 2
+    // comparisons is trivial, and avoids sorting floats.
+    for i in 0..b.len() {
+        for k in i + 1..b.len() {
+            let (pi, pk) = (spin_period_s(&b, i), spin_period_s(&b, k));
+            assert!(
+                (pi - pk).abs() > 1e-12,
+                "ids {} and {} both drew {} s",
+                b.id[i],
+                b.id[k],
+                pi
+            );
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Roche geometry
 // ---------------------------------------------------------------------------

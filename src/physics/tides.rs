@@ -104,10 +104,37 @@ fn k2_over_q(b: &Bodies, k: usize) -> f64 {
     }
 }
 
+/// Spin angular momentum of a rigid body of `kind`, mass `m` (internal units),
+/// radius `r` (Gm) and rotation period `period_s`, in sim units.
+///
+/// Shared by the lazy planet birth day (`initial_planet_spin`) and the
+/// neutron-star birth spin, so "a period" means the same thing for either.
+/// Returns 0 for a non-positive or non-finite period.
+pub fn spin_for_period(kind: BodyKind, m: f64, r: f64, period_s: f64) -> f64 {
+    if !(period_s > 0.0) || !period_s.is_finite() {
+        return 0.0;
+    }
+    let omega = std::f64::consts::TAU / (period_s / time_unit_s());
+    inertia_factor(kind) * m * r * r * omega
+}
+
+/// Rotation period in seconds implied by body `i`'s spin: `P = 2π I / L`.
+///
+/// Inverse of `spin_for_period`. Returns `INFINITY` for a body that has never
+/// been spun (spin zero, or a degenerate radius), which `class_name` reads as
+/// "not a pulsar" without needing a separate guard.
+pub fn spin_period_s(b: &Bodies, i: usize) -> f64 {
+    let spin = b.spin[i];
+    let inertia = inertia_factor(b.kind[i]) * b.m[i] * b.r[i] * b.r[i];
+    if !(spin > 0.0) || !spin.is_finite() || !(inertia > 0.0) {
+        return f64::INFINITY;
+    }
+    std::f64::consts::TAU * inertia * time_unit_s() / spin
+}
+
 /// Spin angular momentum of a planet with a day of `hours`, in sim units.
 fn initial_planet_spin(m: f64, r: f64, hours: f64) -> f64 {
-    let omega = std::f64::consts::TAU / (hours * 3600.0 / time_unit_s());
-    inertia_factor(BodyKind::Planet) * m * r * r * omega
+    spin_for_period(BodyKind::Planet, m, r, hours * 3600.0)
 }
 
 /// Tidal dissipation in watts of body `j` raised by its parent `host`

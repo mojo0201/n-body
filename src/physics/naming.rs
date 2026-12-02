@@ -189,7 +189,20 @@ pub fn class_name(b: &Bodies, i: usize) -> Cow<'static, str> {
     let kind = b.kind[i];
     match kind {
         BodyKind::BlackHole => "black hole".into(),
-        BodyKind::NeutronStar => "neutron star".into(),
+        BodyKind::NeutronStar => {
+            // A neutron star's label is its rotation: recycled millisecond
+            // pulsars, ordinary radio pulsars, and everything spun past the
+            // death line, which no longer beams. `spin_period_s` is INFINITY for
+            // an unspun body, so that falls through to "neutron star".
+            let p = spin_period_s(b, i);
+            if p <= NS_SPIN_MS_MAX_S {
+                "millisecond pulsar".into()
+            } else if p <= NS_SPIN_PULSAR_MAX_S {
+                "pulsar".into()
+            } else {
+                "neutron star".into()
+            }
+        }
         BodyKind::WhiteDwarf => "white dwarf".into(),
         BodyKind::BrownDwarf => match bd_class_for_temp(bd_state(b.m[i], b.age_gyr[i]).temperature)
         {
