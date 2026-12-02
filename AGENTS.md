@@ -55,6 +55,7 @@ Two threads share `Bodies` behind a mutex:
 - Rust 2024; match surrounding conventions (struct-of-arrays indexing, `matches!`, let-chains).
 - NaN-safe numeric comparisons: write `!(x > 0.0)`, not `x <= 0.0`.
 - Never change `XorShift::next_u32` (`src/physics/rng.rs`) — its exact bit sequence is a reproducibility contract.
+- Only use glyphs the embedded fonts carry. egui is built without its bundled fonts (`epaint_default_fonts` is not in `Cargo.lock`), so `theme::MONO_CHAIN` and friends *are* the whole font stack, and a code point none of them maps renders as a blank box with no warning. `theme::tests::every_literal_glyph_exists_in_the_embedded_fonts` walks every string and char literal under `src/` and fails on anything undrawable; DejaVu Sans has the widest coverage and closes every chain.
 - Never add a random draw to an existing spawn path: it renumbers every later generated system. New features use a private RNG seeded from the object (see `src/physics/AGENTS.md`).
 - Never change the save-file layout without bumping `SAVE_VERSION`, keeping older versions loadable, and updating the round-trip tests in `src/physics/save.rs`.
 - The release profile deliberately does not set `panic = "abort"`: `physics_supervisor` (`src/sim_thread.rs`) recovers a panicked physics thread.
