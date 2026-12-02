@@ -10,7 +10,7 @@ its cases, see `AGENTS.test-authoring.md`.
 - `cargo test --lib` — ~650 tests; 15 are `#[ignore]`d.
 - `cargo test --lib physics::tests::<module>::<name>` — one test.
 - `cargo test --lib -- --ignored --test-threads=1` (or `scripts/ci-slow.sh`) —
-  the 15 slow tests, serially, ~25 min. Each saturates the rayon pool, so never
+  the 15 slow tests, serially, ~14 min. Each saturates the rayon pool, so never
   run them concurrently.
 - `scripts/ci.sh` — the full gate, including the headless CLI contract.
 - `cargo build --release --bin headless` — the harness the CLI tests drive.

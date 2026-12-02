@@ -225,7 +225,7 @@ cargo run --release --bin nbody-rust       # the app
 cargo test --lib                           # ~675 headless physics tests
 cargo clippy --all-targets -- -D warnings  # what CI enforces
 scripts/ci.sh                              # the whole gate
-scripts/ci-slow.sh                         # the 15 ignored tests, ~25 min
+scripts/ci-slow.sh                         # the 15 ignored tests, ~14 min
 ```
 
 - The tests live in `src/physics/tests/`, one module per area: forces and the

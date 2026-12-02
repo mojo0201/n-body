@@ -27,12 +27,13 @@
 # carry the preset's belts and comets (~215 bodies) and the dev profile is
 # already opt-level 2, so a release build does not make them cheaper.
 #
-# Total ~25 min for all fifteen on an idle 12-core box. Re-derive this list
-# whenever `cargo test --lib` prints "has been running for over 60 seconds".
+# Total ~14 min for all fifteen (804 s measured, 12-core box, --test-threads=1).
+# Re-derive this list whenever `cargo test --lib` prints "has been running for
+# over 60 seconds".
 #
 # Runs one test at a time. Every one of these saturates the cores through
 # rayon's global pool, so running them concurrently oversubscribes the machine
-# and takes far longer than the ~25 min they need back to back.
+# and takes far longer than the ~14 min they need back to back.
 #
 # Deliberately NOT part of scripts/ci.sh: the default gate stays fast enough to
 # run on every change. Exits non-zero if any ignored test fails.
