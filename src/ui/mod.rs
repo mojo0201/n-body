@@ -72,8 +72,16 @@ pub fn fmt_len(gm: f64, si: bool) -> String {
         format!("{:.3} AU", gm / au)
     } else if a >= 1.0 {
         format!("{:.2} Gm", gm)
-    } else if a * 1e6 >= 1.0 {
+    } else if a * 1e6 >= 100.0 {
         format!("{:.0} km", gm * 1e6)
+    } else if a * 1e6 >= 1.0 {
+        // Small moons and compact remnants. One decimal, not whole km: a
+        // neutron star spans only 13.3 → 12.2 km over its entire 1.2–2.4 M☉
+        // mass range, so rounding to whole km prints the same "13 km" for a
+        // 1.2 M☉ and a 1.5 M☉ remnant and hides the mass–radius law. The
+        // threshold is 100 km so planets (Earth 6 371 km), white dwarfs
+        // (8 600 km) and the scale bar at system zoom keep their old shape.
+        format!("{:.1} km", gm * 1e6)
     } else {
         // Sub-km bodies (the smallest debris) get scientific notation.
         format!("{:.2e} km", gm * 1e6)
@@ -3000,6 +3008,22 @@ mod tests {
         let s = random_seed();
         assert!(s < ph::SEED_SPACE);
         assert_eq!(ph::seed_to_base62(s).len(), ph::SEED_LEN);
+    }
+
+    /// `fmt_len` must not round compact remnants to whole km. A neutron star's
+    /// radius moves 13.3 → 12.2 km across its whole 1.2–2.4 M☉ mass range, so
+    /// whole-km rounding printed "13 km" for every common remnant and made the
+    /// mass–radius law look like a constant. Bodies at planet scale and above
+    /// keep the old whole-km display.
+    #[test]
+    fn fmt_len_keeps_a_decimal_on_compact_remnants() {
+        assert_eq!(fmt_len(ph::ns_radius_gm(ph::NS_R_M_REF), true), "13.0 km");
+        assert_eq!(fmt_len(ph::ns_radius_gm(ph::NS_M_MAX), true), "12.2 km");
+        assert_eq!(fmt_len(ph::ns_radius_gm(ph::NS_M_MIN), true), "13.3 km");
+        // Planet scale and up: unchanged, still whole km / Gm / AU.
+        assert_eq!(fmt_len(ph::R_EARTH_GM, true), "6371 km");
+        assert_eq!(fmt_len(1.5, true), "1.50 Gm");
+        assert_eq!(fmt_len(1.0, true), "1.00 Gm");
     }
 
     #[test]

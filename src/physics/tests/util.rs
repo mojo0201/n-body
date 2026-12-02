@@ -481,6 +481,7 @@ fn w_star_class_every_branch_and_boundary() {
         CLASS_STAR_G_MAX,
         CLASS_STAR_F_MAX,
         CLASS_STAR_A_MAX,
+        CLASS_STAR_B_MAX,
     ] {
         assert!(x > 1e-3, "threshold {x} too small for relative eps");
     }
@@ -501,18 +502,22 @@ fn w_star_class_every_branch_and_boundary() {
     assert_eq!(s(above(CLASS_STAR_F_MAX)), 'A');
     assert_eq!(s(below(CLASS_STAR_A_MAX)), 'A');
     assert_eq!(s(above(CLASS_STAR_A_MAX)), 'B');
+    assert_eq!(s(below(CLASS_STAR_B_MAX)), 'B');
+    assert_eq!(s(above(CLASS_STAR_B_MAX)), 'O');
 
-    // Open-ended upper tail.
-    assert_eq!(s(100.0), 'B');
+    // Open-ended upper tail. 50 M☉ is the IMF's ceiling and 100 M☉ is well
+    // past it: both must be O, not fall back to B.
+    assert_eq!(s(100.0), 'O');
+    assert_eq!(s(CLASS_STAR_B_MAX * 2.0), 'O');
 
     // Non-finite inputs must return *some* valid class, not panic.
     for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         assert!(
             matches!(
                 star_class(bad * M_SUN_ME),
-                'M' | 'K' | 'G' | 'F' | 'A' | 'B'
+                'M' | 'K' | 'G' | 'F' | 'A' | 'B' | 'O'
             ),
-            "star_class({bad}) not in M..B"
+            "star_class({bad}) not in M..O"
         );
     }
 }
@@ -669,9 +674,11 @@ fn w_class_name_planetary_origins() {
     }
 }
 
-/// For a `Spawned` Planet, `class_name` routes through `planet_class`, so
-/// the mass bins match exactly. This is what `body_class` relies on for
-/// every spawning body.
+/// For a `Spawned` Planet with no host light to judge by — a stale parent
+/// cache, which is the state a freshly built body is in — `class_name` routes
+/// through `planet_class`, so the mass bins match exactly. `body_class` relies
+/// on this fallback for every spawning body; `w_class_name_spawned_planet_*_uses_thermal_label`
+/// covers the lit case.
 #[test]
 fn w_class_name_spawned_planet_routes_through_planet_class() {
     let cases = [
@@ -687,6 +694,150 @@ fn w_class_name_spawned_planet_routes_through_planet_class() {
         b.origin[0] = BodyOrigin::Spawned;
         assert_eq!(class_name(&b, 0), expected, "m {m}");
     }
+}
+
+/// Builds one Sun-like star at rest plus a planet of `m_earth` on a
+/// **circular** orbit at `d_au`, and rebuilds the parent cache (as a spawn
+/// does before the first frame). Circular, so the tidal-heating term in the
+/// temperature is zero and the label depends on the star's light alone.
+fn sunlike_system(m_earth: f64, d_au: f64) -> (Bodies, usize) {
+    let mut b = Bodies::with_capacity(2);
+    b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let a = d_au * au_in_gm();
+    let v = (G * M_SUN_ME / a).sqrt();
+    let p = b.push(a, 0.0, 0.0, v, m_earth, BodyKind::Planet);
+    b.refresh_parent_cache();
+    assert_eq!(find_parent(&b, p), Some(0), "no host at {d_au} AU");
+    (b, p)
+}
+
+/// Thermal label of a planet in `sunlike_system`.
+fn thermal_label_at_au(m_earth: f64, d_au: f64) -> Option<&'static str> {
+    let (b, p) = sunlike_system(m_earth, d_au);
+    planet_thermal_class(&b, p)
+}
+
+/// Equilibrium temperature at 1 AU in `sunlike_system` — the calibration the
+/// band tests use.
+///
+/// Deliberately not `equilibrium_temp(1.0)`: a star at age 0 sits at its
+/// zero-age main sequence, which `ms_lum_factor` places at
+/// `1 / (1 + EVO_MS_LUM_GROWTH · EVO_MS_REF_FRAC)` ≈ 0.71 L☉ of the 1 L☉
+/// anchor, so its 1 AU temperature is ≈ 234 K rather than 255 K. Deriving the
+/// ladder from the system itself keeps the test honest if either constant moves.
+fn host_temp_at_1au() -> f64 {
+    let (b, p) = sunlike_system(1.0, 1.0);
+    planet_equilibrium_temp(&b, p).expect("1 AU from a Sun-like star must be lit")
+}
+
+/// A planet's label comes from its host's light: the same 300 M⊕ giant is an
+/// ultra-hot Jupiter at 0.01 AU and a plain gas giant at 5 AU, and a rocky
+/// world at 0.5 AU reads as temperate rather than bare "rocky".
+///
+/// Every distance sits well inside its band — the tightest is 0.6 AU at 302 K,
+/// 21 % above the 250 K edge — so the test does not hinge on the exact solar
+/// constant or on where the evolutionary model puts a zero-age star.
+#[test]
+fn w_class_name_spawned_planet_with_host_light_uses_thermal_label() {
+    let cases = [
+        (300.0, 0.01, "ultra-hot Jupiter"),
+        (300.0, 0.05, "hot Jupiter"),
+        (300.0, 0.6, "warm gas giant"),
+        (300.0, 5.0, "gas giant"),
+        (400.0, 0.01, "ultra-hot super-Jupiter"),
+        (1.0, 0.01, "lava world"),
+        (1.0, 0.5, "temperate rocky world"),
+        (1.0, 8.0, "frozen rocky world"),
+    ];
+    for &(m, d_au, expected) in &cases {
+        let (mut b, p) = sunlike_system(m, d_au);
+        b.origin[p] = BodyOrigin::Spawned;
+        assert_eq!(class_name(&b, p), expected, "m {m} M⊕ at {d_au} AU");
+    }
+}
+
+/// Every thermal band boundary is crossed on both sides.
+///
+/// The ladder is calibrated on `host_temp_at_1au`, the temperature this very
+/// system produces at 1 AU, and uses T ∝ d^(-1/2) at fixed host luminosity, so
+/// it makes no assumption about the solar constant or the zero-age luminosity.
+/// The two probes sit 5 % in distance (2.6 % in temperature) either side.
+#[test]
+fn w_planet_thermal_class_bands_bound_on_both_sides() {
+    let t_1au = host_temp_at_1au();
+    assert!(
+        t_1au > 100.0 && t_1au < 400.0,
+        "1 AU from a Sun-like star is {t_1au} K, which is not a planetary temperature"
+    );
+    let d_for = |t: f64| (t_1au / t).powi(2);
+
+    // A gas giant across the hot (900 K) and ultra-hot (2000 K) edges.
+    for (edge, hot, cool) in [
+        (
+            CLASS_THERMAL_ULTRA_HOT_MAX,
+            "ultra-hot Jupiter",
+            "hot Jupiter",
+        ),
+        (CLASS_THERMAL_HOT_MAX, "hot Jupiter", "warm gas giant"),
+    ] {
+        let d = d_for(edge);
+        assert_eq!(
+            thermal_label_at_au(300.0, d * 0.95),
+            Some(hot),
+            "just above {edge} K"
+        );
+        assert_eq!(
+            thermal_label_at_au(300.0, d * 1.05),
+            Some(cool),
+            "just below {edge} K"
+        );
+    }
+
+    // A rocky world across the frozen/temperate edge.
+    let d = d_for(CLASS_THERMAL_WARM_MAX);
+    assert_eq!(
+        thermal_label_at_au(1.0, d * 0.95),
+        Some("temperate rocky world"),
+        "just above {} K",
+        CLASS_THERMAL_WARM_MAX
+    );
+    assert_eq!(
+        thermal_label_at_au(1.0, d * 1.05),
+        Some("frozen rocky world"),
+        "just below {} K",
+        CLASS_THERMAL_WARM_MAX
+    );
+}
+
+/// The thermal label needs a live parent cache and a luminous host, and falls
+/// back to the mass class for both failures — a body edited since the last
+/// rebuild, and a planet circling a black hole (no photosphere, `l = 0`).
+#[test]
+fn w_class_name_planet_without_host_light_falls_back_to_mass_class() {
+    let a = 0.05 * au_in_gm();
+
+    // A stale cache: this planet would be a hot Jupiter once rebuilt.
+    let mut b = Bodies::with_capacity(2);
+    b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let v = (G * M_SUN_ME / a).sqrt();
+    let p = b.push(a, 0.0, 0.0, v, 300.0, BodyKind::Planet);
+    b.origin[p] = BodyOrigin::Spawned;
+    assert!(!b.parent_cache_valid, "a fresh `Bodies` must start stale");
+    assert_eq!(class_name(&b, p), "gas giant", "stale cache");
+    assert_eq!(planet_thermal_class(&b, p), None, "stale cache");
+    b.refresh_parent_cache();
+    assert_eq!(class_name(&b, p), "hot Jupiter", "cache rebuilt");
+
+    // A dark host: a 10 M☉ black hole at 0.05 AU lights nothing.
+    let mut c = Bodies::with_capacity(2);
+    c.push(0.0, 0.0, 0.0, 0.0, 10.0 * M_SUN_ME, BodyKind::BlackHole);
+    let v = (G * 10.0 * M_SUN_ME / a).sqrt();
+    let q = c.push(a, 0.0, 0.0, v, 1.0, BodyKind::Planet);
+    c.origin[q] = BodyOrigin::Spawned;
+    c.refresh_parent_cache();
+    assert_eq!(find_parent(&c, q), Some(0), "the hole is still a host");
+    assert_eq!(planet_thermal_class(&c, q), None, "no photosphere");
+    assert_eq!(class_name(&c, q), "rocky", "falls back to the mass class");
 }
 
 /// `Spawned` DwarfPlanets ignore mass and return the fixed string — the
@@ -1288,6 +1439,14 @@ const _: () = assert!(
         && CLASS_STAR_K_MAX < CLASS_STAR_G_MAX
         && CLASS_STAR_G_MAX < CLASS_STAR_F_MAX
         && CLASS_STAR_F_MAX < CLASS_STAR_A_MAX
+        && CLASS_STAR_A_MAX < CLASS_STAR_B_MAX
+);
+
+/// The thermal bands are read as nested ranges from the coldest up, so an
+/// out-of-order pair would silently make a band unreachable.
+const _: () = assert!(
+    CLASS_THERMAL_WARM_MAX < CLASS_THERMAL_HOT_MAX
+        && CLASS_THERMAL_HOT_MAX < CLASS_THERMAL_ULTRA_HOT_MAX
 );
 
 // ===========================================================================

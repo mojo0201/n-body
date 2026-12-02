@@ -18,21 +18,83 @@ use super::*;
 // ---------------------------------------------------------------------------
 
 /// Bulk-composition class for a planet, from its mass in Earth masses.
+///
+/// `MASS_CLASS_NAMES` is indexed by `mass_class_index`, and `planet_thermal_class`
+/// indexes its label table by the same number, so the two can never disagree.
 pub fn planet_class(m: f64) -> &'static str {
+    MASS_CLASS_NAMES[mass_class_index(m)]
+}
+
+/// Names of the five mass classes, in ascending mass order.
+const MASS_CLASS_NAMES: [&str; 5] = [
+    "rocky",
+    "super-earth",
+    "ice giant",
+    "gas giant",
+    "super-jupiter",
+];
+
+/// Index into `MASS_CLASS_NAMES` / `THERMAL_LABELS` for a mass in Earth masses.
+///
+/// Non-finite masses fall through every `<` and land on `super-jupiter`, which
+/// is what the old `planet_class` chain did too.
+#[inline]
+fn mass_class_index(m: f64) -> usize {
     if m < CLASS_ROCKY_MAX {
-        "rocky"
+        0
     } else if m < CLASS_SE_MAX {
-        "super-earth"
+        1
     } else if m < CLASS_ICE_MAX {
-        "ice giant"
+        2
     } else if m < CLASS_GAS_MAX {
-        "gas giant"
+        3
     } else {
-        "super-jupiter"
+        4
     }
 }
 
-/// Main-sequence spectral class (M..B) from mass, expressed in solar masses.
+/// Thermal descriptor labels: `[mass class][thermal band]`, band 0 = frozen,
+/// 1 = temperate/warm, 2 = hot, 3 = ultra-hot. Static strings because the body
+/// list and the inspector call `class_name` for every visible body every frame.
+const THERMAL_LABELS: [[&str; 4]; 5] = [
+    [
+        "frozen rocky world",
+        "temperate rocky world",
+        "hot rocky world",
+        "lava world",
+    ],
+    [
+        "frozen super-earth",
+        "temperate super-earth",
+        "hot super-earth",
+        "lava super-earth",
+    ],
+    [
+        "ice giant",
+        "warm ice giant",
+        "hot ice giant",
+        "ultra-hot ice giant",
+    ],
+    [
+        "gas giant",
+        "warm gas giant",
+        "hot Jupiter",
+        "ultra-hot Jupiter",
+    ],
+    [
+        "super-jupiter",
+        "warm super-Jupiter",
+        "hot super-Jupiter",
+        "ultra-hot super-Jupiter",
+    ],
+];
+
+// One row per mass class, four bands per row: a row added to one table but not
+// the other would be an out-of-bounds index at runtime.
+const _: () =
+    assert!(MASS_CLASS_NAMES.len() == THERMAL_LABELS.len() && THERMAL_LABELS[0].len() == 4);
+
+/// Main-sequence spectral class (M..O) from mass, expressed in solar masses.
 pub fn star_class(m: f64) -> char {
     let s = m / M_SUN_ME;
     if s < CLASS_STAR_M_MAX {
@@ -45,8 +107,10 @@ pub fn star_class(m: f64) -> char {
         'F'
     } else if s < CLASS_STAR_A_MAX {
         'A'
-    } else {
+    } else if s < CLASS_STAR_B_MAX {
         'B'
+    } else {
+        'O'
     }
 }
 
@@ -81,6 +145,40 @@ pub fn classify_small_body(m: f64) -> BodyKind {
 // Bodies -> human-readable class labels.
 // ---------------------------------------------------------------------------
 
+/// Thermal band index into `THERMAL_LABELS`: 0 frozen, 1 temperate, 2 hot,
+/// 3 ultra-hot.
+#[inline]
+fn thermal_band(t: f64) -> usize {
+    if t >= CLASS_THERMAL_ULTRA_HOT_MAX {
+        3
+    } else if t >= CLASS_THERMAL_HOT_MAX {
+        2
+    } else if t >= CLASS_THERMAL_WARM_MAX {
+        1
+    } else {
+        0
+    }
+}
+
+/// Thermal descriptor for a planet, from the light of its host.
+///
+/// Combines the mass class (`planet_class`) with the equilibrium temperature of
+/// `climate::planet_equilibrium_temp` — the same estimate the colour ramp uses,
+/// so label and colour cannot disagree. Returns `None` when there is no host
+/// light to judge by: a stale parent cache, no host, or a host without a
+/// photosphere (a black hole). Callers fall back to the bare mass class.
+///
+/// The bands are `CLASS_THERMAL_*`; throughout, "hot Jupiter" is a gas giant at
+/// 900 K+ and "lava world" is bare rock at 2000 K+, which is how both read in
+/// the planet panel.
+pub fn planet_thermal_class(b: &Bodies, i: usize) -> Option<&'static str> {
+    let t = planet_equilibrium_temp(b, i)?;
+    if !t.is_finite() {
+        return None;
+    }
+    Some(THERMAL_LABELS[mass_class_index(b.m[i])][thermal_band(t)])
+}
+
 /// Coarse physical classification of a body, ignoring hierarchy.
 ///
 /// Static labels are returned as borrowed `Cow`s so that the common callers
@@ -110,7 +208,8 @@ pub fn class_name(b: &Bodies, i: usize) -> Cow<'static, str> {
                 'G' => "G-type star",
                 'F' => "F-type star",
                 'A' => "A-type star",
-                _ => "B-type star",
+                'B' => "B-type star",
+                _ => "O-type star",
             }
             .into(),
         },
@@ -130,7 +229,14 @@ pub fn class_name(b: &Bodies, i: usize) -> Cow<'static, str> {
             BodyOrigin::RoguePlanet => "rogue planet".into(),
             BodyOrigin::Spawned => {
                 if kind == BodyKind::Planet {
-                    planet_class(b.m[i]).into()
+                    // The host's light is what a planet's label should say
+                    // ("hot Jupiter", "lava world"); fall back to the mass
+                    // class when there is no host to judge by — a stale parent
+                    // cache, an orphan, or a dark host.
+                    match planet_thermal_class(b, i) {
+                        Some(t) => t.into(),
+                        None => planet_class(b.m[i]).into(),
+                    }
                 } else {
                     "dwarf planet".into()
                 }

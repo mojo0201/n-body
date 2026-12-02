@@ -198,35 +198,6 @@ fn blackbody_to_rgb(t_kelvin: f64) -> [f32; 3] {
     ]
 }
 
-/// Equilibrium temperature (K, Bond albedo 0.3) of planet `i` from its host's
-/// light alone. O(1): uses the cached parent, one hop up for moons.
-fn planet_equilibrium_temp(b: &Bodies, i: usize) -> Option<f64> {
-    if !b.parent_cache_valid {
-        return None;
-    }
-    let mut p = b.parent_cache.get(i).copied().flatten()?;
-    if p < b.len() && !physics::is_host_kind(b.kind[p]) {
-        p = b.parent_cache.get(p).copied().flatten()?;
-    }
-    if p >= b.len() || !physics::is_host_kind(b.kind[p]) {
-        return None;
-    }
-    let l = physics::luminosity_of(b, p);
-    if !(l > 0.0) {
-        return None;
-    }
-    let d_au = ((b.x[i] - b.x[p])
-        .hypot(b.y[i] - b.y[p])
-        .hypot(b.z[i] - b.z[p])
-        / physics::au_in_gm())
-    .max(1e-4);
-    // Tidal heat adds to the stellar flux: a tidally worked moon (Io) is
-    // warmer than sunlight alone makes it.
-    let heat = physics::tidal_heating_w(b, i, p);
-    let s = l / (d_au * d_au) + physics::heating_flux_s(b.r[i], heat);
-    Some(physics::equilibrium_temp(s))
-}
-
 /// Piecewise-linear colour ramp over `ln T`.
 fn ramp(t: f64, stops: &[(f64, [f32; 3])]) -> [f32; 3] {
     if t <= stops[0].0 {
@@ -312,7 +283,9 @@ pub fn body_color(b: &Bodies, i: usize) -> [f32; 3] {
                     'G' => [1.0, 0.95, 0.75],
                     'F' => [1.0, 1.0, 0.92],
                     'A' => [0.85, 0.9, 1.0],
-                    _ => [0.65, 0.75, 1.0],
+                    'B' => [0.65, 0.75, 1.0],
+                    // O stars: the bluest main-sequence class there is.
+                    _ => [0.55, 0.65, 1.0],
                 }
             }
         }
@@ -367,7 +340,7 @@ pub fn body_color(b: &Bodies, i: usize) -> [f32; 3] {
             // Spawned planets are coloured from their equilibrium temperature
             // (gas giants by Sudarsky class, rocky worlds from lava to ice).
             if b.origin[i] == BodyOrigin::Spawned
-                && let Some(t) = planet_equilibrium_temp(b, i)
+                && let Some(t) = physics::planet_equilibrium_temp(b, i)
                 && let Some(c) = planet_color_for_temp(t, b.m[i], b.class[i])
             {
                 return c;

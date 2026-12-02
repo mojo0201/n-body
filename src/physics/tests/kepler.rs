@@ -57,9 +57,9 @@ fn f_radius_law() {
 // i — radius / survivor / primary / Chandrasekhar
 // ===========================================================================
 /// Per-kind radius anchors: a 13 M♃ brown dwarf is 0.90 R♃, a 0.6 M☉ white
-/// dwarf is sub-Earth, a neutron star is 12 km at 1.4 M☉ and shrinks with
-/// mass, and `DwarfPlanet` returns the same radius as `Planet` at equal mass
-/// (the kind is a label, not a different radius law).
+/// dwarf is sub-Earth, a neutron star is 13 km at 1.4 M☉ (the NICER value) and
+/// shrinks with mass, and `DwarfPlanet` returns the same radius as `Planet` at
+/// equal mass (the kind is a label, not a different radius law).
 #[test]
 fn i_radius_laws() {
     let r_bd = physical_radius(BodyKind::BrownDwarf, BD_M_MIN) / R_EARTH_GM;
@@ -69,7 +69,7 @@ fn i_radius_laws() {
     assert!(r_wd > 0.7 && r_wd < 2.0, "WD radius: {}", r_wd);
 
     let r_ns = physical_radius(BodyKind::NeutronStar, NS_R_M_REF) * LEN_KM;
-    assert!((r_ns - 12.5).abs() < 0.5, "NS radius: {}", r_ns);
+    assert!((r_ns - 13.0).abs() < 0.5, "NS radius: {}", r_ns);
     let r_ns_heavy = physical_radius(BodyKind::NeutronStar, 2.0 * M_SUN_ME) * LEN_KM;
     assert!(
         r_ns_heavy < r_ns,
@@ -149,18 +149,34 @@ fn i_mass_radius_reference_table() {
     close(r_ch, 3_900.0, 0.05, "1.4 M☉ white dwarf");
 
     // ---- Neutron stars -----------------------------------------------------
-    // PSR J0030+0451 (1.4 M☉) and PSR J0740+6620 (2.08 M☉).
+    // PSR J0030+0451 (1.44 M☉, 13.02 km) and PSR J0740+6620 (2.08 M☉, 12.39 km):
+    // the anchor and the exponent are chosen so both measured points fall on the
+    // law, not just one.
     close(
-        km(physical_radius(BodyKind::NeutronStar, 1.4 * M_SUN_ME)),
-        12.5,
-        0.05,
+        km(physical_radius(BodyKind::NeutronStar, 1.44 * M_SUN_ME)),
+        13.02,
+        0.02,
         "PSR J0030+0451",
     );
     close(
         km(physical_radius(BodyKind::NeutronStar, 2.08 * M_SUN_ME)),
-        12.0,
-        0.06,
+        12.39,
+        0.02,
         "PSR J0740+6620",
+    );
+    // The extrapolation to the measured mass extremes stays inside the 1σ
+    // half-widths (>1 km) of both posteriors.
+    close(
+        km(physical_radius(BodyKind::NeutronStar, NS_M_MIN)),
+        13.3,
+        0.03,
+        "PSR J0453+1559 mass floor",
+    );
+    close(
+        km(physical_radius(BodyKind::NeutronStar, NS_M_MAX)),
+        12.2,
+        0.03,
+        "PSR J0952−0607 mass ceiling",
     );
 
     // ---- Planets -----------------------------------------------------------

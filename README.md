@@ -277,8 +277,10 @@ scripts/ci-slow.sh                         # the 15 ignored tests, ~14 min
 - **Interior structure of compact objects.** Remnant radii come from closed-form
   mass–radius laws, not an equation of state: white dwarfs interpolate a
   measured/model table (`WD_R_TABLE`, 0.2–1.4 M☉) and neutron stars a mild
-  `R ∝ M^-0.12` anchored on the NICER measurements. There is no TOV solve and
-  no crystallization, magnetic-field or spin-down evolution.
+  `R ∝ M^-0.12` anchored so it passes through both NICER measurements
+  (13.0 km at 1.4 M☉, 12.4 km at 2.08 M☉; 13.3 → 12.2 km over the full
+  1.17–2.35 M☉ range). There is no TOV solve and no crystallization,
+  magnetic-field or spin-down evolution.
 - **Planet interiors.** A spawned planet's radius comes from its sampled bulk
   density, not from a composition model; `planet_true_r` (the `ROCKY_R_M_MAX` /
   `GIANT_R_TABLE` law) is the fallback used for defaults, insights and new

@@ -126,3 +126,39 @@ pub fn surface_climate(
         frozen,
     }
 }
+
+/// Equilibrium temperature (K, Bond albedo 0.3) of body `i` from its host's
+/// light, including its own tidal heating. O(1): one parent-cache hop, plus one
+/// more for a moon.
+///
+/// `None` when there is nothing to judge by: a stale `parent_cache`, no bound
+/// host, or a host with no photosphere (a black hole returns zero luminosity).
+/// This is the single source of truth for the planet colour ramp
+/// (`render::body_color`), the panel's climate estimate and the thermal label
+/// (`naming::planet_thermal_class`), so all three always agree.
+pub fn planet_equilibrium_temp(b: &Bodies, i: usize) -> Option<f64> {
+    if !b.parent_cache_valid {
+        return None;
+    }
+    let mut p = b.parent_cache.get(i).copied().flatten()?;
+    if p < b.len() && !is_host_kind(b.kind[p]) {
+        p = b.parent_cache.get(p).copied().flatten()?;
+    }
+    if p >= b.len() || !is_host_kind(b.kind[p]) {
+        return None;
+    }
+    let l = luminosity_of(b, p);
+    if !(l > 0.0) {
+        return None;
+    }
+    let d_au = ((b.x[i] - b.x[p])
+        .hypot(b.y[i] - b.y[p])
+        .hypot(b.z[i] - b.z[p])
+        / au_in_gm())
+    .max(1e-4);
+    // Tidal heat adds to the stellar flux: a tidally worked moon (Io) is
+    // warmer than sunlight alone makes it.
+    let heat = tidal_heating_w(b, i, p);
+    let s = l / (d_au * d_au) + heating_flux_s(b.r[i], heat);
+    Some(equilibrium_temp(s))
+}

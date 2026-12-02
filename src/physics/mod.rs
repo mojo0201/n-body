@@ -288,10 +288,15 @@ pub const NS_M_MIN: f64 = 1.17 * M_SUN_ME;
 /// Highest measured neutron-star mass: PSR J0952−0607, 2.35 M☉.
 pub const NS_M_MAX: f64 = 2.35 * M_SUN_ME;
 
-/// Neutron-star radius at the `NS_R_M_REF` reference mass: 12.5 km. NICER's
-/// PSR J0030+0451 (1.4 M☉) and PSR J0740+6620 (2.08 M☉) posteriors overlap at
-/// 12.4–13.0 km, so the relation is nearly flat over the observed range.
-pub const NS_R_GM: f64 = 1.25e-5;
+/// Neutron-star radius at the `NS_R_M_REF` reference mass: 13.0 km, the central
+/// NICER value for PSR J0030+0451 (1.44 M☉, 13.02 km). Paired with `NS_R_EXP`
+/// the same anchor also lands on PSR J0740+6620 (2.08 M☉, 12.39 km), so the law
+/// passes through both measured points: the radius is nearly flat over the
+/// observed range because degenerate matter stiffens as it is compressed (the
+/// density stays a few ρ₀ instead of collapsing) and GR counts the internal
+/// energy as gravitating mass. There is no TOV solve behind this — see the
+/// README's "Not yet modelled".
+pub const NS_R_GM: f64 = 1.3e-5;
 
 /// Mass at which `NS_R_GM` applies.
 pub const NS_R_M_REF: f64 = 1.4 * M_SUN_ME;
@@ -300,10 +305,12 @@ pub const NS_R_M_REF: f64 = 1.4 * M_SUN_ME;
 /// the two NICER mass–radius measurements (13.0 km at 1.4 M☉ → 12.4 at 2.08).
 pub const NS_R_EXP: f64 = -0.12;
 
-/// Radius clamps (10.5–13 km); they only bind outside the observed mass range.
+/// Radius clamps (10.5–14 km). They only bind outside the observed mass range:
+/// the floor needs a mass above ~8 M☉, the ceiling a mass below `NS_M_MIN`
+/// (1.17 M☉ gives 13.3 km, which is why the ceiling sits above the anchor).
 pub const NS_R_MIN_GM: f64 = 1.05e-5;
 
-pub const NS_R_MAX_GM: f64 = 1.3e-5;
+pub const NS_R_MAX_GM: f64 = 1.4e-5;
 
 /// Largest mass still classed as a dwarf planet: 0.005 M⊕ (≈ Ceres is 1.6e-4).
 pub const DWARF_M_MAX: f64 = 0.005;
@@ -914,6 +921,25 @@ pub const CLASS_STAR_F_MAX: f64 = 1.5;
 
 pub const CLASS_STAR_A_MAX: f64 = 2.5;
 
+/// Boundary between B and O stars. Real O stars run from about 15 to 90 M☉;
+/// the B0/O9 divide sits near 16 M☉, and everything above it is O.
+pub const CLASS_STAR_B_MAX: f64 = 16.0;
+
+// Thermal descriptor boundaries (equilibrium temperature, K) used by
+// `naming::planet_thermal_class`. Ascending, so the constant named `_MAX`
+// bounds the band *below* it: a world under `CLASS_THERMAL_WARM_MAX` is
+// frozen, under `CLASS_THERMAL_HOT_MAX` temperate, under
+// `CLASS_THERMAL_ULTRA_HOT_MAX` hot, and anything hotter is ultra-hot. The
+// estimate is `climate::planet_equilibrium_temp` — Bond albedo 0.3, not a
+// surface temperature — so the bands are keyed to the same number the colour
+// ramp uses.
+
+pub const CLASS_THERMAL_WARM_MAX: f64 = 250.0;
+
+pub const CLASS_THERMAL_HOT_MAX: f64 = 900.0;
+
+pub const CLASS_THERMAL_ULTRA_HOT_MAX: f64 = 2000.0;
+
 /// Seconds per simulation time unit, derived from `G`, `LEN_KM` and `MASS_KG`.
 pub fn time_unit_s() -> f64 {
     (G * (LEN_KM * 1000.0).powi(3) / (G_SI * MASS_KG)).sqrt()
@@ -1067,8 +1093,10 @@ pub fn wd_radius_gm(m: f64) -> f64 {
 
 /// Neutron-star radius in Gm for a remnant of mass `m` (Earth masses).
 ///
-/// A mild power law rather than a fixed 10 km: the radius shrinks as the star
-/// gets heavier, and the clamps keep unphysical edit values finite.
+/// A mild power law, not a constant: the radius *decreases* with mass
+/// (13.0 km at 1.4 M☉ → 12.2 km at `NS_M_MAX`), which is the direction the
+/// NICER measurements and every viable equation of state agree on. The clamps
+/// keep unphysical edit values finite.
 pub fn ns_radius_gm(m: f64) -> f64 {
     let x = (m / NS_R_M_REF).max(1e-6);
     (NS_R_GM * x.powf(NS_R_EXP)).clamp(NS_R_MIN_GM, NS_R_MAX_GM)
