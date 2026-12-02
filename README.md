@@ -96,6 +96,9 @@ every later draw.
 - Main-sequence winds: a Reimers-type rate (Ṁ ∝ L·R/M, about 2e-14 M☉/yr for
   the Sun) shrinks every star over its life, so its planets drift outward
   adiabatically; a close companion captures a fraction of the wind.
+- System ages follow a two-component star-formation history (70 % old,
+  10 ± 2 Gyr; 30 % young, 2.5 Gyr e-folding), truncated at the age of the
+  universe, so young discs and debris belts are common enough to see.
 - Giant phases, supernova kicks, white dwarf / brown dwarf cooling, remnants.
 
 **Climate**
@@ -112,6 +115,9 @@ every later draw.
 - Hot Jupiters are inflated up to ~25 % above ~150 S⊕.
 - About 25 % of rocky planets of 0.3–50 M⊕ with room in their Hill sphere get an
   impact-formed moon of 0.3–3 % of the planet's mass.
+- Gas giants in ~70 % of systems carry 2–6 regular moons (the first pair in a
+  2:1 commensurability), and ~10 % of those get a captured, retrograde
+  irregular at a few Hill radii.
 
 **Inclinations**
 - Every orbit is 3D. Each planetary system draws its own flatness (Rayleigh
@@ -169,6 +175,10 @@ every later draw.
 - Radiation pressure: the dust model's β = F_rad/F_grav also acts on bodies. It is
   negligible for planetesimals (β ≈ 1e-10 at 100 km) and passes the 1/2 blow-out
   limit only for sub-micrometre grains.
+- The inner belt is carved by the planets that exist: gaps at the 3:1, 5:2 and
+  2:1 resonances with the outermost giant, and a mass scaled by the compact
+  chain that cleared it.
+- A system carries a Poisson handful of evolved comets (mean 2.5, capped at 8).
 
 **Visuals**
 - Planet colours follow equilibrium temperature: giants by Sudarsky class, rocky
@@ -249,9 +259,10 @@ scripts/ci-slow.sh                         # the 7 ignored tests, ~15 min
   precession or YORP. Tides assume the spin axis is aligned with the orbit
   normal, which is exact for prograde, low-inclination orbits and off by cos i
   otherwise.
-- **Live instabilities.** The spawned architecture is stable by design;
-  encounters are resolved in the sandboxed `early_evolution` pass at spawn time
-  rather than by letting a running system scatter.
+- **Live instabilities (partly).** Most spawned architectures are relaxed in the
+  sandboxed `early_evolution` pass at spawn time. About 12 % of systems are left
+  unrelaxed on purpose, so their packed giants scatter (eject, merge) in the
+  live simulation.
 - **Hydrodynamics.** Gas-disk migration is a 1D torque prescription (Type I/II),
   with no disk self-gravity or gap-opening feedback, and fragmentation is a
   debris model with a Roche limit, not a hydrocode.
