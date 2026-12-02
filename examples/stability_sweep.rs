@@ -35,12 +35,18 @@ struct Outcome {
 
 fn planets(b: &Bodies) -> Vec<(u64, f64, f64)> {
     // (id, mass, distance to the primary in AU) of spawned planets of at least 0.1 M⊕.
-    let Some(p) = primary_index(b) else { return vec![] };
+    let Some(p) = primary_index(b) else {
+        return vec![];
+    };
     let au = au_in_gm();
     (0..b.len())
-        .filter(|&i| b.kind[i] == BodyKind::Planet && b.origin[i] == BodyOrigin::Spawned && b.m[i] >= 0.1)
+        .filter(|&i| {
+            b.kind[i] == BodyKind::Planet && b.origin[i] == BodyOrigin::Spawned && b.m[i] >= 0.1
+        })
         .map(|i| {
-            let d = (b.x[i] - b.x[p]).hypot(b.y[i] - b.y[p]).hypot(b.z[i] - b.z[p]);
+            let d = (b.x[i] - b.x[p])
+                .hypot(b.y[i] - b.y[p])
+                .hypot(b.z[i] - b.z[p]);
             (b.id[i], b.m[i], d / au)
         })
         .collect()
@@ -88,7 +94,10 @@ fn run_one(seed: u128, bodies: usize, sim_time: f64) -> Outcome {
         }
     }
     let now = planets(&b);
-    let lost = ids.iter().filter(|id| !now.iter().any(|p| p.0 == **id)).count();
+    let lost = ids
+        .iter()
+        .filter(|id| !now.iter().any(|p| p.0 == **id))
+        .count();
     Outcome {
         seed,
         n_planets: ids.len(),
@@ -103,7 +112,9 @@ fn run_one(seed: u128, bodies: usize, sim_time: f64) -> Outcome {
 }
 
 fn write_csv(outs: &[Outcome]) {
-    let mut csv = String::from("seed,star_m_sun,planets,lost,first_loss_frac,escaped,merges,drift_pct,tags\n");
+    let mut csv = String::from(
+        "seed,star_m_sun,planets,lost,first_loss_frac,escaped,merges,drift_pct,tags\n",
+    );
     for o in outs {
         csv += &format!(
             "{},{:.3},{},{},{},{},{},{},\"{}\"\n",
@@ -111,7 +122,8 @@ fn write_csv(outs: &[Outcome]) {
             o.star_m_sun,
             o.n_planets,
             o.lost,
-            o.first_loss_frac.map_or(String::new(), |f| format!("{f:.2}")),
+            o.first_loss_frac
+                .map_or(String::new(), |f| format!("{f:.2}")),
             o.escaped,
             o.merges,
             o.drift_pct.map_or(String::new(), |d| format!("{d:.3e}")),
@@ -128,7 +140,12 @@ fn kind_of_primary(b: &Bodies) -> BodyKind {
 }
 
 fn main() {
-    let arg = |k: usize, d: f64| std::env::args().nth(k).and_then(|s| s.parse::<f64>().ok()).unwrap_or(d);
+    let arg = |k: usize, d: f64| {
+        std::env::args()
+            .nth(k)
+            .and_then(|s| s.parse::<f64>().ok())
+            .unwrap_or(d)
+    };
     let n_seeds = arg(1, 200.0) as usize;
     let years = arg(2, 1e5);
     let bodies = arg(3, 14.0) as usize;
@@ -143,7 +160,10 @@ fn main() {
         .map(|&s| {
             let o = run_one(s, bodies, sim_time);
             let k = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-            eprintln!("[{k}/{n_seeds}] seed {s}: {} planets, {} lost", o.n_planets, o.lost);
+            eprintln!(
+                "[{k}/{n_seeds}] seed {s}: {} planets, {} lost",
+                o.n_planets, o.lost
+            );
             o
         })
         .collect();
@@ -154,35 +174,91 @@ fn main() {
     let planets_total: usize = with_planets.iter().map(|o| o.n_planets).sum();
     let lost_total: usize = with_planets.iter().map(|o| o.lost).sum();
     println!("\nsystems with planets: {}", with_planets.len());
-    println!("systems that lost a planet: {unstable} ({:.1}%)", 100.0 * unstable as f64 / with_planets.len().max(1) as f64);
-    println!("planets lost: {lost_total} of {planets_total} ({:.1}%)", 100.0 * lost_total as f64 / planets_total.max(1) as f64);
+    println!(
+        "systems that lost a planet: {unstable} ({:.1}%)",
+        100.0 * unstable as f64 / with_planets.len().max(1) as f64
+    );
+    println!(
+        "planets lost: {lost_total} of {planets_total} ({:.1}%)",
+        100.0 * lost_total as f64 / planets_total.max(1) as f64
+    );
 
     println!("\nby architecture (a system can be in several groups):");
-    println!("{:<16} {:>8} {:>10} {:>12}", "group", "systems", "lost any", "planets lost");
-    for tag in ["compact chain", "cold giant", "hot Jupiter", "binary", "remnant host", "0-1 planets"] {
-        let g: Vec<&&Outcome> = with_planets.iter().filter(|o| o.tags.contains(&tag)).collect();
+    println!(
+        "{:<16} {:>8} {:>10} {:>12}",
+        "group", "systems", "lost any", "planets lost"
+    );
+    for tag in [
+        "compact chain",
+        "cold giant",
+        "hot Jupiter",
+        "binary",
+        "remnant host",
+        "0-1 planets",
+    ] {
+        let g: Vec<&&Outcome> = with_planets
+            .iter()
+            .filter(|o| o.tags.contains(&tag))
+            .collect();
         if g.is_empty() {
             continue;
         }
         let any = g.iter().filter(|o| o.lost > 0).count();
         let pl: usize = g.iter().map(|o| o.n_planets).sum();
         let ls: usize = g.iter().map(|o| o.lost).sum();
-        println!("{tag:<16} {:>8} {:>9.1}% {:>11.1}%", g.len(), 100.0 * any as f64 / g.len() as f64, 100.0 * ls as f64 / pl.max(1) as f64);
+        println!(
+            "{tag:<16} {:>8} {:>9.1}% {:>11.1}%",
+            g.len(),
+            100.0 * any as f64 / g.len() as f64,
+            100.0 * ls as f64 / pl.max(1) as f64
+        );
     }
 
-    let mut drifts: Vec<f64> = outs.iter().filter_map(|o| o.drift_pct).map(f64::abs).collect();
+    let mut drifts: Vec<f64> = outs
+        .iter()
+        .filter_map(|o| o.drift_pct)
+        .map(f64::abs)
+        .collect();
     drifts.sort_by(|a, c| a.partial_cmp(c).unwrap());
     if !drifts.is_empty() {
         let q = |p: f64| drifts[((drifts.len() - 1) as f64 * p) as usize];
-        println!("\n|energy drift| %: median {:.2e}, 90th {:.2e}, worst {:.2e}", q(0.5), q(0.9), drifts[drifts.len() - 1]);
+        println!(
+            "\n|energy drift| %: median {:.2e}, 90th {:.2e}, worst {:.2e}",
+            q(0.5),
+            q(0.9),
+            drifts[drifts.len() - 1]
+        );
     }
 
-    let mut worst: Vec<&Outcome> = with_planets.iter().copied().filter(|o| o.lost > 0).collect();
-    worst.sort_by(|a, c| (c.lost as f64 / c.n_planets as f64).partial_cmp(&(a.lost as f64 / a.n_planets as f64)).unwrap());
+    let mut worst: Vec<&Outcome> = with_planets
+        .iter()
+        .copied()
+        .filter(|o| o.lost > 0)
+        .collect();
+    worst.sort_by(|a, c| {
+        (c.lost as f64 / c.n_planets as f64)
+            .partial_cmp(&(a.lost as f64 / a.n_planets as f64))
+            .unwrap()
+    });
     println!("\nworst systems (replay with the same seed and slider):");
-    println!("{:>8} {:>6} {:>5}/{:<5} {:>9} {:>8} {:>7}  tags", "seed", "M_sun", "lost", "n", "1st loss", "escaped", "merges");
+    println!(
+        "{:>8} {:>6} {:>5}/{:<5} {:>9} {:>8} {:>7}  tags",
+        "seed", "M_sun", "lost", "n", "1st loss", "escaped", "merges"
+    );
     for o in worst.iter().take(12) {
-        let fl = o.first_loss_frac.map_or("-".to_string(), |f| format!("{:.0}%", f * 100.0));
-        println!("{:>8} {:>6.2} {:>5}/{:<5} {:>9} {:>8} {:>7}  {}", o.seed, o.star_m_sun, o.lost, o.n_planets, fl, o.escaped, o.merges, o.tags.join(", "));
+        let fl = o
+            .first_loss_frac
+            .map_or("-".to_string(), |f| format!("{:.0}%", f * 100.0));
+        println!(
+            "{:>8} {:>6.2} {:>5}/{:<5} {:>9} {:>8} {:>7}  {}",
+            o.seed,
+            o.star_m_sun,
+            o.lost,
+            o.n_planets,
+            fl,
+            o.escaped,
+            o.merges,
+            o.tags.join(", ")
+        );
     }
 }

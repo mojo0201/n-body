@@ -350,20 +350,32 @@ fn tide_pair(b: &mut Bodies, dt: f64, j: usize, host: usize, raised: usize) {
     let dvz = b.vz[j] - b.vz[host];
     let m_host = b.m[host];
     let v2 = dvx * dvx + dvy * dvy + dvz * dvz;
-    let Some((a_sma, n_mean)) = tidal_orbit(b, j, host, r, v2) else { return };
-    let Some(rate) = tidal_rate(b, j, host, raised, a_sma, n_mean) else { return };
+    let Some((a_sma, n_mean)) = tidal_orbit(b, j, host, r, v2) else {
+        return;
+    };
+    let Some(rate) = tidal_rate(b, j, host, raised, a_sma, n_mean) else {
+        return;
+    };
     let r_raised = if raised == host { r_host } else { b.r[j] };
 
     // Spin angular velocity of the raised body: Ω = L_spin / I.
     let inertia = inertia_factor(b.kind[raised]) * b.m[raised] * r_raised * r_raised;
-    let omega = if inertia > 0.0 { b.spin[raised] / inertia } else { 0.0 };
+    let omega = if inertia > 0.0 {
+        b.spin[raised] / inertia
+    } else {
+        0.0
+    };
 
     // `b.spin` is signed (positive = counter-clockwise), so the mean motion
     // must be signed too: the sign of the orbital angular momentum gives the
     // sense of the orbit.
     // Spin is measured about +z, so a tilted orbit's sense is that of its
     // angular momentum's z component.
-    let n_signed = if dx * dvy - dy * dvx >= 0.0 { n_mean } else { -n_mean };
+    let n_signed = if dx * dvy - dy * dvx >= 0.0 {
+        n_mean
+    } else {
+        -n_mean
+    };
     // Decay factor 1 − Ω/n: slow spin → inward, fast spin → outward.
     let mut frac = (rate * (1.0 - omega / n_signed) * dt).clamp(-TIDAL_MAX_FRAC, TIDAL_MAX_FRAC);
     if frac == 0.0 {
@@ -414,7 +426,11 @@ fn tide_pair(b: &mut Bodies, dt: f64, j: usize, host: usize, raised: usize) {
         (new_vr * ux - new_vt * uy, new_vr * uy + new_vt * ux, 0.0)
     } else {
         let s = 1.0 - 0.5 * frac;
-        (new_vr * ux + s * tx, new_vr * uy + s * ty, new_vr * uz + s * tz)
+        (
+            new_vr * ux + s * tx,
+            new_vr * uy + s * ty,
+            new_vr * uz + s * tz,
+        )
     };
 
     share_relative_kick(b, j, host, (new_dvx - dvx, new_dvy - dvy, new_dvz - dvz));
@@ -443,7 +459,14 @@ fn tidal_orbit(b: &Bodies, j: usize, host: usize, r: f64, v2: f64) -> Option<(f6
 }
 
 /// Tidal rate 1/t_f = (9/2)·(k₂/Q)·q(1+q)·(R/a)⁵·n for the bulge on `raised`.
-fn tidal_rate(b: &Bodies, j: usize, host: usize, raised: usize, a_sma: f64, n_mean: f64) -> Option<f64> {
+fn tidal_rate(
+    b: &Bodies,
+    j: usize,
+    host: usize,
+    raised: usize,
+    a_sma: f64,
+    n_mean: f64,
+) -> Option<f64> {
     let m_host = b.m[host];
     // Body carrying the bulge, and the perturbing body's mass ratio.
     let (r_raised, q) = if raised == host {
@@ -470,7 +493,9 @@ fn share_relative_kick(b: &mut Bodies, j: usize, host: usize, ddv: (f64, f64, f6
     let share_host = b.m[j] / m_pair;
     let ke = |b: &Bodies| {
         0.5 * b.m[j] * (b.vx[j] * b.vx[j] + b.vy[j] * b.vy[j] + b.vz[j] * b.vz[j])
-            + 0.5 * m_host * (b.vx[host] * b.vx[host] + b.vy[host] * b.vy[host] + b.vz[host] * b.vz[host])
+            + 0.5
+                * m_host
+                * (b.vx[host] * b.vx[host] + b.vy[host] * b.vy[host] + b.vz[host] * b.vz[host])
     };
     let ke0 = ke(b);
     b.vx[j] += share_planet * ddv.0;

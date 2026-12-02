@@ -2,9 +2,8 @@
 
 use std::time::{Duration, Instant};
 
-
-use crate::physics::{self as ph, Bodies, BodyKind, BodyOrigin};
 use super::*;
+use crate::physics::{self as ph, Bodies, BodyKind, BodyOrigin};
 
 /// One point in the diagnostics history. Sampled once per wall-clock second.
 /// Percent values are `None` when they have no meaning (for example the
@@ -66,7 +65,13 @@ impl Default for LightCurve {
 
 impl LightCurve {
     pub fn new() -> Self {
-        Self { visible: false, samples: std::collections::VecDeque::new(), azimuth_deg: 0.0, elevation_deg: 0.0, star: None }
+        Self {
+            visible: false,
+            samples: std::collections::VecDeque::new(),
+            azimuth_deg: 0.0,
+            elevation_deg: 0.0,
+            star: None,
+        }
     }
 
     pub fn clear(&mut self) {
@@ -78,7 +83,9 @@ impl LightCurve {
         if replaying || !self.visible {
             return;
         }
-        let star = selected.and_then(|id| b.index_of_id(id)).filter(|&i| b.kind[i] == BodyKind::Star);
+        let star = selected
+            .and_then(|id| b.index_of_id(id))
+            .filter(|&i| b.kind[i] == BodyKind::Star);
         let star_id = star.map(|i| b.id[i]);
         if star_id != self.star {
             self.samples.clear();
@@ -92,7 +99,10 @@ impl LightCurve {
             return; // paused
         }
         let obs = ph::observer_dir(self.azimuth_deg, self.elevation_deg);
-        self.samples.push_back(FluxSample { t: b.time, flux: ph::visible_fraction(b, s, obs) });
+        self.samples.push_back(FluxSample {
+            t: b.time,
+            flux: ph::visible_fraction(b, s, obs),
+        });
         while self.samples.len() > LIGHT_MAX_SAMPLES {
             self.samples.pop_front();
         }
@@ -358,4 +368,3 @@ impl Default for DiagHistory {
         Self::new()
     }
 }
-

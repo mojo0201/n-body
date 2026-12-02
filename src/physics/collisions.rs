@@ -693,7 +693,11 @@ pub(super) fn contact_normal(
         }
     };
     let s = (rr * rr - d * d).max(0.0).sqrt();
-    ((d * hux - s * ux) / rr, (d * huy - s * uy) / rr, (d * huz - s * uz) / rr)
+    (
+        (d * hux - s * ux) / rr,
+        (d * huy - s * uy) / rr,
+        (d * huz - s * uz) / rr,
+    )
 }
 
 /// Grazing, non-merging encounter: the small body keeps (most of) its mass
@@ -707,7 +711,11 @@ pub(super) fn contact_normal(
 pub(super) fn hit_and_run(b: &mut Bodies, big: usize, small: usize, rr: f64, bb: f64, ratio: f64) {
     mark_energy(b);
     let l_before = pair_l(b, big, small);
-    let (dx, dy, dz) = (b.x[small] - b.x[big], b.y[small] - b.y[big], b.z[small] - b.z[big]);
+    let (dx, dy, dz) = (
+        b.x[small] - b.x[big],
+        b.y[small] - b.y[big],
+        b.z[small] - b.z[big],
+    );
     let (vx, vy, vz) = (
         b.vx[small] - b.vx[big],
         b.vy[small] - b.vy[big],
@@ -835,11 +843,7 @@ pub(super) fn pick_survivor(b: &Bodies, i: usize, j: usize) -> (usize, usize) {
     if ri != rj {
         return if ri > rj { (i, j) } else { (j, i) };
     }
-    if b.m[i] >= b.m[j] {
-        (i, j)
-    } else {
-        (j, i)
-    }
+    if b.m[i] >= b.m[j] { (i, j) } else { (j, i) }
 }
 
 /// Remaining spawn capacity, accounting for `pending` spawns already
@@ -1029,7 +1033,11 @@ fn reset_clocks_after_merge(
         && kill_kind != kind_after
         && matches!(kind_after, BodyKind::WhiteDwarf | BodyKind::BrownDwarf);
     if !swallowed_other {
-        b.age_gyr[keep] = if same_kind { 0.0 } else { default_age_gyr(kind_after) };
+        b.age_gyr[keep] = if same_kind {
+            0.0
+        } else {
+            default_age_gyr(kind_after)
+        };
     }
 }
 
@@ -1056,7 +1064,10 @@ pub(super) fn merge(b: &mut Bodies, i: usize, j: usize) -> usize {
 const ROCHE_BOUNCE_VRATIO: f64 = 200.0;
 
 pub(super) fn inside_common_roche(b: &Bodies, i: usize, j: usize) -> bool {
-    let (Some(Some(p)), Some(Some(q))) = (b.parent_cache.get(i).copied(), b.parent_cache.get(j).copied()) else {
+    let (Some(Some(p)), Some(Some(q))) = (
+        b.parent_cache.get(i).copied(),
+        b.parent_cache.get(j).copied(),
+    ) else {
         return false;
     };
     if p != q || p >= b.len() || is_host_kind(b.kind[p]) {
@@ -1213,7 +1224,12 @@ fn disruption_budget(
     if m_ejected < DEBRIS_MIN_MASS || n_fragments < 2 {
         return None;
     }
-    Some(Disruption { m_ejected, m_erode, m_disk, n_fragments })
+    Some(Disruption {
+        m_ejected,
+        m_erode,
+        m_disk,
+        n_fragments,
+    })
 }
 
 /// Orthonormal frame of the impact plane plus the sense of rotation.
@@ -1229,7 +1245,11 @@ struct ImpactPlane {
 fn impact_plane(rel_pos: (f64, f64, f64), rel_vel: (f64, f64, f64)) -> ImpactPlane {
     let (px0, py0, pz0) = rel_pos;
     let (rvx, rvy, rvz) = rel_vel;
-    let (hxv, hyv, hzv) = (py0 * rvz - pz0 * rvy, pz0 * rvx - px0 * rvz, px0 * rvy - py0 * rvx);
+    let (hxv, hyv, hzv) = (
+        py0 * rvz - pz0 * rvy,
+        pz0 * rvx - px0 * rvz,
+        px0 * rvy - py0 * rvx,
+    );
     if hxv == 0.0 && hyv == 0.0 {
         return ImpactPlane {
             e1: (1.0, 0.0, 0.0),
@@ -1241,7 +1261,11 @@ fn impact_plane(rel_pos: (f64, f64, f64), rel_vel: (f64, f64, f64)) -> ImpactPla
     let (nhx, nhy, nhz) = (hxv / hn, hyv / hn, hzv / hn);
     let ln = (nhx * nhx + nhy * nhy).sqrt();
     let e1 = (-nhy / ln, nhx / ln, 0.0);
-    let e2 = (nhy * e1.2 - nhz * e1.1, nhz * e1.0 - nhx * e1.2, nhx * e1.1 - nhy * e1.0);
+    let e2 = (
+        nhy * e1.2 - nhz * e1.1,
+        nhz * e1.0 - nhx * e1.2,
+        nhx * e1.1 - nhy * e1.0,
+    );
     ImpactPlane { e1, e2, sense: 1.0 }
 }
 
@@ -1292,7 +1316,14 @@ fn eject_debris(
     let base = b.rng.next_f64() * std::f64::consts::TAU;
     let (rx, ry, rz) = (b.x[rem], b.y[rem], b.z[rem]);
     let (rvx0, rvy0, rvz0) = (b.vx[rem], b.vy[rem], b.vz[rem]);
-    let mut recoil = Recoil { px: 0.0, py: 0.0, pz: 0.0, sx: 0.0, sy: 0.0, sz: 0.0 };
+    let mut recoil = Recoil {
+        px: 0.0,
+        py: 0.0,
+        pz: 0.0,
+        sx: 0.0,
+        sy: 0.0,
+        sz: 0.0,
+    };
     for (k, &mk) in ms.iter().enumerate() {
         // Disk fragments inherit the survivor's orbital frame; ejecta get
         // a radial kick scaled by `v_esc`. `disk_share` sets the fraction

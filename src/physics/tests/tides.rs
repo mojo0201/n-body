@@ -12,12 +12,12 @@
 //!   * Misc:     DwarfPlanet is *not* acted on (loop filters on Planet);
 //!               two-planet independence; unrelated bodies untouched.
 
+use super::shared::*;
 use crate::physics::tides::{
-    corotation_spin, despin_time_gyr, lock_despun_planets, tidal_dissipation, TIDAL_BOOST,
-    TIDAL_K2_STAR, TIDAL_Q_STAR,
+    TIDAL_BOOST, TIDAL_K2_STAR, TIDAL_Q_STAR, corotation_spin, despin_time_gyr,
+    lock_despun_planets, tidal_dissipation,
 };
 use crate::physics::*;
-use super::shared::*;
 
 // ─────────────────────────────────────────────────────────────────────────
 // Helpers
@@ -70,7 +70,6 @@ fn synchronous_spin(b: &Bodies, host: usize, child: usize) -> f64 {
     };
     k * b.m[child] * b.r[child] * b.r[child] * n
 }
-
 
 /// Generic host-of-arbitrary-kind with a planet on a circular orbit.
 ///
@@ -867,6 +866,8 @@ fn lock_despun_planets_respects_an_existing_spin() {
 
     lock_despun_planets(&mut b);
 
-    assert_eq!(b.spin[planet], 12.0, "an explicit spin must not be overwritten");
+    assert_eq!(
+        b.spin[planet], 12.0,
+        "an explicit spin must not be overwritten"
+    );
 }
-

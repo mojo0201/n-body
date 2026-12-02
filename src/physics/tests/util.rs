@@ -888,7 +888,11 @@ fn x_luminosity_mass_law() {
     // Piecewise main-sequence relation (see `star_luminosity`): M^4 up to
     // 2 M☉, 1.4·M^3.5 up to 55 M☉, then linear. 10 M☉ → 1.4·10^3.5 = 4427.
     let l10 = star_luminosity(BodyKind::Star, 10.0 * M_SUN_ME);
-    assert!((l10 / (1.4 * 3162.28) - 1.0).abs() < 0.01, "10 M☉ L = {}", l10);
+    assert!(
+        (l10 / (1.4 * 3162.28) - 1.0).abs() < 0.01,
+        "10 M☉ L = {}",
+        l10
+    );
     // The four branches are independent fits, so each join agrees only to a
     // few percent (and the 2 M☉ one steps *down* by 1 %); what must hold is
     // that the steps are small and that each branch grows with mass.
@@ -912,7 +916,11 @@ fn x_luminosity_mass_law() {
     }
     // Low-mass end: below 0.43 M☉ the relation flattens to 0.23·M^2.3.
     let l01 = star_luminosity(BodyKind::Star, 0.1 * M_SUN_ME);
-    assert!((l01 / (0.23 * 0.1f64.powf(2.3)) - 1.0).abs() < 1e-9, "0.1 M☉ L = {}", l01);
+    assert!(
+        (l01 / (0.23 * 0.1f64.powf(2.3)) - 1.0).abs() < 1e-9,
+        "0.1 M☉ L = {}",
+        l01
+    );
     assert_eq!(star_luminosity(BodyKind::Planet, 1.0), 0.0);
 }
 
@@ -1183,12 +1191,13 @@ fn z_log_ring_buffer_wraps() {
         b.log(EventKind::User, format!("e{}", k), 0.0, 0.0);
     }
     assert_eq!(b.events.len(), EVENT_LOG_MAX);
-    assert!(b
-        .events
-        .back()
-        .unwrap()
-        .text
-        .contains(&format!("{}", EVENT_LOG_MAX + 49)));
+    assert!(
+        b.events
+            .back()
+            .unwrap()
+            .text
+            .contains(&format!("{}", EVENT_LOG_MAX + 49))
+    );
 }
 
 #[test]
@@ -1386,4 +1395,3 @@ fn x_spawned_ages_follow_the_field_distribution() {
     assert!(ages[0] < 1.0, "no young tail: min {}", ages[0]);
     assert!(*ages.last().unwrap() <= AGE_UNIVERSE_GYR + 1e-9);
 }
-

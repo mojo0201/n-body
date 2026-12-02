@@ -20,9 +20,9 @@
 //! so the internal integrator (`step_grain`, `accel`, `emit_dir`) stays
 //! private and the tests exercise only the public surface.
 
-use crate::physics::dust::{grind_belts, BELT_GRIND_MIN_M, SEQUENTIAL_GRAIN_THRESHOLD};
-use crate::physics::*;
 use super::shared::*;
+use crate::physics::dust::{BELT_GRIND_MIN_M, SEQUENTIAL_GRAIN_THRESHOLD, grind_belts};
+use crate::physics::*;
 
 // ===========================================================================
 // Fixtures
@@ -178,10 +178,11 @@ fn dust_field_survives_advance() {
         advance(&mut b, DT);
     }
     let f = &b.dust_fields[0];
-    assert!(f
-        .grains
-        .iter()
-        .all(|g| g.x.is_finite() && g.y.is_finite() && g.mass > 0.0));
+    assert!(
+        f.grains
+            .iter()
+            .all(|g| g.x.is_finite() && g.y.is_finite() && g.mass > 0.0)
+    );
 }
 
 /// `init_fields(…, None)` uses a single default range covering all bodies.
@@ -515,7 +516,18 @@ fn deposit_skips_when_fields_empty() {
 #[test]
 fn deposit_with_direction_offsets_along_tail() {
     let mut b = deposit_rig(500.0);
-    deposit(&mut b, 100.0, 0.0, 0.0, 0.0, 10.0, 0.0, 1.0, Some((1.0, 0.0, 0.0)), 0.0);
+    deposit(
+        &mut b,
+        100.0,
+        0.0,
+        0.0,
+        0.0,
+        10.0,
+        0.0,
+        1.0,
+        Some((1.0, 0.0, 0.0)),
+        0.0,
+    );
     let grains = &b.dust_fields[0].grains;
     assert_eq!(grains.len(), DUST_EMIT_GRAINS);
     let mut xs: Vec<f64> = grains.iter().map(|g| g.x).collect();
@@ -701,7 +713,18 @@ fn infinite_ttl_never_expires() {
 #[test]
 fn comet_dust_gets_finite_lifetime() {
     let mut b = deposit_rig(500.0);
-    deposit(&mut b, 100.0, 0.0, 0.0, 0.0, 10.0, 0.0, 1.0, Some((1.0, 0.0, 0.0)), 0.0);
+    deposit(
+        &mut b,
+        100.0,
+        0.0,
+        0.0,
+        0.0,
+        10.0,
+        0.0,
+        1.0,
+        Some((1.0, 0.0, 0.0)),
+        0.0,
+    );
     let grains = &b.dust_fields[0].grains;
     assert_eq!(grains.len(), DUST_EMIT_GRAINS);
     let (lo, hi) = (0.5 * COMET_DUST_LIFE_TU, 1.5 * COMET_DUST_LIFE_TU);
@@ -740,9 +763,31 @@ fn comet_dust_stops_at_field_cap() {
     b.dust_fields[0]
         .grains
         .resize(DUST_COMET_FIELD_CAP - DUST_EMIT_GRAINS, filler_grain());
-    deposit(&mut b, 100.0, 0.0, 0.0, 0.0, 10.0, 0.0, 1.0, Some((1.0, 0.0, 0.0)), 0.0);
+    deposit(
+        &mut b,
+        100.0,
+        0.0,
+        0.0,
+        0.0,
+        10.0,
+        0.0,
+        1.0,
+        Some((1.0, 0.0, 0.0)),
+        0.0,
+    );
     assert_eq!(b.dust_fields[0].grains.len(), DUST_COMET_FIELD_CAP);
-    deposit(&mut b, 100.0, 0.0, 0.0, 0.0, 10.0, 0.0, 1.0, Some((1.0, 0.0, 0.0)), 0.0);
+    deposit(
+        &mut b,
+        100.0,
+        0.0,
+        0.0,
+        0.0,
+        10.0,
+        0.0,
+        1.0,
+        Some((1.0, 0.0, 0.0)),
+        0.0,
+    );
     assert_eq!(
         b.dust_fields[0].grains.len(),
         DUST_COMET_FIELD_CAP,
@@ -775,13 +820,19 @@ fn collision_dust_ignores_comet_cap() {
 fn copy_from_reuses_dust_grain_allocation() {
     let mut src = deposit_rig(500.0);
     deposit(&mut src, 100.0, 0.0, 0.0, 0.0, 10.0, 0.0, 1.0, None, 0.0);
-    assert!(!src.dust_fields[0].grains.is_empty(), "fixture has no grains");
+    assert!(
+        !src.dust_fields[0].grains.is_empty(),
+        "fixture has no grains"
+    );
 
     let mut dst = Bodies::with_capacity(4);
     dst.copy_from(&src); // first copy: dst has no field to reuse yet
     let ptr = dst.dust_fields[0].grains.as_ptr();
     let cap = dst.dust_fields[0].grains.capacity();
-    assert_eq!(dst.dust_fields[0].grains.len(), src.dust_fields[0].grains.len());
+    assert_eq!(
+        dst.dust_fields[0].grains.len(),
+        src.dust_fields[0].grains.len()
+    );
 
     src.dust_fields[0].version += 1;
     dst.copy_from(&src); // second copy: must refill the same allocation
@@ -790,7 +841,14 @@ fn copy_from_reuses_dust_grain_allocation() {
         ptr,
         "grain storage was reallocated"
     );
-    assert_eq!(dst.dust_fields[0].grains.capacity(), cap, "grain capacity changed");
+    assert_eq!(
+        dst.dust_fields[0].grains.capacity(),
+        cap,
+        "grain capacity changed"
+    );
     assert_eq!(dst.dust_fields[0].version, src.dust_fields[0].version);
-    assert_eq!(dst.dust_fields[0].grains.len(), src.dust_fields[0].grains.len());
+    assert_eq!(
+        dst.dust_fields[0].grains.len(),
+        src.dust_fields[0].grains.len()
+    );
 }

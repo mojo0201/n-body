@@ -1,11 +1,10 @@
 //! Split out of the former single-file `ui.rs`; see `mod.rs`.
 
-
 use egui::{Align2, Color32, FontId, RichText};
 
+use super::*;
 use crate::physics::{self as ph, Bodies, EventKind};
 use crate::theme::theme;
-use super::*;
 
 /// Map an event kind to a text color: merges are white-ish blue, impacts
 /// orange, tidal purple, escapes gray, user edits green.
@@ -102,8 +101,14 @@ pub(super) fn event_filter_chips(ui: &mut egui::Ui, st: &mut UiState, counts: &[
         for (k, (kind, name)) in EVENT_KINDS.iter().enumerate() {
             let bit = event_bit(*kind);
             let on = st.event_mask & bit != 0;
-            let colour = if on { event_color(*kind) } else { theme().colors.dim() };
-            let label = RichText::new(format!("{} {}", name, counts[k])).small().color(colour);
+            let colour = if on {
+                event_color(*kind)
+            } else {
+                theme().colors.dim()
+            };
+            let label = RichText::new(format!("{} {}", name, counts[k]))
+                .small()
+                .color(colour);
             if ui.selectable_label(on, label).clicked() {
                 st.event_mask ^= bit;
             }
@@ -115,7 +120,11 @@ pub(super) fn event_filter_chips(ui: &mut egui::Ui, st: &mut UiState, counts: &[
 /// range and a hover read-out.
 pub(super) fn draw_event_timeline(ui: &mut egui::Ui, b: &Bodies, mask: u16, si: bool) {
     const BINS: usize = EVENT_TIMELINE_BINS;
-    let t0 = b.events.iter().map(|e| e.time).fold(f64::INFINITY, f64::min);
+    let t0 = b
+        .events
+        .iter()
+        .map(|e| e.time)
+        .fold(f64::INFINITY, f64::min);
     let t1 = b.time.max(t0 + 1e-9);
     let span = (t1 - t0).max(1e-9);
     let mut bins = [[0u32; 9]; BINS];
@@ -126,7 +135,12 @@ pub(super) fn draw_event_timeline(ui: &mut egui::Ui, b: &Bodies, mask: u16, si: 
             bins[bi][k] += 1;
         }
     }
-    let peak = bins.iter().map(|c| c.iter().sum::<u32>()).max().unwrap_or(1).max(1);
+    let peak = bins
+        .iter()
+        .map(|c| c.iter().sum::<u32>())
+        .max()
+        .unwrap_or(1)
+        .max(1);
     let (rect, painter, resp) = plot_rect(ui, 90.0);
     draw_axes(rect, &painter);
     let bw = rect.width() / BINS as f32;
@@ -197,11 +211,18 @@ pub(super) fn events_table(
     act: &mut Actions,
 ) {
     let prim = ph::primary_index(b);
-    let shown = b.events.iter().filter(|e| mask & event_bit(e.kind) != 0).count();
+    let shown = b
+        .events
+        .iter()
+        .filter(|e| mask & event_bit(e.kind) != 0)
+        .count();
     ui.label(
-        RichText::new(format!("{} shown, newest first (last {})", shown, EVENT_TABLE_ROWS))
-            .small()
-            .color(theme().colors.dim()),
+        RichText::new(format!(
+            "{} shown, newest first (last {})",
+            shown, EVENT_TABLE_ROWS
+        ))
+        .small()
+        .color(theme().colors.dim()),
     );
     egui::ScrollArea::both()
         .max_height(max_height)
@@ -240,9 +261,16 @@ pub(super) fn event_row(
     act: &mut Actions,
 ) {
     let col = event_color(e.kind);
-    let name = event_kind_index(e.kind).map(|k| EVENT_KINDS[k].1).unwrap_or("?");
+    let name = event_kind_index(e.kind)
+        .map(|k| EVENT_KINDS[k].1)
+        .unwrap_or("?");
     let dim = theme().colors.dim();
-    ui.label(RichText::new(fmt_time(e.time, si)).monospace().small().color(dim));
+    ui.label(
+        RichText::new(fmt_time(e.time, si))
+            .monospace()
+            .small()
+            .color(dim),
+    );
     ui.label(
         RichText::new(fmt_time((b.time - e.time).max(0.0), si))
             .monospace()
@@ -251,7 +279,9 @@ pub(super) fn event_row(
     );
     ui.label(RichText::new(name).small().color(col));
     let resp = ui
-        .add(egui::Label::new(RichText::new(&e.text).small().color(col)).sense(egui::Sense::click()))
+        .add(
+            egui::Label::new(RichText::new(&e.text).small().color(col)).sense(egui::Sense::click()),
+        )
         .on_hover_text("click to centre the view here");
     if resp.clicked() {
         act.center_on = Some([e.x, e.y]);
@@ -266,4 +296,3 @@ pub(super) fn event_row(
 // ---------------------------------------------------------------------------
 // Selected body
 // ---------------------------------------------------------------------------
-

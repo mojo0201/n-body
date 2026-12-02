@@ -381,7 +381,11 @@ impl DustField {
                 let ang = sample_normal(rng, 0.0, spread * 0.5);
                 let (sa, ca) = ang.sin_cos();
                 let (kx, ky, kz) = {
-                    let (cx, cy, cz) = (uy * vz_hat - uz * vy_hat, uz * vx_hat - ux * vz_hat, ux * vy_hat - uy * vx_hat);
+                    let (cx, cy, cz) = (
+                        uy * vz_hat - uz * vy_hat,
+                        uz * vx_hat - ux * vz_hat,
+                        ux * vy_hat - uy * vx_hat,
+                    );
                     let cn = (cx * cx + cy * cy + cz * cz).sqrt();
                     if uz == 0.0 && vz_hat == 0.0 || cn < 1e-9 {
                         (0.0, 0.0, 1.0)
@@ -404,7 +408,11 @@ impl DustField {
             } else {
                 // Isotropic in the orbital plane (collisions); the vertical
                 // velocity is inherited from the source.
-                (sample_normal(rng, 0.0, kick), sample_normal(rng, 0.0, kick), 0.0)
+                (
+                    sample_normal(rng, 0.0, kick),
+                    sample_normal(rng, 0.0, kick),
+                    0.0,
+                )
             };
 
             // Offset the initial position along the tail direction.
@@ -414,7 +422,11 @@ impl DustField {
             // leading edge pointy instead of squared-off.
             let (px, py, pz) = if let Some((ux, uy, uz)) = dir {
                 let spread_dist = rng.next_f64() * 0.05;
-                (p.0 + ux * spread_dist, p.1 + uy * spread_dist, p.2 + uz * spread_dist)
+                (
+                    p.0 + ux * spread_dist,
+                    p.1 + uy * spread_dist,
+                    p.2 + uz * spread_dist,
+                )
             } else {
                 (p.0, p.1, p.2)
             };
@@ -439,7 +451,13 @@ impl DustField {
         n
     }
 
-    fn emit(&mut self, p: (f64, f64, f64, f64, f64, f64), mass: f64, kick: f64, rng: &mut XorShift) -> usize {
+    fn emit(
+        &mut self,
+        p: (f64, f64, f64, f64, f64, f64),
+        mass: f64,
+        kick: f64,
+        rng: &mut XorShift,
+    ) -> usize {
         self.emit_dir(p, mass, kick, None, rng)
     }
 }
@@ -495,7 +513,11 @@ fn elements(b: &Bodies, i: usize, p: usize) -> Option<(f64, f64, f64, f64, f64)>
         return None;
     }
     let ecc = norm3(ex, ey, ez).min(0.95);
-    let (hx, hy, hz) = (dy * dvz - dz * dvy, dz * dvx - dx * dvz, dx * dvy - dy * dvx);
+    let (hx, hy, hz) = (
+        dy * dvz - dz * dvy,
+        dz * dvx - dx * dvz,
+        dx * dvy - dy * dvx,
+    );
     let hn = (hx * hx + hy * hy + hz * hz).sqrt();
     // Planar orbits (h along ±z) keep the original 2D periapsis angle.
     if hx == 0.0 && hy == 0.0 || hn == 0.0 {
@@ -628,17 +650,30 @@ pub fn evolve_begin(b: &Bodies, dt: f64) -> Option<DustPass> {
     if !b.stats.steps.is_multiple_of(interval) {
         return None;
     }
-    Some(DustPass { dt_field: dt * interval as f64, next: 0, ns: 0 })
+    Some(DustPass {
+        dt_field: dt * interval as f64,
+        next: 0,
+        ns: 0,
+    })
 }
 
 /// Advance fields until done (true) or `keep_going` says stop between fields
 /// (false; call again to resume). The result is identical to advancing all
 /// fields in one go: same order, same RNG stream.
-pub fn evolve_run(b: &mut Bodies, pass: &mut DustPass, mut keep_going: impl FnMut() -> bool) -> bool {
+pub fn evolve_run(
+    b: &mut Bodies,
+    pass: &mut DustPass,
+    mut keep_going: impl FnMut() -> bool,
+) -> bool {
     while pass.next < b.dust_fields.len() {
         let t0 = std::time::Instant::now();
         let i = pass.next;
-        let placeholder = DustField { primary: 0, extent_gm: 0.0, grains: Vec::new(), version: 0 };
+        let placeholder = DustField {
+            primary: 0,
+            extent_gm: 0.0,
+            grains: Vec::new(),
+            version: 0,
+        };
         let mut f = std::mem::replace(&mut b.dust_fields[i], placeholder);
         let mut rng = std::mem::replace(&mut b.rng, XorShift::new(1));
         f.step(b, pass.dt_field);

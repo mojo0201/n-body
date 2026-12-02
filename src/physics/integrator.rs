@@ -313,215 +313,215 @@ pub(super) struct BlockJob {
 
 impl BlockJob {
     pub(super) fn begin(b: &mut Bodies, dt: f64, kmax: u8) -> BlockJob {
-    let ticks = 1u32 << kmax;
-    let dtf = dt / ticks as f64;
-    // Momentum at the start of the block. The full-force path removes the
-    // net acceleration (see `compute_accel`). A block updates only some
-    // bodies per sub-tick, so the same fix is done once at the block end.
-    let (p0x, p0y, p0z, _) = total_momentum(&*b);
-    // Precomputed sub-tick sizes: rung_dt[r] = dt / 2^r. One division per
-    // rung per block, replacing two per active body per tick.
-    let rung_dt: Vec<f64> = (0..=(kmax as usize))
-        .map(|r| dt / (1u64 << r) as f64)
-        .collect();
+        let ticks = 1u32 << kmax;
+        let dtf = dt / ticks as f64;
+        // Momentum at the start of the block. The full-force path removes the
+        // net acceleration (see `compute_accel`). A block updates only some
+        // bodies per sub-tick, so the same fix is done once at the block end.
+        let (p0x, p0y, p0z, _) = total_momentum(&*b);
+        // Precomputed sub-tick sizes: rung_dt[r] = dt / 2^r. One division per
+        // rung per block, replacing two per active body per tick.
+        let rung_dt: Vec<f64> = (0..=(kmax as usize))
+            .map(|r| dt / (1u64 << r) as f64)
+            .collect();
 
-    // First half-kick of the block, at each body's assigned rung size.
-    let n0 = b.len();
-    for i in 0..n0 {
-        let h = rung_dt[b.rung[i].min(kmax) as usize];
-        b.vx[i] += 0.5 * b.ax[i] * h;
-        b.vy[i] += 0.5 * b.ay[i] * h;
-        b.vz[i] += 0.5 * b.az[i] * h;
-    }
+        // First half-kick of the block, at each body's assigned rung size.
+        let n0 = b.len();
+        for i in 0..n0 {
+            let h = rung_dt[b.rung[i].min(kmax) as usize];
+            b.vx[i] += 0.5 * b.ax[i] * h;
+            b.vy[i] += 0.5 * b.ay[i] * h;
+            b.vz[i] += 0.5 * b.az[i] * h;
+        }
 
-    // Build the BH tree once for the whole block. See the doc comment above
-    // for why reuse is safe and when it gets rebuilt.
-    let tree = if b.len() >= BH_THRESHOLD {
-        Some(Tree::build(&*b))
-    } else {
-        None
-    };
-    let tree_len = b.len();
+        // Build the BH tree once for the whole block. See the doc comment above
+        // for why reuse is safe and when it gets rebuilt.
+        let tree = if b.len() >= BH_THRESHOLD {
+            Some(Tree::build(&*b))
+        } else {
+            None
+        };
+        let tree_len = b.len();
 
-    // Per-rung index lists and the sorted `hot` set (rung >= 1). Both are
-    // rebuilt whenever the body set changes.
-    let mut by_rung: Vec<Vec<u32>> = (0..=(kmax as usize)).map(|_| Vec::new()).collect();
-    let mut bucket_pos: Vec<u32> = Vec::with_capacity(b.len());
-    let mut hot: Vec<usize> = Vec::new();
-    rebuild_rung_lists(&*b, kmax, &mut by_rung, &mut bucket_pos, &mut hot);
+        // Per-rung index lists and the sorted `hot` set (rung >= 1). Both are
+        // rebuilt whenever the body set changes.
+        let mut by_rung: Vec<Vec<u32>> = (0..=(kmax as usize)).map(|_| Vec::new()).collect();
+        let mut bucket_pos: Vec<u32> = Vec::with_capacity(b.len());
+        let mut hot: Vec<usize> = Vec::new();
+        rebuild_rung_lists(&*b, kmax, &mut by_rung, &mut bucket_pos, &mut hot);
 
-    // Sized for the worst case: every body active, plus up to
-    // FRAG_COUNT_MAX spawned during this block. Reallocs if a bigger
-    // disruption lands, but a quiet block never grows.
-    let active: Vec<u32> = Vec::with_capacity(b.len() + FRAG_COUNT_MAX);
-    // Set when the final sub-tick's collision pass changed the body set: the
-    // accelerations from that tick's force evaluation are then stale.
+        // Sized for the worst case: every body active, plus up to
+        // FRAG_COUNT_MAX spawned during this block. Reallocs if a bigger
+        // disruption lands, but a quiet block never grows.
+        let active: Vec<u32> = Vec::with_capacity(b.len() + FRAG_COUNT_MAX);
+        // Set when the final sub-tick's collision pass changed the body set: the
+        // accelerations from that tick's force evaluation are then stale.
 
-    BlockJob {
-        dt,
-        kmax,
-        ticks,
-        dtf,
-        tick: 0,
-        p0: (p0x, p0y, p0z),
-        rung_dt,
-        tree,
-        tree_len,
-        by_rung,
-        bucket_pos,
-        hot,
-        active,
-        cold_scan: ColdScan::default(),
-        stale_accel: false,
-    }
+        BlockJob {
+            dt,
+            kmax,
+            ticks,
+            dtf,
+            tick: 0,
+            p0: (p0x, p0y, p0z),
+            rung_dt,
+            tree,
+            tree_len,
+            by_rung,
+            bucket_pos,
+            hot,
+            active,
+            cold_scan: ColdScan::default(),
+            stale_accel: false,
+        }
     }
 
     /// Run sub-ticks until the block is done (returns true) or `keep_going`
     /// returns false after a tick (returns false; call again to resume).
     pub(super) fn run(&mut self, b: &mut Bodies, mut keep_going: impl FnMut() -> bool) -> bool {
-    let (dt, kmax, ticks, dtf) = (self.dt, self.kmax, self.ticks, self.dtf);
-    let rung_dt = std::mem::take(&mut self.rung_dt);
-    let mut tree = self.tree.take();
-    let mut tree_len = self.tree_len;
-    let mut by_rung = std::mem::take(&mut self.by_rung);
-    let mut bucket_pos = std::mem::take(&mut self.bucket_pos);
-    let mut hot = std::mem::take(&mut self.hot);
-    let mut active = std::mem::take(&mut self.active);
-    let mut cold_scan = std::mem::take(&mut self.cold_scan);
-    let mut stale_accel = self.stale_accel;
-    for tick in (self.tick + 1)..=ticks {
-        // Drift everyone by the sub-tick dtf, snapshotting the old position
-        // for the swept collision test in the same pass.
-        let n = b.len();
-        for i in 0..n {
-            b._px[i] = b.x[i];
-            b._py[i] = b.y[i];
-            b._pz[i] = b.z[i];
-            b.x[i] += b.vx[i] * dtf;
-            b.y[i] += b.vy[i] * dtf;
-            b.z[i] += b.vz[i] * dtf;
-        }
+        let (dt, kmax, ticks, dtf) = (self.dt, self.kmax, self.ticks, self.dtf);
+        let rung_dt = std::mem::take(&mut self.rung_dt);
+        let mut tree = self.tree.take();
+        let mut tree_len = self.tree_len;
+        let mut by_rung = std::mem::take(&mut self.by_rung);
+        let mut bucket_pos = std::mem::take(&mut self.bucket_pos);
+        let mut hot = std::mem::take(&mut self.hot);
+        let mut active = std::mem::take(&mut self.active);
+        let mut cold_scan = std::mem::take(&mut self.cold_scan);
+        let mut stale_accel = self.stale_accel;
+        for tick in (self.tick + 1)..=ticks {
+            // Drift everyone by the sub-tick dtf, snapshotting the old position
+            // for the swept collision test in the same pass.
+            let n = b.len();
+            for i in 0..n {
+                b._px[i] = b.x[i];
+                b._py[i] = b.y[i];
+                b._pz[i] = b.z[i];
+                b.x[i] += b.vx[i] * dtf;
+                b.y[i] += b.vy[i] * dtf;
+                b.z[i] += b.vz[i] * dtf;
+            }
 
-        // The body count changes when a previous sub-tick's `collision_pass`
-        // compacted `b`, or when the user edited the system while this step was
-        // paused. Either remaps every index, so rebuild the tree and the rung
-        // lists before the active set is taken from them.
-        if b.len() != tree_len {
-            tree = if b.len() >= BH_THRESHOLD {
-                Some(Tree::build(&*b))
-            } else {
-                None
-            };
-            tree_len = b.len();
-            rebuild_rung_lists(&*b, kmax, &mut by_rung, &mut bucket_pos, &mut hot);
-        }
+            // The body count changes when a previous sub-tick's `collision_pass`
+            // compacted `b`, or when the user edited the system while this step was
+            // paused. Either remaps every index, so rebuild the tree and the rung
+            // lists before the active set is taken from them.
+            if b.len() != tree_len {
+                tree = if b.len() >= BH_THRESHOLD {
+                    Some(Tree::build(&*b))
+                } else {
+                    None
+                };
+                tree_len = b.len();
+                rebuild_rung_lists(&*b, kmax, &mut by_rung, &mut bucket_pos, &mut hot);
+            }
 
-        // Active set for this sub-tick: bodies whose rung r has
-        // `trailing_zeros(tick) >= kmax - r`, i.e. the union of the cached
-        // buckets for rungs r >= r_min.
-        let tz = tick.trailing_zeros() as usize;
-        let r_min = (kmax as usize).saturating_sub(tz);
-        active.clear();
-        for list in by_rung.iter().take(kmax as usize + 1).skip(r_min) {
-            active.extend_from_slice(list);
-        }
+            // Active set for this sub-tick: bodies whose rung r has
+            // `trailing_zeros(tick) >= kmax - r`, i.e. the union of the cached
+            // buckets for rungs r >= r_min.
+            let tz = tick.trailing_zeros() as usize;
+            let r_min = (kmax as usize).saturating_sub(tz);
+            active.clear();
+            for list in by_rung.iter().take(kmax as usize + 1).skip(r_min) {
+                active.extend_from_slice(list);
+            }
 
-        // Force evaluation for the active subset only. Cold bodies are
-        // handled by the tree's node COMs, which are still valid.
-        eval_forces_with(b, &active, tree.as_ref());
-        if needs_pn(b) {
-            add_pn_corrections(b, Some(&active));
-        }
+            // Force evaluation for the active subset only. Cold bodies are
+            // handled by the tree's node COMs, which are still valid.
+            eval_forces_with(b, &active, tree.as_ref());
+            if needs_pn(b) {
+                add_pn_corrections(b, Some(&active));
+            }
 
-        // Second half-kick (with old rung), re-evaluate this body's dtl,
-        // promote its rung if it now needs a finer step, then apply the
-        // second half-kick with the (possibly different) new rung.
-        for &iu in &active {
-            let i = iu as usize;
-            let r = b.rung[i].min(kmax);
-            let h = rung_dt[r as usize];
-            b.vx[i] += 0.5 * b.ax[i] * h;
-            b.vy[i] += 0.5 * b.ay[i] * h;
-            b.vz[i] += 0.5 * b.az[i] * h;
+            // Second half-kick (with old rung), re-evaluate this body's dtl,
+            // promote its rung if it now needs a finer step, then apply the
+            // second half-kick with the (possibly different) new rung.
+            for &iu in &active {
+                let i = iu as usize;
+                let r = b.rung[i].min(kmax);
+                let h = rung_dt[r as usize];
+                b.vx[i] += 0.5 * b.ax[i] * h;
+                b.vy[i] += 0.5 * b.ay[i] * h;
+                b.vz[i] += 0.5 * b.az[i] * h;
 
-            if tick < ticks {
-                let k = next_rung(b.dtl[i], dt, r, kmax, tz);
-                let (old_r, new_r) = (r as usize, k as usize);
-                if new_r != old_r {
-                    move_rung(iu, old_r, new_r, &mut by_rung, &mut bucket_pos);
-                    track_hot(&mut hot, i, old_r, new_r);
+                if tick < ticks {
+                    let k = next_rung(b.dtl[i], dt, r, kmax, tz);
+                    let (old_r, new_r) = (r as usize, k as usize);
+                    if new_r != old_r {
+                        move_rung(iu, old_r, new_r, &mut by_rung, &mut bucket_pos);
+                        track_hot(&mut hot, i, old_r, new_r);
+                    }
+                    b.rung[i] = k;
+                    let h2 = rung_dt[k as usize];
+                    b.vx[i] += 0.5 * b.ax[i] * h2;
+                    b.vy[i] += 0.5 * b.ay[i] * h2;
+                    b.vz[i] += 0.5 * b.az[i] * h2;
                 }
-                b.rung[i] = k;
-                let h2 = rung_dt[k as usize];
-                b.vx[i] += 0.5 * b.ax[i] * h2;
-                b.vy[i] += 0.5 * b.ay[i] * h2;
-                b.vz[i] += 0.5 * b.az[i] * h2;
+            }
+
+            // Collision resolution and energy bookkeeping. Any change to the
+            // body set (length or any collision statistic) means the cached tree
+            // and rung lists must be rebuilt on the next sub-tick. When `hot`
+            // is empty the collision pass is skipped entirely, so the stats
+            // cannot change — that is why the snapshot lives inside the guard.
+            let mut needs_rebuild = b.len() != tree_len;
+            if !hot.is_empty() {
+                let stats_before = (
+                    b.stats.merges,
+                    b.stats.impacts,
+                    b.stats.tidal,
+                    b.stats.coalesces,
+                    b.stats.bounces,
+                );
+                collision_pass_scratch(b, dtf, Some(&hot), &mut cold_scan);
+                settle_energy(b);
+                let stats_after = (
+                    b.stats.merges,
+                    b.stats.impacts,
+                    b.stats.tidal,
+                    b.stats.coalesces,
+                    b.stats.bounces,
+                );
+                needs_rebuild = needs_rebuild || stats_before != stats_after;
+            }
+            stale_accel = needs_rebuild;
+            if needs_rebuild {
+                tree = if b.len() >= BH_THRESHOLD {
+                    Some(Tree::build(&*b))
+                } else {
+                    None
+                };
+                tree_len = b.len();
+                rebuild_rung_lists(&*b, kmax, &mut by_rung, &mut bucket_pos, &mut hot);
+            }
+
+            b.time += dtf;
+            self.tick = tick;
+            if tick < ticks && !keep_going() {
+                self.rung_dt = rung_dt;
+                self.tree = tree;
+                self.tree_len = tree_len;
+                self.by_rung = by_rung;
+                self.bucket_pos = bucket_pos;
+                self.hot = hot;
+                self.active = active;
+                self.cold_scan = cold_scan;
+                self.stale_accel = stale_accel;
+                return false;
             }
         }
-
-        // Collision resolution and energy bookkeeping. Any change to the
-        // body set (length or any collision statistic) means the cached tree
-        // and rung lists must be rebuilt on the next sub-tick. When `hot`
-        // is empty the collision pass is skipped entirely, so the stats
-        // cannot change — that is why the snapshot lives inside the guard.
-        let mut needs_rebuild = b.len() != tree_len;
-        if !hot.is_empty() {
-            let stats_before = (
-                b.stats.merges,
-                b.stats.impacts,
-                b.stats.tidal,
-                b.stats.coalesces,
-                b.stats.bounces,
-            );
-            collision_pass_scratch(b, dtf, Some(&hot), &mut cold_scan);
-            settle_energy(b);
-            let stats_after = (
-                b.stats.merges,
-                b.stats.impacts,
-                b.stats.tidal,
-                b.stats.coalesces,
-                b.stats.bounces,
-            );
-            needs_rebuild = needs_rebuild || stats_before != stats_after;
+        // Refresh accelerations for the next block's opening half-kick if the last
+        // collision pass reshuffled the bodies.
+        if stale_accel {
+            compute_accel(b);
         }
-        stale_accel = needs_rebuild;
-        if needs_rebuild {
-            tree = if b.len() >= BH_THRESHOLD {
-                Some(Tree::build(&*b))
-            } else {
-                None
-            };
-            tree_len = b.len();
-            rebuild_rung_lists(&*b, kmax, &mut by_rung, &mut bucket_pos, &mut hot);
-        }
+        remove_momentum_drift(b, self.p0);
 
-        b.time += dtf;
-        self.tick = tick;
-        if tick < ticks && !keep_going() {
-            self.rung_dt = rung_dt;
-            self.tree = tree;
-            self.tree_len = tree_len;
-            self.by_rung = by_rung;
-            self.bucket_pos = bucket_pos;
-            self.hot = hot;
-            self.active = active;
-            self.cold_scan = cold_scan;
-            self.stale_accel = stale_accel;
-            return false;
-        }
-    }
-    // Refresh accelerations for the next block's opening half-kick if the last
-    // collision pass reshuffled the bodies.
-    if stale_accel {
-        compute_accel(b);
-    }
-    remove_momentum_drift(b, self.p0);
-
-    // Flashes are cosmetic. One O(F) retain at block end gives the same
-    // survivor set as per-sub-tick aging would, because age is linear in
-    // time and nothing in the block reads flashes.
-    age_flashes(b);
-    true
+        // Flashes are cosmetic. One O(F) retain at block end gives the same
+        // survivor set as per-sub-tick aging would, because age is linear in
+        // time and nothing in the block reads flashes.
+        age_flashes(b);
+        true
     }
 }
 
@@ -577,7 +577,14 @@ pub fn advance_begin(b: &mut Bodies, dt: f64) -> Option<AdvanceJob> {
     if n < YOSHIDA_MAX_N && work <= YOSHIDA_WORK_MAX {
         let h = dt / substeps as f64;
         b.stats.last_nsub = substeps as u32;
-        Some(AdvanceJob { dt, block: None, yoshida_left: substeps, yh: h, integrated: false, dust: None })
+        Some(AdvanceJob {
+            dt,
+            block: None,
+            yoshida_left: substeps,
+            yh: h,
+            integrated: false,
+            dust: None,
+        })
     } else {
         b.stats.last_nsub = 1u32 << kmax;
         Some(AdvanceJob {
@@ -595,7 +602,11 @@ pub fn advance_begin(b: &mut Bodies, dt: f64) -> Option<AdvanceJob> {
 /// returns false the call returns `false` and can be resumed later (the
 /// caller may release and retake the lock in between). Returns `true` once
 /// the whole step, including the housekeeping, has finished.
-pub fn advance_run(job: &mut AdvanceJob, b: &mut Bodies, mut keep_going: impl FnMut() -> bool) -> bool {
+pub fn advance_run(
+    job: &mut AdvanceJob,
+    b: &mut Bodies,
+    mut keep_going: impl FnMut() -> bool,
+) -> bool {
     let dt = job.dt;
     if !job.integrated {
         while job.yoshida_left > 0 {
@@ -606,9 +617,10 @@ pub fn advance_run(job: &mut AdvanceJob, b: &mut Bodies, mut keep_going: impl Fn
             }
         }
         if let Some(block) = job.block.as_mut()
-            && !block.run(b, &mut keep_going) {
-                return false;
-            }
+            && !block.run(b, &mut keep_going)
+        {
+            return false;
+        }
         job.integrated = true;
         account_gw_loss(b, dt);
         tidal_dissipation(b, dt);

@@ -1,14 +1,16 @@
 //! Split out of the former single-file `ui.rs`; see `mod.rs`.
 
-
 use egui::{Align2, Color32, FontId, Stroke};
 
-use crate::theme::theme;
 use super::*;
+use crate::theme::theme;
 
 /// Allocate a plot rectangle of the full available width. The painter is
 /// clipped to the rectangle so drawing cannot spill into other widgets.
-pub(super) fn plot_rect(ui: &mut egui::Ui, height: f32) -> (egui::Rect, egui::Painter, egui::Response) {
+pub(super) fn plot_rect(
+    ui: &mut egui::Ui,
+    height: f32,
+) -> (egui::Rect, egui::Painter, egui::Response) {
     let (rect, resp) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), height),
         egui::Sense::hover(),
@@ -72,8 +74,18 @@ pub(super) fn plot_series<S: Timed>(
         .map(|s| get(s).filter(|v| v.is_finite()))
         .collect();
     let Some((lo, hi)) = finite_range(&vals) else {
-        let msg = if samples.is_empty() { "collecting…" } else { spec.empty };
-        painter.text(rect.center(), Align2::CENTER_CENTER, msg, FontId::monospace(10.0), theme().colors.dim());
+        let msg = if samples.is_empty() {
+            "collecting…"
+        } else {
+            spec.empty
+        };
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            msg,
+            FontId::monospace(10.0),
+            theme().colors.dim(),
+        );
         return;
     };
 
@@ -85,7 +97,13 @@ pub(super) fn plot_series<S: Timed>(
     };
     let t0 = samples.front().map(|s| s.time()).unwrap_or(0.0);
     let t1 = samples.back().map(|s| s.time()).unwrap_or(0.0);
-    let frame = PlotFrame { rect, t0, t_span: (t1 - t0).max(1e-9), y0, y1 };
+    let frame = PlotFrame {
+        rect,
+        t0,
+        t_span: (t1 - t0).max(1e-9),
+        y0,
+        y1,
+    };
 
     if spec.symmetric {
         let zy = rect.center().y;
@@ -96,7 +114,11 @@ pub(super) fn plot_series<S: Timed>(
     }
 
     let current = vals.iter().rev().flatten().next().copied().unwrap_or(0.0);
-    let line_col = if current.abs() > spec.warn_at { theme().colors.warn() } else { spec.color };
+    let line_col = if current.abs() > spec.warn_at {
+        theme().colors.warn()
+    } else {
+        spec.color
+    };
     draw_series_line(&painter, &frame, samples, &vals, line_col);
     draw_series_labels(&painter, &frame, spec, si, current, t1);
     if let Some(pos) = resp.hover_pos() {
@@ -303,4 +325,3 @@ pub(super) fn plot_ecc(ui: &mut egui::Ui, diag: &DiagHistory) {
         );
     }
 }
-

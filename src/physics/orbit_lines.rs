@@ -127,7 +127,11 @@ fn compute_orbit_ellipse(
     } else {
         (dx / r, dy / r, dz / r)
     };
-    let (hx, hy, hz) = (dy * dvz - dz * dvy, dz * dvx - dx * dvz, dx * dvy - dy * dvx);
+    let (hx, hy, hz) = (
+        dy * dvz - dz * dvy,
+        dz * dvx - dx * dvz,
+        dx * dvy - dy * dvx,
+    );
     let hn = (hx * hx + hy * hy + hz * hz).sqrt();
     let (qx, qy, qz) = if hn > 1e-30 {
         let (hx, hy, hz) = (hx / hn, hy / hn, hz / hn);
@@ -247,7 +251,11 @@ fn habitable_zone_segments(b: &Bodies, zoom: f64, segs: &mut Vec<([f32; 3], [f32
             let edge = k == 0 || k == RINGS - 1;
             let col = [60u8, 210, 90, if edge { 150 } else { 45 }];
             let pt = |a: f64| {
-                [(b.x[i] + r * a.cos()) as f32, (b.y[i] + r * a.sin()) as f32, b.z[i] as f32]
+                [
+                    (b.x[i] + r * a.cos()) as f32,
+                    (b.y[i] + r * a.sin()) as f32,
+                    b.z[i] as f32,
+                ]
             };
             let mut prev = pt(0.0);
             for s in 1..=SEGS {
@@ -355,13 +363,8 @@ fn compute_orbit_segments_inner(
         }
 
         // Use the nearest host (or the primary) as the two-body focus.
-        let (rx, ry, rz, rvx, rvy, rvz, rm) = orbit_reference_cached(
-            b,
-            hosts,
-            &ctx.partners,
-            i,
-            (sx, sy, sz, svx, svy, svz, sm),
-        );
+        let (rx, ry, rz, rvx, rvy, rvz, rm) =
+            orbit_reference_cached(b, hosts, &ctx.partners, i, (sx, sy, sz, svx, svy, svz, sm));
 
         let Some(el) = compute_orbit_ellipse(b, i, rx, ry, rz, rvx, rvy, rvz, rm, zoom) else {
             continue;

@@ -55,7 +55,10 @@ impl SimState {
     pub(super) fn on_cursor_moved(&mut self, pos: [f32; 2], vp: [f32; 2]) {
         if self.rotating {
             let mut v = self.view();
-            v.orbit_px((pos[0] - self.cursor[0]) as f64, (pos[1] - self.cursor[1]) as f64);
+            v.orbit_px(
+                (pos[0] - self.cursor[0]) as f64,
+                (pos[1] - self.cursor[1]) as f64,
+            );
             if let Some((world, screen)) = self.rot_anchor {
                 // Slide the focus so the anchor stays where it was.
                 let s = v.to_screen(world, vp);

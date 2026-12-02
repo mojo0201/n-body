@@ -19,15 +19,28 @@ fn main() {
         std::thread::sleep(std::time::Duration::from_micros(100));
     }
     let (t_min, t_max) = h.span().unwrap();
-    println!("frames {} span {:.2}..{:.2} ({:.1} MB)", h.len(), t_min, t_max, h.megabytes());
+    println!(
+        "frames {} span {:.2}..{:.2} ({:.1} MB)",
+        h.len(),
+        t_min,
+        t_max,
+        h.megabytes()
+    );
     assert!(h.megabytes() <= 9.0, "cap not respected");
     if let Some((t, x, y)) = saved {
         if t >= t_min {
             let f = h.nearest(t).unwrap();
-            println!("nearest frame to t={t:.3}: {:.3} (dt {:.3})", f.time, (f.time - t).abs());
+            println!(
+                "nearest frame to t={t:.3}: {:.3} (dt {:.3})",
+                f.time,
+                (f.time - t).abs()
+            );
             // The frame is a real, independent copy of an earlier state.
             let sx = f.state.x[1];
-            println!("body1 then ({x:.3},{y:.3}); in frame ({sx:.3},{:.3})", f.state.y[1]);
+            println!(
+                "body1 then ({x:.3},{y:.3}); in frame ({sx:.3},{:.3})",
+                f.state.y[1]
+            );
         } else {
             println!("t={t:.3} already evicted (ok with the tiny cap)");
         }

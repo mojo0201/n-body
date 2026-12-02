@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 
 use egui::{Color32, RichText};
 
-use crate::theme::theme;
 use super::*;
+use crate::theme::theme;
 
 /// Systems window: one row per spawned system. Clicking a row moves the
 /// camera to it and limits the body list to its bodies. Opens beside the
@@ -49,9 +49,16 @@ pub(super) fn systems_window(ctx: &egui::Context, st: &mut UiState, act: &mut Ac
 }
 
 /// The system count and the "show all" button.
-pub(super) fn systems_summary_row(ui: &mut egui::Ui, st: &UiState, cur: Option<usize>, pick: &mut Option<Option<usize>>) {
+pub(super) fn systems_summary_row(
+    ui: &mut egui::Ui,
+    st: &UiState,
+    cur: Option<usize>,
+    pick: &mut Option<Option<usize>>,
+) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(format!("{} systems", st.systems.len())).color(theme().colors.dim()));
+        ui.label(
+            RichText::new(format!("{} systems", st.systems.len())).color(theme().colors.dim()),
+        );
         if ui
             .add_enabled(cur.is_some(), egui::Button::new("show all"))
             .on_hover_text("remove the system filter and fit everything")
@@ -73,8 +80,14 @@ pub(super) fn systems_order(st: &UiState) -> Vec<usize> {
             SysSort::Index => x.cmp(&y),
             SysSort::Name => p.label.cmp(&q.label),
             SysSort::Bodies => p.n.cmp(&q.n),
-            SysSort::Mass => p.mass.partial_cmp(&q.mass).unwrap_or(std::cmp::Ordering::Equal),
-            SysSort::Radius => p.radius.partial_cmp(&q.radius).unwrap_or(std::cmp::Ordering::Equal),
+            SysSort::Mass => p
+                .mass
+                .partial_cmp(&q.mass)
+                .unwrap_or(std::cmp::Ordering::Equal),
+            SysSort::Radius => p
+                .radius
+                .partial_cmp(&q.radius)
+                .unwrap_or(std::cmp::Ordering::Equal),
         }
     });
     if st.sys_sort_desc {
@@ -108,7 +121,11 @@ pub(super) fn systems_grid(
             ui.end_row();
             for &k in order {
                 let s = &st.systems[k];
-                ui.label(RichText::new(format!("{}", k + 1)).monospace().color(theme().colors.dim()));
+                ui.label(
+                    RichText::new(format!("{}", k + 1))
+                        .monospace()
+                        .color(theme().colors.dim()),
+                );
                 if ui.selectable_label(cur == Some(k), &s.label).clicked() {
                     *pick = Some(Some(k));
                 }
@@ -128,8 +145,14 @@ pub(super) fn systems_header_cell(ui: &mut egui::Ui, st: &mut UiState, name: &st
         (true, false) => " ▲",
         (false, _) => "",
     };
-    let color = if active { theme().colors.accent() } else { Color32::WHITE };
-    let txt = RichText::new(format!("{}{}", name, arrow)).strong().color(color);
+    let color = if active {
+        theme().colors.accent()
+    } else {
+        Color32::WHITE
+    };
+    let txt = RichText::new(format!("{}{}", name, arrow))
+        .strong()
+        .color(color);
     if ui
         .add(egui::Label::new(txt).sense(egui::Sense::click()))
         .on_hover_text("click to sort")
@@ -162,4 +185,3 @@ pub(super) fn apply_system_pick(st: &mut UiState, act: &mut Actions, pick: Optio
     }
     st.list_time = Instant::now() - Duration::from_secs(5);
 }
-

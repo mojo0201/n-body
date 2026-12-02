@@ -197,7 +197,9 @@ where
             if b.origin[i].is_belt() || b.origin[i].is_rubble() {
                 let mut best: Option<(usize, f64)> = None;
                 for &k in hosts {
-                    let d2 = (b.x[k] - b.x[i]).powi(2) + (b.y[k] - b.y[i]).powi(2) + (b.z[k] - b.z[i]).powi(2);
+                    let d2 = (b.x[k] - b.x[i]).powi(2)
+                        + (b.y[k] - b.y[i]).powi(2)
+                        + (b.z[k] - b.z[i]).powi(2);
                     if best.is_none_or(|(_, bd)| d2 < bd) {
                         best = Some((k, d2));
                     }
@@ -535,14 +537,16 @@ fn best_moon_parent(
         if k == i || b.m[k] <= b.m[i] {
             continue;
         }
-        let dh = ((b.x[k] - b.x[h]).powi(2) + (b.y[k] - b.y[h]).powi(2) + (b.z[k] - b.z[h]).powi(2))
-            .sqrt();
+        let dh =
+            ((b.x[k] - b.x[h]).powi(2) + (b.y[k] - b.y[h]).powi(2) + (b.z[k] - b.z[h]).powi(2))
+                .sqrt();
         let rh = dh * (b.m[k] / (3.0 * b.m[h])).cbrt();
         if rh <= 0.0 {
             continue;
         }
-        let dk = ((b.x[k] - b.x[i]).powi(2) + (b.y[k] - b.y[i]).powi(2) + (b.z[k] - b.z[i]).powi(2))
-            .sqrt();
+        let dk =
+            ((b.x[k] - b.x[i]).powi(2) + (b.y[k] - b.y[i]).powi(2) + (b.z[k] - b.z[i]).powi(2))
+                .sqrt();
         let ratio = dk / rh;
         // `<=` (not `<`) so a moon spawned at exactly
         // MOON_HILL_FRAC * r_hill is classified as a moon.
@@ -581,7 +585,10 @@ pub(super) fn find_parent_cached(b: &Bodies, i: usize, ctx: &ParentContext) -> O
             continue;
         }
         // `SOFT2` keeps the weight finite when a body coincides with a host.
-        let d2 = (b.x[k] - b.x[i]).powi(2) + (b.y[k] - b.y[i]).powi(2) + (b.z[k] - b.z[i]).powi(2) + SOFT2;
+        let d2 = (b.x[k] - b.x[i]).powi(2)
+            + (b.y[k] - b.y[i]).powi(2)
+            + (b.z[k] - b.z[i]).powi(2)
+            + SOFT2;
         let w = b.m[k] / d2;
         if w > best {
             best = w;
@@ -591,9 +598,10 @@ pub(super) fn find_parent_cached(b: &Bodies, i: usize, ctx: &ParentContext) -> O
     // Well outside a bound host pair, the pair acts as one parent: report
     // the heavier star so a circumbinary disk agrees on one host.
     if let Some(h0) = host
-        && let Some(bc) = circumbinary_frame_cached(b, &ctx.partners, h0, i) {
-            host = Some(bc.lead);
-        }
+        && let Some(bc) = circumbinary_frame_cached(b, &ctx.partners, h0, i)
+    {
+        host = Some(bc.lead);
+    }
     let mut parent = host;
     if let Some(h) = host {
         // Moon candidates are scanned via the spatial index when one is
@@ -651,7 +659,10 @@ pub fn find_parent(b: &Bodies, i: usize) -> Option<usize> {
         if k == i || !is_host_kind(b.kind[k]) {
             continue;
         }
-        let d2 = (b.x[k] - b.x[i]).powi(2) + (b.y[k] - b.y[i]).powi(2) + (b.z[k] - b.z[i]).powi(2) + SOFT2;
+        let d2 = (b.x[k] - b.x[i]).powi(2)
+            + (b.y[k] - b.y[i]).powi(2)
+            + (b.z[k] - b.z[i]).powi(2)
+            + SOFT2;
         let w = b.m[k] / d2;
         if w > best {
             best = w;
@@ -659,9 +670,10 @@ pub fn find_parent(b: &Bodies, i: usize) -> Option<usize> {
         }
     }
     if let Some(h0) = host
-        && let Some(bc) = circumbinary_frame_noslice(b, h0, i) {
-            host = Some(bc.lead);
-        }
+        && let Some(bc) = circumbinary_frame_noslice(b, h0, i)
+    {
+        host = Some(bc.lead);
+    }
     let mut parent = host;
     let mut best_ratio = MOON_HILL_FRAC;
     if let Some(h) = host {
@@ -672,12 +684,16 @@ pub fn find_parent(b: &Bodies, i: usize) -> Option<usize> {
             {
                 continue;
             }
-            let dh = ((b.x[k] - b.x[h]).powi(2) + (b.y[k] - b.y[h]).powi(2) + (b.z[k] - b.z[h]).powi(2)).sqrt();
+            let dh =
+                ((b.x[k] - b.x[h]).powi(2) + (b.y[k] - b.y[h]).powi(2) + (b.z[k] - b.z[h]).powi(2))
+                    .sqrt();
             let rh = dh * (b.m[k] / (3.0 * b.m[h])).cbrt();
             if rh <= 0.0 {
                 continue;
             }
-            let dk = ((b.x[k] - b.x[i]).powi(2) + (b.y[k] - b.y[i]).powi(2) + (b.z[k] - b.z[i]).powi(2)).sqrt();
+            let dk =
+                ((b.x[k] - b.x[i]).powi(2) + (b.y[k] - b.y[i]).powi(2) + (b.z[k] - b.z[i]).powi(2))
+                    .sqrt();
             let ratio = dk / rh;
             if ratio <= best_ratio {
                 best_ratio = ratio;
@@ -723,9 +739,17 @@ pub fn orbit_info(b: &Bodies, i: usize, par: usize) -> OrbitInfo {
     let e = (ex * ex + ey * ey + ez * ez).sqrt();
     // Orbit normal h = r × v gives the inclination to the xy reference plane
     // (0 for a prograde planar orbit, π for a retrograde one).
-    let (hx, hy, hz) = (dy * dvz - dz * dvy, dz * dvx - dx * dvz, dx * dvy - dy * dvx);
+    let (hx, hy, hz) = (
+        dy * dvz - dz * dvy,
+        dz * dvx - dx * dvz,
+        dx * dvy - dy * dvx,
+    );
     let hn = (hx * hx + hy * hy + hz * hz).sqrt();
-    let inc = if hn > 0.0 { (hz / hn).clamp(-1.0, 1.0).acos() } else { 0.0 };
+    let inc = if hn > 0.0 {
+        (hz / hn).clamp(-1.0, 1.0).acos()
+    } else {
+        0.0
+    };
     // Vis-viva: 1/a = 2/r - v²/μ. Positive ⇒ bound ellipse.
     let inv = 2.0 / r - v2 / mu;
     let bound = inv > 1e-12;
@@ -761,13 +785,15 @@ pub fn host_distance(b: &Bodies, i: usize) -> f64 {
     let mut p = b.parent_cache.get(i).copied().flatten();
     // One hop up: moon → planet → host star.
     if let Some(q) = p
-        && q < b.len() && !is_host_kind(b.kind[q]) {
-            p = b.parent_cache.get(q).copied().flatten();
-        }
+        && q < b.len()
+        && !is_host_kind(b.kind[q])
+    {
+        p = b.parent_cache.get(q).copied().flatten();
+    }
     match p {
-        Some(h) if h < b.len() && is_host_kind(b.kind[h]) => {
-            (b.x[i] - b.x[h]).hypot(b.y[i] - b.y[h]).hypot(b.z[i] - b.z[h])
-        }
+        Some(h) if h < b.len() && is_host_kind(b.kind[h]) => (b.x[i] - b.x[h])
+            .hypot(b.y[i] - b.y[h])
+            .hypot(b.z[i] - b.z[h]),
         _ => fallback,
     }
 }

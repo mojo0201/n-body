@@ -365,10 +365,9 @@ mod manifest_guard {
                 if !after.is_empty() {
                     let vis = strip_visibility(after);
                     if let Some(rest) = vis.strip_prefix("fn ") {
-                        if pending_test
-                            && let Some(name) = extract_fn_name(rest) {
-                                out.push(name);
-                            }
+                        if pending_test && let Some(name) = extract_fn_name(rest) {
+                            out.push(name);
+                        }
                         pending_test = false;
                     }
                 }
@@ -377,10 +376,9 @@ mod manifest_guard {
 
             let vis = strip_visibility(&t);
             if let Some(rest) = vis.strip_prefix("fn ") {
-                if pending_test
-                    && let Some(name) = extract_fn_name(rest) {
-                        out.push(name);
-                    }
+                if pending_test && let Some(name) = extract_fn_name(rest) {
+                    out.push(name);
+                }
                 pending_test = false;
                 continue;
             }

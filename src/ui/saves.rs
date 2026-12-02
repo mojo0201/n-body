@@ -4,9 +4,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use egui::{Align2, Color32, RichText};
 
+use super::*;
 use crate::physics::{self as ph};
 use crate::theme::theme;
-use super::*;
 
 /// What the second click of a two-click button in the Saves window will do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,7 +122,11 @@ pub(super) fn save_box(ui: &mut egui::Ui, st: &mut UiState, act: &mut Actions) {
     });
     if !st.save_name.trim().is_empty() && clean.as_deref() != Some(st.save_name.trim()) {
         let shown = clean.as_deref().unwrap_or("(no valid name)");
-        ui.label(RichText::new(format!("Name will be: {shown}")).small().color(dim));
+        ui.label(
+            RichText::new(format!("Name will be: {shown}"))
+                .small()
+                .color(dim),
+        );
     }
     if exists && armed {
         ui.label(
@@ -179,7 +183,10 @@ pub(super) fn save_row_buttons(ui: &mut egui::Ui, st: &mut UiState, act: &mut Ac
         Some((n, SaveConfirm::Delete, t)) if n == name && t.elapsed() < SAVE_CONFIRM_WINDOW
     );
     if delete_armed {
-        if ui.small_button(RichText::new("confirm").color(red)).clicked() {
+        if ui
+            .small_button(RichText::new("confirm").color(red))
+            .clicked()
+        {
             match ph::delete_save(name) {
                 Ok(()) => st.set_save_msg(format!("Deleted {name}"), true),
                 Err(er) => st.set_save_msg(format!("Delete failed: {er}"), false),
@@ -201,7 +208,11 @@ pub(super) fn save_message(ui: &mut egui::Ui, st: &UiState) {
         return;
     }
     ui.add_space(4.0);
-    let colour = if *ok { theme().colors.good() } else { theme().colors.warn() };
+    let colour = if *ok {
+        theme().colors.good()
+    } else {
+        theme().colors.warn()
+    };
     ui.label(RichText::new(text).small().color(colour));
 }
 
@@ -232,4 +243,3 @@ pub(super) fn save_toast(ctx: &egui::Context, st: &UiState) {
         });
     ctx.request_repaint_after(left.min(Duration::from_millis(250)));
 }
-

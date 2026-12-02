@@ -376,4 +376,3 @@ pub(super) fn accelerated() -> SimMode {
 pub(super) fn physical() -> SimMode {
     SimMode::set(true)
 }
-

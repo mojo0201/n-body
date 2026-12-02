@@ -1,17 +1,24 @@
 //! Split out of the former single-file `ui.rs`; see `mod.rs`.
 
-
 use egui::{Color32, RichText};
 
+use super::*;
 use crate::physics::{self as ph, Bodies, BodyKind};
 use crate::theme::theme;
-use super::*;
 
 /// Orbit elements of the selected body about its parent, over time.
-pub(super) fn light_curve_window(ctx: &egui::Context, st: &mut UiState, view: &ViewInfo, b: &Bodies) {
+pub(super) fn light_curve_window(
+    ctx: &egui::Context,
+    st: &mut UiState,
+    view: &ViewInfo,
+    b: &Bodies,
+) {
     let si = st.units_si;
     let mut open = st.light.visible;
-    let star = view.selected.and_then(|id| b.index_of_id(id)).filter(|&i| b.kind[i] == BodyKind::Star);
+    let star = view
+        .selected
+        .and_then(|id| b.index_of_id(id))
+        .filter(|&i| b.kind[i] == BodyKind::Star);
     egui::Window::new("Light curve")
         .open(&mut open)
         .default_pos([640.0, 520.0])
@@ -58,20 +65,29 @@ pub(super) fn elements_window(ctx: &egui::Context, st: &mut UiState, view: &View
         .resizable(true)
         .show(ctx, |ui| {
             let Some(i) = selected else {
-                ui.label(RichText::new("Select a body (click it, or N / P).").color(theme().colors.dim()));
+                ui.label(
+                    RichText::new("Select a body (click it, or N / P).")
+                        .color(theme().colors.dim()),
+                );
                 return;
             };
             let Some(par) = parent_of(b, i) else {
                 ui.label(format!("{} has no parent body to orbit.", ph::tag(b, i)));
                 return;
             };
-            ui.label(RichText::new(format!("{}  around  {}", ph::tag(b, i), ph::tag(b, par))).strong());
+            ui.label(
+                RichText::new(format!("{}  around  {}", ph::tag(b, i), ph::tag(b, par))).strong(),
+            );
             elements_summary(ui, &st.elem);
             ui.horizontal(|ui| {
                 if ui.button("clear").clicked() {
                     st.elem.samples.clear();
                 }
-                if ui.button("copy CSV").on_hover_text("copy the history to the clipboard").clicked() {
+                if ui
+                    .button("copy CSV")
+                    .on_hover_text("copy the history to the clipboard")
+                    .clicked()
+                {
                     ui.ctx().copy_text(st.elem.to_csv());
                 }
             });
@@ -84,28 +100,51 @@ pub(super) fn elements_window(ctx: &egui::Context, st: &mut UiState, view: &View
 /// Latest elements as text, with the range seen so far.
 pub(super) fn elements_summary(ui: &mut egui::Ui, elem: &ElemHistory) {
     let Some(last) = elem.samples.back() else {
-        ui.label(RichText::new("collecting… (the simulation must be running)").color(theme().colors.dim()));
+        ui.label(
+            RichText::new("collecting… (the simulation must be running)")
+                .color(theme().colors.dim()),
+        );
         return;
     };
     let range = |f: fn(&ElemSample) -> f64| -> (f64, f64) {
-        elem.samples.iter().map(f).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)))
+        elem.samples
+            .iter()
+            .map(f)
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+                (lo.min(v), hi.max(v))
+            })
     };
     let (e_lo, e_hi) = range(|s| s.ecc);
     let (i_lo, i_hi) = range(|s| s.inc_deg);
-    egui::Grid::new("elem_summary").num_columns(2).spacing([14.0, 2.0]).show(ui, |ui| {
-        ui.label("semi-major axis");
-        ui.label(RichText::new(last.a_au.map_or("unbound".to_string(), fmt_au)).monospace());
-        ui.end_row();
-        ui.label("periapsis");
-        ui.label(RichText::new(last.peri_au.map_or("-".to_string(), fmt_au)).monospace());
-        ui.end_row();
-        ui.label("eccentricity");
-        ui.label(RichText::new(format!("{:.3}   (seen {:.3} to {:.3})", last.ecc, e_lo, e_hi)).monospace());
-        ui.end_row();
-        ui.label("inclination");
-        ui.label(RichText::new(format!("{:.2}°   (seen {:.2}° to {:.2}°)", last.inc_deg, i_lo, i_hi)).monospace());
-        ui.end_row();
-    });
+    egui::Grid::new("elem_summary")
+        .num_columns(2)
+        .spacing([14.0, 2.0])
+        .show(ui, |ui| {
+            ui.label("semi-major axis");
+            ui.label(RichText::new(last.a_au.map_or("unbound".to_string(), fmt_au)).monospace());
+            ui.end_row();
+            ui.label("periapsis");
+            ui.label(RichText::new(last.peri_au.map_or("-".to_string(), fmt_au)).monospace());
+            ui.end_row();
+            ui.label("eccentricity");
+            ui.label(
+                RichText::new(format!(
+                    "{:.3}   (seen {:.3} to {:.3})",
+                    last.ecc, e_lo, e_hi
+                ))
+                .monospace(),
+            );
+            ui.end_row();
+            ui.label("inclination");
+            ui.label(
+                RichText::new(format!(
+                    "{:.2}°   (seen {:.2}° to {:.2}°)",
+                    last.inc_deg, i_lo, i_hi
+                ))
+                .monospace(),
+            );
+            ui.end_row();
+        });
 }
 
 pub(super) fn fmt_au(v: f64) -> String {
@@ -118,10 +157,25 @@ pub(super) fn fmt_au(v: f64) -> String {
 
 pub(super) fn elements_plots(ui: &mut egui::Ui, elem: &ElemHistory, si: bool) {
     let accent = theme().colors.accent();
-    let plots: [(&str, fn(f64) -> String, bool, fn(&ElemSample) -> Option<f64>); 3] = [
+    let plots: [(
+        &str,
+        fn(f64) -> String,
+        bool,
+        fn(&ElemSample) -> Option<f64>,
+    ); 3] = [
         ("semi-major axis", fmt_au, false, |s| s.a_au),
-        ("eccentricity", |v| format!("{v:.3}"), false, |s| Some(s.ecc)),
-        ("inclination", |v| format!("{v:.2}°"), false, |s| Some(s.inc_deg)),
+        (
+            "eccentricity",
+            |v| format!("{v:.3}"),
+            false,
+            |s| Some(s.ecc),
+        ),
+        (
+            "inclination",
+            |v| format!("{v:.2}°"),
+            false,
+            |s| Some(s.inc_deg),
+        ),
     ];
     for (title, fmt, symmetric, get) in plots {
         let spec = PlotSpec {
@@ -202,8 +256,16 @@ pub(super) fn diag_summary(ui: &mut egui::Ui, diag: &DiagHistory, view: &ViewInf
         .show(ui, |ui| {
             kv(ui, "bodies", format!("{}", b.len()));
             kv(ui, "energy drift", fmt_pct(last.and_then(|s| s.drift)));
-            kv(ui, "energy dissipated", fmt_pct(last.and_then(|s| s.dissipated)));
-            kv(ui, "ang. momentum change", fmt_pct(last.and_then(|s| s.l_drift)));
+            kv(
+                ui,
+                "energy dissipated",
+                fmt_pct(last.and_then(|s| s.dissipated)),
+            );
+            kv(
+                ui,
+                "ang. momentum change",
+                fmt_pct(last.and_then(|s| s.l_drift)),
+            );
             kv(ui, "steps / s", format!("{:.0}", view.steps_per_sec));
             kv(ui, "fine steps", format!("{}", b.stats.last_nsub));
             kv(ui, "events logged", format!("{}", b.events.len()));
@@ -285,4 +347,3 @@ pub(super) fn diag_plots(ui: &mut egui::Ui, d: &DiagHistory, si: bool) {
     }
     plot_ecc(ui, d);
 }
-

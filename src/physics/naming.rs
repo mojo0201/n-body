@@ -151,16 +151,17 @@ pub fn body_class_with_parent(b: &Bodies, i: usize, parent: Option<usize>) -> Co
     let kind_i = b.kind[i];
     if matches!(kind_i, BodyKind::Planet | BodyKind::DwarfPlanet)
         && b.origin[i] == BodyOrigin::Spawned
-        && let Some(p) = parent {
-            // Read each field once; `matches!` + the origin check would
-            // otherwise re-bounds-check.
-            let kind_p = b.kind[p];
-            if matches!(kind_p, BodyKind::Planet | BodyKind::DwarfPlanet)
-                && b.origin[p] == BodyOrigin::Spawned
-            {
-                return "moon".into();
-            }
+        && let Some(p) = parent
+    {
+        // Read each field once; `matches!` + the origin check would
+        // otherwise re-bounds-check.
+        let kind_p = b.kind[p];
+        if matches!(kind_p, BodyKind::Planet | BodyKind::DwarfPlanet)
+            && b.origin[p] == BodyOrigin::Spawned
+        {
+            return "moon".into();
         }
+    }
     class_name(b, i)
 }
 

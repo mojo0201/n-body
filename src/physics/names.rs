@@ -33,8 +33,19 @@ fn range(rng: &mut XorShift, lo: usize, hi: usize) -> usize {
 /// Upper-case Roman numeral of `n` (1 and up).
 pub fn roman(mut n: usize) -> String {
     const TABLE: [(usize, &str); 13] = [
-        (1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"),
-        (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I"),
+        (1000, "M"),
+        (900, "CM"),
+        (500, "D"),
+        (400, "CD"),
+        (100, "C"),
+        (90, "XC"),
+        (50, "L"),
+        (40, "XL"),
+        (10, "X"),
+        (9, "IX"),
+        (5, "V"),
+        (4, "IV"),
+        (1, "I"),
     ];
     let mut out = String::new();
     for (v, s) in TABLE {
@@ -116,7 +127,11 @@ fn comet_designation(periodic: bool, rng: &mut XorShift) -> String {
     const LETTERS: &[u8] = b"ABCDEFGHJKLMNOPQRSTUVWXY";
     let year = range(rng, 1995, 2035);
     let letter = LETTERS[pick(rng, LETTERS.len())] as char;
-    format!("{}/{year} {letter}{}", if periodic { 'P' } else { 'C' }, range(rng, 1, 9))
+    format!(
+        "{}/{year} {letter}{}",
+        if periodic { 'P' } else { 'C' },
+        range(rng, 1, 9)
+    )
 }
 
 // ---- Proper names ----------------------------------------------------------
@@ -124,27 +139,193 @@ fn comet_designation(periodic: bool, rng: &mut XorShift) -> String {
 /// Mythological names the generator learns the sound of. All are names from
 /// old myth, so new names built from them stay in that style.
 const MYTH_NAMES: &[&str] = &[
-    "Io", "Europa", "Ganymede", "Callisto", "Amalthea", "Himalia", "Elara", "Pasiphae", "Sinope",
-    "Lysithea", "Carme", "Ananke", "Leda", "Thebe", "Adrastea", "Metis", "Mimas", "Enceladus",
-    "Tethys", "Dione", "Rhea", "Titan", "Hyperion", "Iapetus", "Phoebe", "Janus", "Epimetheus",
-    "Helene", "Telesto", "Calypso", "Atlas", "Prometheus", "Pandora", "Pan", "Daphnis", "Ariel",
-    "Umbriel", "Titania", "Oberon", "Miranda", "Puck", "Triton", "Nereid", "Naiad", "Thalassa",
-    "Despina", "Galatea", "Larissa", "Proteus", "Charon", "Nix", "Hydra", "Kerberos", "Styx",
-    "Phobos", "Deimos", "Ceres", "Vesta", "Pallas", "Juno", "Hygiea", "Eunomia", "Psyche",
-    "Iris", "Flora", "Hebe", "Astraea", "Metis", "Aurora", "Selene", "Helios", "Eos", "Nyx",
-    "Erebus", "Gaia", "Uranus", "Cronus", "Rhea", "Theia", "Phoebe", "Themis", "Mnemosyne",
-    "Hyperion", "Oceanus", "Tethys", "Atlas", "Hestia", "Demeter", "Persephone", "Athena",
-    "Artemis", "Apollo", "Hermes", "Hephaestus", "Ares", "Aphrodite", "Dionysus", "Poseidon",
-    "Odin", "Thor", "Freya", "Frigg", "Baldr", "Loki", "Tyr", "Heimdall", "Skadi", "Njord",
-    "Ymir", "Bestla", "Surtur", "Mundilfari", "Skoll", "Hati", "Fenrir", "Greip", "Narvi",
-    "Bergelmir", "Aegir", "Kari", "Fornjot", "Suttungr", "Thrymr", "Ijiraq", "Kiviuq", "Paaliaq",
-    "Siarnaq", "Tarqeq", "Albiorix", "Erriapus", "Tarvos", "Bebhionn", "Eirene", "Danu", "Brigid",
-    "Lugh", "Morrigan", "Cernunnos", "Epona", "Rhiannon", "Arawn", "Ogma", "Maeve", "Aengus",
-    "Quetzal", "Tlaloc", "Huitzilin", "Itzel", "Coatl", "Inti", "Mama", "Viracocha", "Pachamama",
-    "Amaterasu", "Tsukuyomi", "Susanoo", "Izanami", "Inari", "Ra", "Isis", "Osiris", "Horus",
-    "Thoth", "Anubis", "Bastet", "Sekhmet", "Hathor", "Nephthys", "Marduk", "Ishtar", "Tiamat",
-    "Enlil", "Nabu", "Shamash", "Anu", "Sedna", "Makemake", "Haumea", "Eris", "Orcus", "Quaoar",
-    "Varuna", "Ixion", "Gonggong", "Salacia", "Varda", "Huya",
+    "Io",
+    "Europa",
+    "Ganymede",
+    "Callisto",
+    "Amalthea",
+    "Himalia",
+    "Elara",
+    "Pasiphae",
+    "Sinope",
+    "Lysithea",
+    "Carme",
+    "Ananke",
+    "Leda",
+    "Thebe",
+    "Adrastea",
+    "Metis",
+    "Mimas",
+    "Enceladus",
+    "Tethys",
+    "Dione",
+    "Rhea",
+    "Titan",
+    "Hyperion",
+    "Iapetus",
+    "Phoebe",
+    "Janus",
+    "Epimetheus",
+    "Helene",
+    "Telesto",
+    "Calypso",
+    "Atlas",
+    "Prometheus",
+    "Pandora",
+    "Pan",
+    "Daphnis",
+    "Ariel",
+    "Umbriel",
+    "Titania",
+    "Oberon",
+    "Miranda",
+    "Puck",
+    "Triton",
+    "Nereid",
+    "Naiad",
+    "Thalassa",
+    "Despina",
+    "Galatea",
+    "Larissa",
+    "Proteus",
+    "Charon",
+    "Nix",
+    "Hydra",
+    "Kerberos",
+    "Styx",
+    "Phobos",
+    "Deimos",
+    "Ceres",
+    "Vesta",
+    "Pallas",
+    "Juno",
+    "Hygiea",
+    "Eunomia",
+    "Psyche",
+    "Iris",
+    "Flora",
+    "Hebe",
+    "Astraea",
+    "Metis",
+    "Aurora",
+    "Selene",
+    "Helios",
+    "Eos",
+    "Nyx",
+    "Erebus",
+    "Gaia",
+    "Uranus",
+    "Cronus",
+    "Rhea",
+    "Theia",
+    "Phoebe",
+    "Themis",
+    "Mnemosyne",
+    "Hyperion",
+    "Oceanus",
+    "Tethys",
+    "Atlas",
+    "Hestia",
+    "Demeter",
+    "Persephone",
+    "Athena",
+    "Artemis",
+    "Apollo",
+    "Hermes",
+    "Hephaestus",
+    "Ares",
+    "Aphrodite",
+    "Dionysus",
+    "Poseidon",
+    "Odin",
+    "Thor",
+    "Freya",
+    "Frigg",
+    "Baldr",
+    "Loki",
+    "Tyr",
+    "Heimdall",
+    "Skadi",
+    "Njord",
+    "Ymir",
+    "Bestla",
+    "Surtur",
+    "Mundilfari",
+    "Skoll",
+    "Hati",
+    "Fenrir",
+    "Greip",
+    "Narvi",
+    "Bergelmir",
+    "Aegir",
+    "Kari",
+    "Fornjot",
+    "Suttungr",
+    "Thrymr",
+    "Ijiraq",
+    "Kiviuq",
+    "Paaliaq",
+    "Siarnaq",
+    "Tarqeq",
+    "Albiorix",
+    "Erriapus",
+    "Tarvos",
+    "Bebhionn",
+    "Eirene",
+    "Danu",
+    "Brigid",
+    "Lugh",
+    "Morrigan",
+    "Cernunnos",
+    "Epona",
+    "Rhiannon",
+    "Arawn",
+    "Ogma",
+    "Maeve",
+    "Aengus",
+    "Quetzal",
+    "Tlaloc",
+    "Huitzilin",
+    "Itzel",
+    "Coatl",
+    "Inti",
+    "Mama",
+    "Viracocha",
+    "Pachamama",
+    "Amaterasu",
+    "Tsukuyomi",
+    "Susanoo",
+    "Izanami",
+    "Inari",
+    "Ra",
+    "Isis",
+    "Osiris",
+    "Horus",
+    "Thoth",
+    "Anubis",
+    "Bastet",
+    "Sekhmet",
+    "Hathor",
+    "Nephthys",
+    "Marduk",
+    "Ishtar",
+    "Tiamat",
+    "Enlil",
+    "Nabu",
+    "Shamash",
+    "Anu",
+    "Sedna",
+    "Makemake",
+    "Haumea",
+    "Eris",
+    "Orcus",
+    "Quaoar",
+    "Varuna",
+    "Ixion",
+    "Gonggong",
+    "Salacia",
+    "Varda",
+    "Huya",
 ];
 
 /// Second-order letter chain over `MYTH_NAMES`: from the last two letters to
@@ -172,7 +353,11 @@ impl NameChain {
             next.entry((cs[n - 2], cs[n - 1])).or_default().push('$');
         }
         let known = MYTH_NAMES.iter().map(|s| s.to_lowercase()).collect();
-        Self { next, starts, known }
+        Self {
+            next,
+            starts,
+            known,
+        }
     }
 
     /// One new name of 4 to 9 letters that is neither a training name nor in `used`.
@@ -182,7 +367,9 @@ impl NameChain {
             let mut cs = vec![a, b];
             while cs.len() < 10 {
                 let n = cs.len();
-                let Some(options) = self.next.get(&(cs[n - 2], cs[n - 1])) else { break };
+                let Some(options) = self.next.get(&(cs[n - 2], cs[n - 1])) else {
+                    break;
+                };
                 let c = options[pick(rng, options.len())];
                 if c == '$' {
                     break;
@@ -219,20 +406,35 @@ pub fn name_system(b: &mut Bodies, seed: u128) {
         return;
     }
     let is_planet = |b: &Bodies, i: usize| {
-        matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet) && b.origin[i] == BodyOrigin::Spawned
+        matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet)
+            && b.origin[i] == BodyOrigin::Spawned
     };
     // Parent of each spawned planet: a host star (a planet) or another planet (a moon).
     let parents: Vec<Option<usize>> = (0..b.len())
-        .map(|i| if is_planet(b, i) { find_parent(b, i) } else { None })
+        .map(|i| {
+            if is_planet(b, i) {
+                find_parent(b, i)
+            } else {
+                None
+            }
+        })
         .collect();
-    let n_planets = (0..b.len()).filter(|&i| is_planet(b, i) && parents[i].is_some_and(|p| is_host_kind(b.kind[p]))).count();
+    let n_planets = (0..b.len())
+        .filter(|&i| is_planet(b, i) && parents[i].is_some_and(|p| is_host_kind(b.kind[p])))
+        .count();
 
     name_hosts(b, &hosts, n_planets, &mut rng, &mut used);
     name_planets_and_moons(b, &hosts, &parents, &chain, &mut rng, &mut used);
     name_small_bodies(b, &chain, &mut rng, &mut used);
 }
 
-fn name_hosts(b: &mut Bodies, hosts: &[usize], n_planets: usize, rng: &mut XorShift, used: &mut HashSet<String>) {
+fn name_hosts(
+    b: &mut Bodies,
+    hosts: &[usize],
+    n_planets: usize,
+    rng: &mut XorShift,
+    used: &mut HashSet<String>,
+) {
     let lead = hosts[0];
     let base = match &b.name[lead] {
         Some(n) => n.clone(),
@@ -263,7 +465,9 @@ fn name_planets_and_moons(
     used: &mut HashSet<String>,
 ) {
     let host_dist = |b: &Bodies, i: usize, h: usize| {
-        (b.x[i] - b.x[h]).hypot(b.y[i] - b.y[h]).hypot(b.z[i] - b.z[h])
+        (b.x[i] - b.x[h])
+            .hypot(b.y[i] - b.y[h])
+            .hypot(b.z[i] - b.z[h])
     };
     // Planets: a letter per host, in order of distance.
     for &h in hosts {
@@ -280,14 +484,20 @@ fn name_planets_and_moons(
     }
     // Moons: a Roman numeral per planet by distance; the larger ones also get
     // a proper name, in place of the numeral.
-    let planets: Vec<usize> = (0..b.len()).filter(|&p| parents.contains(&Some(p))).collect();
+    let planets: Vec<usize> = (0..b.len())
+        .filter(|&p| parents.contains(&Some(p)))
+        .collect();
     for p in planets {
-        let mut moons: Vec<usize> = (0..b.len()).filter(|&i| parents[i] == Some(p) && b.name[i].is_none()).collect();
+        let mut moons: Vec<usize> = (0..b.len())
+            .filter(|&i| parents[i] == Some(p) && b.name[i].is_none())
+            .collect();
         moons.sort_by(|&x, &y| host_dist(b, x, p).total_cmp(&host_dist(b, y, p)));
         let planet_name = b.name[p].clone().unwrap_or_default();
         for (k, &i) in moons.iter().enumerate() {
             let designation = format!("{planet_name} {}", roman(k + 1));
-            let proper = (b.m[i] >= PROPER_NAME_MIN_M).then(|| chain.generate(rng, used)).flatten();
+            let proper = (b.m[i] >= PROPER_NAME_MIN_M)
+                .then(|| chain.generate(rng, used))
+                .flatten();
             let name = match proper {
                 Some(n) => {
                     used.insert(n.to_lowercase());
@@ -302,7 +512,12 @@ fn name_planets_and_moons(
 
 /// Belts, comets, rubble and interlopers: designations, with numbers and
 /// proper names for the most massive.
-fn name_small_bodies(b: &mut Bodies, chain: &NameChain, rng: &mut XorShift, used: &mut HashSet<String>) {
+fn name_small_bodies(
+    b: &mut Bodies,
+    chain: &NameChain,
+    rng: &mut XorShift,
+    used: &mut HashSet<String>,
+) {
     let mut next_number = range(rng, 1000, 60_000);
     for i in 0..b.len() {
         if b.name[i].is_some() || !matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet) {
@@ -317,7 +532,9 @@ fn name_small_bodies(b: &mut Bodies, chain: &NameChain, rng: &mut XorShift, used
                 let periodic = orbit_period_hint(b, i);
                 unique(used, || comet_designation(periodic, rng))
             }
-            BodyOrigin::Interstellar => unique(used, || format!("A/{} U{}", range(rng, 2017, 2035), range(rng, 1, 9))),
+            BodyOrigin::Interstellar => unique(used, || {
+                format!("A/{} U{}", range(rng, 2017, 2035), range(rng, 1, 9))
+            }),
             _ => {
                 let desig = unique(used, || provisional(rng));
                 if origin.is_belt() && b.m[i] >= PROPER_NAME_MIN_M {

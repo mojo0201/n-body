@@ -48,7 +48,11 @@ pub(super) fn v3_len(a: [f64; 3]) -> f64 {
 /// even when the sample spacing is coarse; without a parent it is a straight
 /// line. Returns the number of steps and a function giving the point at a
 /// fraction in (0, 1).
-pub(super) fn trail_arc(last: [f64; 3], now: [f64; 3], parent: Option<[f64; 3]>) -> (usize, Box<dyn Fn(f64) -> [f64; 3]>) {
+pub(super) fn trail_arc(
+    last: [f64; 3],
+    now: [f64; 3],
+    parent: Option<[f64; 3]>,
+) -> (usize, Box<dyn Fn(f64) -> [f64; 3]>) {
     let lerp = move |f: f64| -> [f64; 3] {
         [
             last[0] + (now[0] - last[0]) * f,
@@ -61,7 +65,8 @@ pub(super) fn trail_arc(last: [f64; 3], now: [f64; 3], parent: Option<[f64; 3]>)
         let (r0, r1) = (v3_sub(last, p), v3_sub(now, p));
         let (l0, l1) = (v3_len(r0), v3_len(r1));
         if l0 > 1e-6 && l1 > 1e-6 {
-            let cosang = ((r0[0] * r1[0] + r0[1] * r1[1] + r0[2] * r1[2]) / (l0 * l1)).clamp(-1.0, 1.0);
+            let cosang =
+                ((r0[0] * r1[0] + r0[1] * r1[1] + r0[2] * r1[2]) / (l0 * l1)).clamp(-1.0, 1.0);
             let ang = cosang.acos();
             let sin_a = ang.sin();
             if sin_a > 1e-6 {
@@ -105,7 +110,11 @@ impl TrailState {
 
     /// O(n) under the lock. Returns (id, sim_time, pos, rgb, period, parent_pos).
     /// `parent_pos` is used for arc sub-sampling in `update`.
-    pub(super) fn snapshot(&self, b: &Bodies, override_pos: Option<(u64, [f64; 3])>) -> Vec<TrailSample> {
+    pub(super) fn snapshot(
+        &self,
+        b: &Bodies,
+        override_pos: Option<(u64, [f64; 3])>,
+    ) -> Vec<TrailSample> {
         if !self.cfg.enabled {
             return Vec::new();
         }
@@ -159,10 +168,7 @@ impl TrailState {
                 color,
             });
             trail.color = color;
-            let is_new = trail
-                .history
-                .back()
-                .is_none_or(|&(tl, _)| t > tl + 1e-12);
+            let is_new = trail.history.back().is_none_or(|&(tl, _)| t > tl + 1e-12);
 
             if is_new {
                 if let Some(&(t_last, last)) = trail.history.back() {
@@ -230,7 +236,11 @@ impl TrailState {
                 ((((1.0 - (t_last - t) / span) * 0.7 + 0.3).clamp(0.0, 1.0)) * 200.0) as u8
             };
             let rel = |p: [f64; 3]| -> [f32; 3] {
-                [(p[0] - cam[0]) as f32, (p[1] - cam[1]) as f32, (p[2] - cam[2]) as f32]
+                [
+                    (p[0] - cam[0]) as f32,
+                    (p[1] - cam[1]) as f32,
+                    (p[2] - cam[2]) as f32,
+                ]
             };
             let mut k = 0;
             while k < n - 1 {
@@ -254,4 +264,3 @@ impl TrailState {
         out
     }
 }
-

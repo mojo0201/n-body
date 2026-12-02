@@ -193,9 +193,10 @@ pub(super) fn mark_energy(b: &mut Bodies) {
 /// integrator, not deliberate bookkeeping adjustments.
 pub(super) fn settle_energy(b: &mut Bodies) {
     if let Some(e0) = b.e_pre.take()
-        && let Some(e1) = total_energy(b) {
-            b.stats.energy_offset += e1 - e0;
-        }
+        && let Some(e1) = total_energy(b)
+    {
+        b.stats.energy_offset += e1 - e0;
+    }
 }
 
 /// Re-baseline the energy tracker: the current energy becomes the new

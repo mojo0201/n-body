@@ -111,9 +111,10 @@ impl History {
             // replay cache may still hold a copy, in which case the Arc is
             // simply dropped and the memory freed as before.
             if let Ok(bodies) = Arc::try_unwrap(f.state)
-                && self.spare.len() < SPARE_MAX {
-                    self.spare.push(bodies);
-                }
+                && self.spare.len() < SPARE_MAX
+            {
+                self.spare.push(bodies);
+            }
         }
     }
 
@@ -141,8 +142,8 @@ impl History {
         }
         let i = self.frames.partition_point(|f| f.time < t);
         // Before the first frame, after the last, or whichever neighbour is closer.
-        let prev_is_closer =
-            i == self.frames.len() || (i > 0 && t - self.frames[i - 1].time <= self.frames[i].time - t);
+        let prev_is_closer = i == self.frames.len()
+            || (i > 0 && t - self.frames[i - 1].time <= self.frames[i].time - t);
         Some(if i == 0 {
             0
         } else if prev_is_closer {

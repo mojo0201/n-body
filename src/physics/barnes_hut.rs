@@ -309,7 +309,18 @@ fn single_body_leaf(b: &Bodies, i: usize, cx: f64, cy: f64, cz: f64, size: f64) 
     } else {
         (cx, cy, cz)
     };
-    Node { cx, cy, cz, size, m, com_x, com_y, com_z, body: i as i32, children: [-1; 8] }
+    Node {
+        cx,
+        cy,
+        cz,
+        size,
+        m,
+        com_x,
+        com_y,
+        com_z,
+        body: i as i32,
+        children: [-1; 8],
+    }
 }
 
 /// A leaf standing for several bodies too close to separate (`body == -2`).
@@ -330,7 +341,18 @@ fn collapsed_leaf(b: &Bodies, indices: &[u32], cx: f64, cy: f64, cz: f64, size: 
     } else {
         (cx, cy, cz)
     };
-    Node { cx, cy, cz, size, m: total_m, com_x, com_y, com_z, body: -2, children: [-1; 8] }
+    Node {
+        cx,
+        cy,
+        cz,
+        size,
+        m: total_m,
+        com_x,
+        com_y,
+        com_z,
+        body: -2,
+        children: [-1; 8],
+    }
 }
 
 /// Split the slice into eight octants by partitioning z, then y within each

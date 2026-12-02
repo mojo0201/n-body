@@ -47,10 +47,7 @@ pub(super) fn coalesce_debris(b: &mut Bodies) {
 
 /// A live rubble fragment small enough and old enough to coalesce.
 fn can_coalesce(b: &Bodies, i: usize) -> bool {
-    !b.dead[i]
-        && b.origin[i].is_rubble()
-        && b.m[i] < DEBRIS_COALESCE_MAX_MASS
-        && b.time >= b.imm[i]
+    !b.dead[i] && b.origin[i].is_rubble() && b.m[i] < DEBRIS_COALESCE_MAX_MASS && b.time >= b.imm[i]
 }
 
 /// Zero the capture streak of every live rubble body for which `select`
@@ -106,7 +103,12 @@ impl Candidates {
                 None => 0.0,
             })
             .collect();
-        Self { eligible, body_to_eligible, parents, d_to_parent }
+        Self {
+            eligible,
+            body_to_eligible,
+            parents,
+            d_to_parent,
+        }
     }
 
     /// Position of body `i` in `eligible`, if it is a candidate.
@@ -131,7 +133,10 @@ fn find_capture_pairs(
     cands: &Candidates,
 ) -> (Vec<(usize, usize)>, Vec<bool>) {
     let eligible = &cands.eligible;
-    let max_cr = eligible.iter().map(|&i| b.contact_r(i)).fold(0.0f64, f64::max);
+    let max_cr = eligible
+        .iter()
+        .map(|&i| b.contact_r(i))
+        .fold(0.0f64, f64::max);
     let cell = (DEBRIS_SEARCH_RADII * max_cr).max(1e-4);
 
     let mut keys: Vec<(u64, u32)> = Vec::with_capacity(eligible.len());
@@ -149,7 +154,9 @@ fn find_capture_pairs(
     let mut pairs: Vec<(usize, usize)> = Vec::new();
 
     for (pos_i, &i) in eligible.iter().enumerate() {
-        let Some(pi) = cands.parents[pos_i] else { continue };
+        let Some(pi) = cands.parents[pos_i] else {
+            continue;
+        };
 
         // Quantities shared by every candidate partner j for this i.
         let m_p = effective_host_mass(b, hosts, i, pi);
@@ -167,8 +174,12 @@ fn find_capture_pairs(
                     if j <= i {
                         continue;
                     }
-                    let Some(pos_j) = cands.position(j) else { continue };
-                    let Some(pj) = cands.parents[pos_j] else { continue };
+                    let Some(pos_j) = cands.position(j) else {
+                        continue;
+                    };
+                    let Some(pj) = cands.parents[pos_j] else {
+                        continue;
+                    };
                     // Coalescence only occurs between siblings: fragments
                     // must share a parent host.
                     if pi != pj {
@@ -342,7 +353,8 @@ pub(super) fn tidal_breakup(b: &mut Bodies) {
                 // Only dismember on the outward leg of the orbit
                 // (rdot >= 0); on the inbound leg the body is still
                 // approaching and disruption is deferred.
-                let rdot = dx * (b.vx[i] - b.vx[p]) + dy * (b.vy[i] - b.vy[p]) + dz * (b.vz[i] - b.vz[p]);
+                let rdot =
+                    dx * (b.vx[i] - b.vx[p]) + dy * (b.vy[i] - b.vy[p]) + dz * (b.vz[i] - b.vz[p]);
                 if rdot >= 0.0 {
                     let _ = disrupt(b, i, p);
                 }
@@ -382,8 +394,16 @@ pub(super) fn disrupt(b: &mut Bodies, i: usize, p: usize) -> bool {
     let text = format!("{} torn apart by {}", tag(b, i), tag(b, p));
 
     // A planet-class primary also keeps part of the debris as a ring (below).
-    let ring_frac = if is_host_kind(b.kind[p]) { 0.0 } else { RING_MASS_FRAC };
-    let n_ring = if ring_frac > 0.0 { RING_PARTICLES.min(room(b, n)) } else { 0 };
+    let ring_frac = if is_host_kind(b.kind[p]) {
+        0.0
+    } else {
+        RING_MASS_FRAC
+    };
+    let n_ring = if ring_frac > 0.0 {
+        RING_PARTICLES.min(room(b, n))
+    } else {
+        0
+    };
     let ring_frac = if n_ring > 0 { ring_frac } else { 0.0 };
 
     let axes = tidal_axes(b, i, p);
@@ -395,8 +415,14 @@ pub(super) fn disrupt(b: &mut Bodies, i: usize, p: usize) -> bool {
     let prim_r = b.contact_r(p);
 
     let pieces = build_fragments(b, i, p, &axes, &ms, rmax);
-    let ring = if n_ring > 0 { Some(plan_ring(b, i, p, mi * ring_frac, n_ring)) } else { None };
-    let l_ring: f64 = ring.as_ref().map_or(0.0, |r| r.iter().map(|s| s.m * (s.x * s.vy - s.y * s.vx)).sum());
+    let ring = if n_ring > 0 {
+        Some(plan_ring(b, i, p, mi * ring_frac, n_ring))
+    } else {
+        None
+    };
+    let l_ring: f64 = ring.as_ref().map_or(0.0, |r| {
+        r.iter().map(|s| s.m * (s.x * s.vy - s.y * s.vx)).sum()
+    });
     b.dead[i] = true;
     spawn_fragments(b, pieces, bvel, l_before - l_ring);
     if let Some(ring) = ring {
@@ -424,7 +450,11 @@ fn plan_ring(b: &mut Bodies, i: usize, p: usize, m_ring: f64, n: usize) -> Vec<S
     let rel = [b.x[i] - b.x[p], b.y[i] - b.y[p], b.z[i] - b.z[p]];
     let v = [b.vx[i] - b.vx[p], b.vy[i] - b.vy[p], b.vz[i] - b.vz[p]];
     let d = (rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2]).sqrt();
-    let mut nrm = [rel[1] * v[2] - rel[2] * v[1], rel[2] * v[0] - rel[0] * v[2], rel[0] * v[1] - rel[1] * v[0]];
+    let mut nrm = [
+        rel[1] * v[2] - rel[2] * v[1],
+        rel[2] * v[0] - rel[0] * v[2],
+        rel[0] * v[1] - rel[1] * v[0],
+    ];
     let nl = (nrm[0] * nrm[0] + nrm[1] * nrm[1] + nrm[2] * nrm[2]).sqrt();
     if nl > 1e-12 {
         nrm = [nrm[0] / nl, nrm[1] / nl, nrm[2] / nl];
@@ -500,7 +530,11 @@ fn tidal_axes(b: &Bodies, i: usize, p: usize) -> TidalAxes {
     let d = ((b.x[i] - b.x[p]).powi(2) + (b.y[i] - b.y[p]).powi(2) + (b.z[i] - b.z[p]).powi(2))
         .sqrt()
         .max(1e-12);
-    let (ux, uy, uz) = ((b.x[i] - b.x[p]) / d, (b.y[i] - b.y[p]) / d, (b.z[i] - b.z[p]) / d);
+    let (ux, uy, uz) = (
+        (b.x[i] - b.x[p]) / d,
+        (b.y[i] - b.y[p]) / d,
+        (b.z[i] - b.z[p]) / d,
+    );
     let (rvx, rvy, rvz) = (b.vx[i] - b.vx[p], b.vy[i] - b.vy[p], b.vz[i] - b.vz[p]);
     let t = if uz == 0.0 && rvz == 0.0 {
         (-uy, ux, 0.0)
@@ -520,7 +554,9 @@ fn tidal_axes(b: &Bodies, i: usize, p: usize) -> TidalAxes {
 
 /// Random fragment masses summing to `mi`, and the largest fragment radius.
 fn fragment_masses(b: &mut Bodies, mi: f64, n: usize) -> (Vec<f64>, f64) {
-    let mut ms: Vec<f64> = (0..n).map(|_| DEBRIS_WEIGHT_MIN + b.rng.next_f64()).collect();
+    let mut ms: Vec<f64> = (0..n)
+        .map(|_| DEBRIS_WEIGHT_MIN + b.rng.next_f64())
+        .collect();
     let wsum: f64 = ms.iter().sum();
     let mut rmax: f64 = 0.0;
     for m in ms.iter_mut() {
@@ -558,8 +594,13 @@ fn build_fragments(
         // Start position: offset along the tidal axis plus a small perpendicular jitter.
         let jx = b.rng.next_f64() - DISRUPT_JITTER;
         let jy = b.rng.next_f64() - DISRUPT_JITTER;
-        let pos = (bx + ux * s + tx * jx * rmax, by + uy * s + ty * jy * rmax, bz + uz * s + tz * jy * rmax);
-        let (fx, fy, fz) = keep_outside_primary(pos, prim, prim_r + 1.5 * planet_true_r(mk), axes.u);
+        let pos = (
+            bx + ux * s + tx * jx * rmax,
+            by + uy * s + ty * jy * rmax,
+            bz + uz * s + tz * jy * rmax,
+        );
+        let (fx, fy, fz) =
+            keep_outside_primary(pos, prim, prim_r + 1.5 * planet_true_r(mk), axes.u);
 
         pieces.push(Spawn {
             x: fx,
@@ -594,7 +635,11 @@ fn keep_outside_primary(
         (qx, qy, qz) = axis;
         qd = 1.0;
     }
-    (prim.0 + qx / qd * qmin, prim.1 + qy / qd * qmin, prim.2 + qz / qd * qmin)
+    (
+        prim.0 + qx / qd * qmin,
+        prim.1 + qy / qd * qmin,
+        prim.2 + qz / qd * qmin,
+    )
 }
 
 /// Add the fragments, correcting each velocity so the cloud's centre of mass
@@ -688,7 +733,9 @@ pub(super) fn comet_sublimate(b: &mut Bodies, dt: f64) {
         let mut r_min = f64::INFINITY;
         let mut h_idx = 0usize;
         for (k, &hk) in hosts.iter().enumerate() {
-            let d = (b.x[i] - b.x[hk]).hypot(b.y[i] - b.y[hk]).hypot(b.z[i] - b.z[hk]);
+            let d = (b.x[i] - b.x[hk])
+                .hypot(b.y[i] - b.y[hk])
+                .hypot(b.z[i] - b.z[hk]);
             if d < r_min {
                 r_min = d;
                 h_idx = k;
@@ -810,7 +857,14 @@ fn split_comet(b: &mut Bodies, i: usize) {
     b.vx[i] -= dir.0 * kick * mc / m;
     b.vy[i] -= dir.1 * kick * mc / m;
     b.vz[i] -= dir.2 * kick * mc / m;
-    let k = b.push(x + dir.0 * sep, y + dir.1 * sep, vx + dir.0 * kick * mp / m, vy + dir.1 * kick * mp / m, mc, BodyKind::Planet);
+    let k = b.push(
+        x + dir.0 * sep,
+        y + dir.1 * sep,
+        vx + dir.0 * kick * mp / m,
+        vy + dir.1 * kick * mp / m,
+        mc,
+        BodyKind::Planet,
+    );
     b.z[k] = z + dir.2 * sep;
     b._pz[k] = b.z[k];
     b.vz[k] = vz + dir.2 * kick * mp / m;
@@ -822,7 +876,12 @@ fn split_comet(b: &mut Bodies, i: usize) {
     b.imm[i] = b.time + IMMUNITY_TIME;
     b.name[k] = parent_name.map(|n| format!("{}-B", n.trim_end_matches("-A")));
     b.parent_cache_valid = false;
-    let text = format!("{} split in two ({} and {})", tag(b, i), mass_str(mp), mass_str(mc));
+    let text = format!(
+        "{} split in two ({} and {})",
+        tag(b, i),
+        mass_str(mp),
+        mass_str(mc)
+    );
     let (ex, ey) = (b.x[i], b.y[i]);
     b.log(EventKind::Comet, text, ex, ey);
 }
@@ -885,7 +944,8 @@ pub(super) fn cull_escaped(b: &mut Bodies) {
         // outbound bodies unless they are rogues (which we track the
         // full distance), or heavy enough to *become* rogues.
         let d = d2.sqrt();
-        let unbound_out = v2 > v_esc_sq / d && b.x[i] * b.vx[i] + b.y[i] * b.vy[i] + b.z[i] * b.vz[i] > 0.0;
+        let unbound_out =
+            v2 > v_esc_sq / d && b.x[i] * b.vx[i] + b.y[i] * b.vy[i] + b.z[i] * b.vz[i] > 0.0;
         if !unbound_out {
             continue;
         }

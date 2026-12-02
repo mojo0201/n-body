@@ -372,7 +372,11 @@ pub fn default_age_gyr(kind: BodyKind) -> f64 {
 /// initial hot, non-degenerate phase.
 pub fn wd_luminosity(m: f64, cooling_age_gyr: f64) -> f64 {
     let t = cooling_age_gyr.max(0.0) + WD_COOL_T0_GYR;
-    let alpha = if t < 1.0 { WD_COOL_EXP_EARLY } else { WD_COOL_EXP_LATE };
+    let alpha = if t < 1.0 {
+        WD_COOL_EXP_EARLY
+    } else {
+        WD_COOL_EXP_LATE
+    };
     WD_COOL_L_REF * (m / (0.6 * M_SUN_ME)) * t.powf(-alpha)
 }
 
@@ -580,12 +584,13 @@ pub(super) fn mass_transfer_step(b: &mut Bodies, dt: f64) -> bool {
         }
         let rd = b.r[d];
         let reach = MT_NEAR_RADII * rd;
-        let near = hosts
-            .iter()
-            .any(|&k| {
-                k != d
-                    && (b.x[k] - b.x[d]).hypot(b.y[k] - b.y[d]).hypot(b.z[k] - b.z[d]) < reach
-            });
+        let near = hosts.iter().any(|&k| {
+            k != d
+                && (b.x[k] - b.x[d])
+                    .hypot(b.y[k] - b.y[d])
+                    .hypot(b.z[k] - b.z[d])
+                    < reach
+        });
         let partner = if near {
             binary_partner_in(b, &hosts, d)
         } else {
@@ -595,7 +600,9 @@ pub(super) fn mass_transfer_step(b: &mut Bodies, dt: f64) -> bool {
         // Overflow fraction x ∈ (0, 1]: how far inside the Roche lobe
         // the donor's surface has moved. 0 means it exactly fills.
         let overflow = partner.filter(|&a| !b.dead[a]).and_then(|a| {
-            let sep = (b.x[a] - b.x[d]).hypot(b.y[a] - b.y[d]).hypot(b.z[a] - b.z[d]);
+            let sep = (b.x[a] - b.x[d])
+                .hypot(b.y[a] - b.y[d])
+                .hypot(b.z[a] - b.z[d]);
             let x = ((rd - roche_lobe_radius(sep, b.m[d], b.m[a])) / rd).clamp(0.0, 1.0);
             (x > 0.0).then_some((a, x))
         });
@@ -756,9 +763,10 @@ pub(super) fn adiabatic_expand(b: &mut Bodies, i: usize, m_old: f64, m_new: f64)
             continue;
         }
         if let Some(p) = parents[k]
-            && p != i {
-                ride[k] = delta[p];
-            }
+            && p != i
+        {
+            ride[k] = delta[p];
+        }
     }
 
     for k in 0..n {

@@ -24,12 +24,12 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use nbody_rust::Preset;
 use nbody_rust::history::{self, History};
 use nbody_rust::physics::{self, Bodies, BodyKind, BodyOrigin};
 use nbody_rust::render::{self, OrbitReq, OrbitVertex, Renderer};
 use nbody_rust::ui::{self, Actions, Edit, TimelineAct, TimelineInfo, UiState, ViewInfo};
 use nbody_rust::view::{self, View3};
-use nbody_rust::Preset;
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -235,8 +235,7 @@ struct FrameData {
     replaying: Option<u64>,
 }
 
-impl SimState {
-}
+impl SimState {}
 
 impl SimState {
     fn new() -> Self {
@@ -310,7 +309,6 @@ impl SimState {
             queued_spawn: None,
         }
     }
-
 }
 
 impl GfxState {
@@ -344,8 +342,8 @@ impl GfxState {
         }
     }
 
-// ---------------------------------------------------------------------------
-// App
+    // ---------------------------------------------------------------------------
+    // App
 
     /// Push this frame's geometry to the GPU: orbit lines (when new ones
     /// arrived), camera uniforms, body instances, comet tails and trails
@@ -359,16 +357,20 @@ impl GfxState {
         trails: Option<&[OrbitVertex]>,
     ) {
         if let Some(verts) = orbit_lines {
-            self.renderer.set_orbit_vertices(&self.device, &self.queue, verts);
+            self.renderer
+                .set_orbit_vertices(&self.device, &self.queue, verts);
         }
         self.renderer.update_camera(&self.queue, cam_view, vp);
         self.renderer.upload_instances(&self.device, &self.queue);
         self.renderer
             .set_comet_tail_vertices(&self.device, &self.queue, comet_tails);
         match trails {
-            Some(verts) => self.renderer.set_trail_vertices(&self.device, &self.queue, verts),
+            Some(verts) => self
+                .renderer
+                .set_trail_vertices(&self.device, &self.queue, verts),
             None if self.renderer.trail_count() > 0 => {
-                self.renderer.set_trail_vertices(&self.device, &self.queue, &[]);
+                self.renderer
+                    .set_trail_vertices(&self.device, &self.queue, &[]);
             }
             None => {}
         }
@@ -382,63 +384,63 @@ impl GfxState {
         frame: wgpu::SurfaceTexture,
         full_output: egui::FullOutput,
     ) {
-    self.egui_state
-        .handle_platform_output(&self.window, full_output.platform_output);
-    let pixels_per_point = self.egui_ctx.pixels_per_point();
-    let clipped = self
-        .egui_ctx
-        .tessellate(full_output.shapes, pixels_per_point);
+        self.egui_state
+            .handle_platform_output(&self.window, full_output.platform_output);
+        let pixels_per_point = self.egui_ctx.pixels_per_point();
+        let clipped = self
+            .egui_ctx
+            .tessellate(full_output.shapes, pixels_per_point);
 
-    for (id, deltas) in &full_output.textures_delta.set {
-        for delta in deltas {
-            self.egui_renderer
-                .update_texture(&self.device, &self.queue, *id, delta);
+        for (id, deltas) in &full_output.textures_delta.set {
+            for delta in deltas {
+                self.egui_renderer
+                    .update_texture(&self.device, &self.queue, *id, delta);
+            }
         }
-    }
 
-    let screen_desc = ScreenDescriptor {
-        size_in_pixels: [self.config.width, self.config.height],
-        pixels_per_point,
-    };
-    let mut encoder = self
-        .device
-        .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
-    self.egui_renderer.update_buffers(
-        &self.device,
-        &self.queue,
-        &mut encoder,
-        &clipped,
-        &screen_desc,
-    );
+        let screen_desc = ScreenDescriptor {
+            size_in_pixels: [self.config.width, self.config.height],
+            pixels_per_point,
+        };
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        self.egui_renderer.update_buffers(
+            &self.device,
+            &self.queue,
+            &mut encoder,
+            &clipped,
+            &screen_desc,
+        );
 
-    {
-        let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("main-pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &self.msaa_view,
-                depth_slice: None,
-                resolve_target: Some(view),
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        let mut pass = pass.forget_lifetime();
-        self.renderer.draw(&mut pass);
-        self.egui_renderer.render(&mut pass, &clipped, &screen_desc);
-    }
+        {
+            let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("main-pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.msaa_view,
+                    depth_slice: None,
+                    resolve_target: Some(view),
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            let mut pass = pass.forget_lifetime();
+            self.renderer.draw(&mut pass);
+            self.egui_renderer.render(&mut pass, &clipped, &screen_desc);
+        }
 
-    self.queue.submit([encoder.finish()]);
-    self.queue.present(frame);
+        self.queue.submit([encoder.finish()]);
+        self.queue.present(frame);
 
-    for id in &full_output.textures_delta.free {
-        self.egui_renderer.free_texture(id);
-    }
+        for id in &full_output.textures_delta.free {
+            self.egui_renderer.free_texture(id);
+        }
     }
 }
 
@@ -677,7 +679,10 @@ fn is_repeatable_key(key: &Key) -> bool {
             NamedKey::ArrowUp | NamedKey::ArrowDown | NamedKey::ArrowLeft | NamedKey::ArrowRight,
         ) => true,
         Key::Character(c) => {
-            matches!(c.to_lowercase().as_str(), "w" | "a" | "s" | "d" | "+" | "=" | "-" | "_")
+            matches!(
+                c.to_lowercase().as_str(),
+                "w" | "a" | "s" | "d" | "+" | "=" | "-" | "_"
+            )
         }
         _ => false,
     }
@@ -701,9 +706,18 @@ impl App {
         let Some(frame) = gfx.acquire_frame() else {
             return;
         };
-        let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let view = frame
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
 
-        let data = self.sim.update_locked(&mut self.ui, &self.shared, gfx, vp, frame_dt, self.timing_log);
+        let data = self.sim.update_locked(
+            &mut self.ui,
+            &self.shared,
+            gfx,
+            vp,
+            frame_dt,
+            self.timing_log,
+        );
 
         // ---- Everything below runs WITHOUT the bodies lock. ----
         // Queued disk work (save write, save read). Inlined instead of
@@ -732,7 +746,8 @@ impl App {
             .filter(|d| !d.is_zero() && *d < Duration::from_secs(3600))
             .map(|d| Instant::now() + d);
 
-        let (flashes_active, n_bodies, new_title) = (data.flashes_active, data.n_bodies, data.new_title);
+        let (flashes_active, n_bodies, new_title) =
+            (data.flashes_active, data.n_bodies, data.new_title);
         gfx.present_frame(&view, frame, data.full_output);
 
         if self.timing_log {
@@ -748,7 +763,11 @@ impl App {
             || self.sim.follow
             || repaint_now
             || self.sim.orbit_posted > self.sim.orbit_applied;
-        self.idle_frames = if busy { 0 } else { self.idle_frames.saturating_add(1) };
+        self.idle_frames = if busy {
+            0
+        } else {
+            self.idle_frames.saturating_add(1)
+        };
     }
 }
 
@@ -767,9 +786,9 @@ impl ApplicationHandler for App {
                 .expect("failed to create window"),
         );
 
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(Box::new(
-            event_loop.owned_display_handle(),
-        )));
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(
+            Box::new(event_loop.owned_display_handle()),
+        ));
         let surface = instance.create_surface(window.clone()).expect("surface");
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
@@ -951,7 +970,8 @@ impl ApplicationHandler for App {
             }
 
             WindowEvent::CursorMoved { position, .. } => {
-                self.sim.on_cursor_moved([position.x as f32, position.y as f32], vp);
+                self.sim
+                    .on_cursor_moved([position.x as f32, position.y as f32], vp);
             }
 
             WindowEvent::MouseWheel { delta, .. } => {

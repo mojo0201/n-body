@@ -18,7 +18,12 @@ pub const PITCH_LIMIT: f64 = std::f64::consts::FRAC_PI_2 - 0.01;
 
 impl View3 {
     pub fn new(cam: [f64; 3], yaw: f64, pitch: f64, zoom: f64) -> Self {
-        Self { cam, yaw, pitch: pitch.clamp(-PITCH_LIMIT, PITCH_LIMIT), zoom }
+        Self {
+            cam,
+            yaw,
+            pitch: pitch.clamp(-PITCH_LIMIT, PITCH_LIMIT),
+            zoom,
+        }
     }
 
     /// True when the view looks straight down the z axis (yaw only spins it).
@@ -28,8 +33,16 @@ impl View3 {
 
     /// World → view rotation, row-major: `Rx(pitch) · Rz(yaw)`.
     pub fn rot(&self) -> [[f64; 3]; 3] {
-        let (s, c) = if self.yaw == 0.0 { (0.0, 1.0) } else { self.yaw.sin_cos() };
-        let (sp, cp) = if self.pitch == 0.0 { (0.0, 1.0) } else { self.pitch.sin_cos() };
+        let (s, c) = if self.yaw == 0.0 {
+            (0.0, 1.0)
+        } else {
+            self.yaw.sin_cos()
+        };
+        let (sp, cp) = if self.pitch == 0.0 {
+            (0.0, 1.0)
+        } else {
+            self.pitch.sin_cos()
+        };
         [[c, -s, 0.0], [cp * s, cp * c, -sp], [sp * s, sp * c, cp]]
     }
 
@@ -54,7 +67,10 @@ impl View3 {
     #[inline]
     pub fn to_screen(&self, p: [f64; 3], vp: [f32; 2]) -> [f64; 2] {
         let v = self.project(p);
-        [vp[0] as f64 * 0.5 + v[0] * self.zoom, vp[1] as f64 * 0.5 + v[1] * self.zoom]
+        [
+            vp[0] as f64 * 0.5 + v[0] * self.zoom,
+            vp[1] as f64 * 0.5 + v[1] * self.zoom,
+        ]
     }
 
     /// Inverse rotation (view → world), applied to a view-space offset.
@@ -80,7 +96,11 @@ impl View3 {
         ];
         let o = self.unrotate(v);
         let dir = self.unrotate([0.0, 0.0, 1.0]);
-        let t = if dir[2].abs() > 0.05 { -o[2] / dir[2] } else { 0.0 };
+        let t = if dir[2].abs() > 0.05 {
+            -o[2] / dir[2]
+        } else {
+            0.0
+        };
         [
             self.cam[0] + o[0] + t * dir[0],
             self.cam[1] + o[1] + t * dir[1],

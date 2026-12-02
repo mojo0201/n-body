@@ -94,7 +94,11 @@ pub fn surface_climate(
         Atmosphere::None => 0.0,
         Atmosphere::Thin => 0.05,
         _ => {
-            let cold = if hz_out > 0.0 && s < 1.0 { ((1.0 - s) / (1.0 - hz_out).max(0.1)).clamp(0.0, 1.0) } else { 0.0 };
+            let cold = if hz_out > 0.0 && s < 1.0 {
+                ((1.0 - s) / (1.0 - hz_out).max(0.1)).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
             let mut t = TAU_EARTH * (1.0 + 1.5 * cold);
             if s > hz_in {
                 let x = ((s / hz_in - 1.0) / 0.7).clamp(0.0, 1.0);
@@ -115,5 +119,10 @@ pub fn surface_climate(
         tau = tau.min(TAU_EARTH * 2.5);
         t = equilibrium_temp_albedo(s, albedo) * (1.0 + 0.75 * tau).powf(0.25);
     }
-    SurfaceClimate { atmosphere: atm, albedo, t_surface: t, frozen }
+    SurfaceClimate {
+        atmosphere: atm,
+        albedo,
+        t_surface: t,
+        frozen,
+    }
 }
