@@ -51,6 +51,11 @@ fn is_yarkovsky_origin(o: BodyOrigin) -> bool {
             | BodyOrigin::BackgroundDebris
             | BodyOrigin::ImpactDebris
             | BodyOrigin::TidalDebris
+            // The NEO population is the one the effect is measured on. Centaurs
+            // and the Kuiper families are left out with the rest of the icy
+            // bodies: for them sublimation, not re-radiation, dominates, and
+            // the model handles that through the comet/dust path instead.
+            | BodyOrigin::NearEarth
     )
 }
 

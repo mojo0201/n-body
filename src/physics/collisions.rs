@@ -853,13 +853,16 @@ pub(super) fn room(b: &Bodies, pending: usize) -> usize {
 }
 
 /// Origin tag of a merged body. Two debris stay debris, two belt bodies
-/// stay in the belt, two comets stay a comet — so debris discs and belts
-/// keep their classification across gentle merges. Mixed origins promote
-/// to `Spawned`, i.e. a regular body.
+/// stay in the belt, two comets stay a comet, and likewise within the
+/// Centaur or NEO population — so debris discs, belts and the scattered
+/// populations keep their classification across gentle merges. Mixed
+/// origins promote to `Spawned`, i.e. a regular body.
 pub(super) fn combine_origin(keep: BodyOrigin, kill: BodyOrigin) -> BodyOrigin {
     if (keep.is_rubble() && kill.is_rubble())
         || (keep.is_belt() && kill.is_belt())
         || (keep.is_comet() && kill.is_comet())
+        || (keep == BodyOrigin::Centaur && kill == BodyOrigin::Centaur)
+        || (keep == BodyOrigin::NearEarth && kill == BodyOrigin::NearEarth)
     {
         keep
     } else {

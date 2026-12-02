@@ -106,6 +106,99 @@ fn aa_spawned_neutron_star_primary_keeps_the_rng_stream_aligned() {
     assert_eq!(ra.next_u32(), rw.next_u32(), "NS spawn consumed extra RNG");
 }
 
+/// The scattered populations stay inside the ranges they are named for and carry
+/// the composition that defines them: an icy Centaur between Jupiter and
+/// Neptune, a rocky NEO inside 1.3 AU.
+///
+/// Twenty independent draws are used because a single seed may legitimately
+/// produce neither population (the means are one and 0.8 per system).
+#[test]
+fn aa_scattered_small_bodies_stay_in_their_bands() {
+    let au = au_in_gm();
+    let centre = (0.0, 0.0, 0.0, 0.0, M_SUN_ME);
+    let (mut centaurs, mut neos) = (0usize, 0usize);
+    for seed in 1..=20u128 {
+        let mut b = Bodies::with_capacity(16);
+        b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+        let mut rng = XorShift::new(seed);
+        spawn_scattered_small(&mut b, centre, R_SUN_GM, 2.7, 8, &mut rng);
+
+        let (mut c_here, mut n_here) = (0usize, 0usize);
+        for i in 1..b.len() {
+            let a_au = orbit_info(&b, i, 0).semi_major / au;
+            match b.origin[i] {
+                BodyOrigin::Centaur => {
+                    c_here += 1;
+                    assert_eq!(b.class[i], BodyClass::Icy, "seed {seed}, body {i}");
+                    assert!((4.9..=30.1).contains(&a_au), "Centaur a = {a_au} AU");
+                }
+                BodyOrigin::NearEarth => {
+                    n_here += 1;
+                    assert_eq!(b.class[i], BodyClass::Rocky, "seed {seed}, body {i}");
+                    assert!((0.59..=1.31).contains(&a_au), "NEO a = {a_au} AU");
+                }
+                o => panic!("unexpected origin {o:?} at {i}"),
+            }
+        }
+        assert_eq!(b.len(), 1 + c_here + n_here, "seed {seed}: stray bodies");
+        centaurs += c_here;
+        neos += n_here;
+    }
+    assert!(centaurs > 0, "no Centaur in 20 draws");
+    assert!(neos > 0, "no near-Earth object in 20 draws");
+}
+
+/// `spawn_scattered_small` draws only from the stream it is handed: the system's
+/// shared `b.rng` does not advance, and the same private stream yields the same
+/// bodies. This is what keeps a seeded system bit-identical to before the
+/// feature existed.
+#[test]
+fn aa_scattered_small_draws_only_from_its_own_stream() {
+    let centre = (0.0, 0.0, 0.0, 0.0, M_SUN_ME);
+    let mut a = Bodies::with_capacity(8);
+    a.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let mut shared_before = a.rng.clone();
+
+    let mut own = XorShift::new(3);
+    spawn_scattered_small(&mut a, centre, R_SUN_GM, 2.7, 4, &mut own);
+    assert_eq!(
+        a.rng.next_u32(),
+        shared_before.next_u32(),
+        "the system's shared RNG advanced"
+    );
+
+    let mut c = Bodies::with_capacity(8);
+    c.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let mut own2 = XorShift::new(3);
+    spawn_scattered_small(&mut c, centre, R_SUN_GM, 2.7, 4, &mut own2);
+    assert_eq!(a.len(), c.len(), "same private stream, different count");
+    for i in 0..a.len() {
+        assert_eq!(a.origin[i], c.origin[i], "origin[{i}]");
+        assert_eq!(a.x[i], c.x[i], "x[{i}]");
+        assert_eq!(a.vy[i], c.vy[i], "vy[{i}]");
+    }
+}
+
+/// The scattered additions never push a system past its body-count budget, and a
+/// budget of 0 still produces nothing but the primary.
+#[test]
+fn aa_scattered_small_respects_the_body_budget() {
+    for seed in 0..60u128 {
+        let mut b = Bodies::with_capacity(40);
+        spawn_system(&mut b, 40, seed);
+        assert!(b.len() <= 40, "seed {seed}: {} bodies", b.len());
+        for i in 0..b.len() {
+            assert!(
+                !matches!(b.origin[i], BodyOrigin::Centaur | BodyOrigin::NearEarth) || i > 0,
+                "seed {seed}: scattered body at the primary's index"
+            );
+        }
+    }
+    let mut one = Bodies::with_capacity(0);
+    spawn_system(&mut one, 0, 1);
+    assert_eq!(one.len(), 1, "budget 0 must still be just the primary");
+}
+
 /// `sample_primary` returns a stellar-mass primary 85 % of the time
 /// (Kroupa-integral approximation). This tests the sampler directly, so the
 /// 15 % brown-dwarf branch is visible *before* `spawn_aged_primary` filters

@@ -616,6 +616,10 @@ pub(super) fn population_sigma_deg(origin: BodyOrigin, a_au: f64) -> Option<f64>
         BodyOrigin::KuiperHot => 12.0,
         BodyOrigin::KuiperResonant => 10.0,
         BodyOrigin::KuiperScattered => 15.0,
+        // Centaurs are escaped KBOs still close to their source inclinations;
+        // NEOs have been Kozai-cycled and scattered, so a little wider.
+        BodyOrigin::Centaur => 11.0,
+        BodyOrigin::NearEarth => 8.0,
         BodyOrigin::Comet if a_au > 200.0 => return None,
         BodyOrigin::Comet => 12.0,
         _ => 5.0,
@@ -772,7 +776,11 @@ pub(in crate::physics) fn class_for(origin: BodyOrigin, a_au: f64, snow_line_au:
         | BodyOrigin::KuiperResonant
         | BodyOrigin::KuiperScattered
         | BodyOrigin::Trojan
-        | BodyOrigin::Comet => BodyClass::Icy,
+        | BodyOrigin::Comet
+        | BodyOrigin::Centaur => BodyClass::Icy,
+        // A near-Earth object is a stripped rocky fragment, whatever its
+        // distance from the snow line: that is what makes it a NEO.
+        BodyOrigin::NearEarth => BodyClass::Rocky,
         BodyOrigin::Hilda => BodyClass::C,
         BodyOrigin::ImpactDebris
         | BodyOrigin::TidalDebris
@@ -1072,6 +1080,22 @@ pub(in crate::physics) fn spawn_system_opts(
     let prim_age_now = b.age_gyr[prim];
     for s in &outer_stars {
         place_outer_star(b, s, prim_age_now, &mut rng);
+    }
+
+    // ---- Scattered small bodies (Centaurs, near-Earth objects) ----
+    // Two conditions keep this invisible to everything above: the draws come from
+    // a private stream seeded from the system seed, and the bodies only fill body
+    // budget the architecture left unused. So no existing draw moves, and no
+    // system exceeds the requested body count. Single-star systems only: an orbit
+    // at 5–30 AU about the primary is not stable beside a companion.
+    if binary.is_none() && outer_stars.is_empty() {
+        let slack = body_count.saturating_sub(b.len()).min(4);
+        if slack > 0 {
+            let mut small_rng = XorShift::new(seed ^ 0x534D_414C_4C42);
+            let centre = (b.x[prim], b.y[prim], b.vx[prim], b.vy[prim], b.m[prim]);
+            let snow = 2.7 * luminosity_of(b, prim).max(1e-6).sqrt();
+            spawn_scattered_small(b, centre, b.r[prim], snow, slack, &mut small_rng);
+        }
     }
 
     recenter_com(b);

@@ -663,6 +663,8 @@ fn w_class_name_planetary_origins() {
         (BodyOrigin::Comet, "comet"),
         (BodyOrigin::Interstellar, "interstellar object"),
         (BodyOrigin::RoguePlanet, "rogue planet"),
+        (BodyOrigin::Centaur, "Centaur"),
+        (BodyOrigin::NearEarth, "near-Earth object"),
     ];
     for &(origin, expected) in fixed {
         for kind in [BodyKind::Planet, BodyKind::DwarfPlanet] {

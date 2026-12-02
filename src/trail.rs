@@ -124,7 +124,7 @@ impl TrailState {
             if out.len() >= self.cfg.max_bodies {
                 break;
             }
-            if self.cfg.non_rubble_only && (b.origin[i].is_belt() || b.origin[i].is_rubble()) {
+            if self.cfg.non_rubble_only && b.origin[i].is_small_body() {
                 continue;
             }
             let col = render::body_color(b, i);

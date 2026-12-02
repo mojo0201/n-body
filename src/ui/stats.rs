@@ -129,7 +129,7 @@ pub(super) fn count_small_body(b: &Bodies, i: usize, s: &mut StatsSnapshot) {
         s.interstellar += 1;
     } else if o == BodyOrigin::RoguePlanet {
         s.rogues += 1;
-    } else if o.is_belt() || o.is_rubble() {
+    } else if o.is_small_body() {
         s.rubble += 1;
         if o.is_belt() {
             s.belt_bodies += 1;
@@ -179,7 +179,7 @@ pub(super) fn add_mass_and_motion(b: &Bodies, s: &mut StatsSnapshot) {
         match b.kind[i] {
             BodyKind::Planet | BodyKind::DwarfPlanet => {
                 let o = b.origin[i];
-                if o.is_belt() || o.is_rubble() || o.is_comet() {
+                if o.is_small_body() || o.is_comet() {
                     s.mass_debris += m;
                 } else {
                     s.mass_planets += m;

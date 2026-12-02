@@ -1013,6 +1013,14 @@ pub enum BodyOrigin {
     /// `CULL_DIST` cull so it stays visible through the outer system; culled
     /// at `HARD_CULL_DIST` like everything else.
     RoguePlanet,
+    /// An escaped Kuiper-belt object on a wide, eccentric, icy orbit between
+    /// Jupiter and Neptune (a = 5–30 AU). Source population of both the comets
+    /// and the near-Earth objects; unstable on Gyr timescales, so a system has
+    /// one or two rather than a belt's worth.
+    Centaur,
+    /// A rocky fragment whose orbit was dragged inside 1.3 AU — the classical
+    /// near-Earth object population, and the one Yarkovsky drift acts on.
+    NearEarth,
 }
 
 impl BodyOrigin {
@@ -1039,6 +1047,16 @@ impl BodyOrigin {
     #[inline]
     pub fn is_comet(self) -> bool {
         self == BodyOrigin::Comet
+    }
+    /// Belt, rubble, Centaur or near-Earth object — the populations that render,
+    /// track and toggle as debris rather than as planets, and that carry no
+    /// parent of their own. Comets are deliberately excluded: they have their own
+    /// colour ramp and their orbit ring is drawn undecimated (`orbit_lines`).
+    #[inline]
+    pub fn is_small_body(self) -> bool {
+        self.is_belt()
+            || self.is_rubble()
+            || matches!(self, BodyOrigin::Centaur | BodyOrigin::NearEarth)
     }
 }
 

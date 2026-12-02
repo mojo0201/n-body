@@ -190,11 +190,11 @@ where
     let p = match b.parent_cache.get(i).copied().flatten() {
         Some(p) => p,
         None => {
-            // Belt and rubble bodies have no `find_parent` entry (that
-            // would label them as moons), but they still orbit a host.
-            // Attribute each to the nearest host so multi-system rings
+            // Belt, rubble, Centaur and NEO bodies have no `find_parent`
+            // entry (that would label them as moons), but they still orbit a
+            // host. Attribute each to the nearest host so multi-system rings
             // draw about their own system, not the heaviest host globally.
-            if b.origin[i].is_belt() || b.origin[i].is_rubble() {
+            if b.origin[i].is_small_body() {
                 let mut best: Option<(usize, f64)> = None;
                 for &k in hosts {
                     let d2 = (b.x[k] - b.x[i]).powi(2)

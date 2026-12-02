@@ -305,7 +305,7 @@ fn compute_orbit_segments_inner(
         if b.origin[i] == BodyOrigin::Comet {
             continue;
         }
-        if b.origin[i].is_belt() || b.origin[i].is_rubble() {
+        if b.origin[i].is_small_body() {
             if show_debris {
                 n_debris += 1;
             }
@@ -339,7 +339,7 @@ fn compute_orbit_segments_inner(
             continue;
         }
         // Stride-based decimation for planets and debris, respectively.
-        let is_debris = b.origin[i].is_belt() || b.origin[i].is_rubble();
+        let is_debris = b.origin[i].is_small_body();
         if is_comet {
             // fall through: drawn undecimated
         } else if is_debris {

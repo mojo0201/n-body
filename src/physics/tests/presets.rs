@@ -793,6 +793,39 @@ fn different_seeds_give_different_phases() {
     assert!(differs, "two seeds produced identical spawns");
 }
 
+/// A preset can author the scattered populations by name — `"centaur"` and
+/// `"neo"` — and they come out with the right origin, composition and label.
+#[test]
+fn preset_can_author_a_centaur_and_a_near_earth_object() {
+    let json = r#"{
+        "name": "scattered",
+        "star": { "name": "S", "mass_earth": 333000.0, "age_gyr": 4.6, "metallicity": 0.0 },
+        "planets": [
+            { "name": "Chiron", "a_au": 13.7, "e": 0.38, "m_earth": 4e-7, "origin": "centaur" },
+            { "name": "Eros", "a_au": 1.13, "e": 0.22, "m_earth": 1e-10, "origin": "neo" }
+        ]
+    }"#;
+    let preset: SystemPreset = serde_json::from_str(json).expect("parse");
+    let mut b = Bodies::with_capacity(0);
+    let warnings = spawn_from_preset_seeded(&mut b, &preset, 7);
+    assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
+
+    let centaur = find_named(&b, "Chiron").expect("Chiron");
+    assert_eq!(b.origin[centaur], BodyOrigin::Centaur);
+    assert_eq!(b.class[centaur], BodyClass::Icy, "Centaurs are icy");
+    assert_eq!(class_name(&b, centaur), "Centaur");
+
+    let neo = find_named(&b, "Eros").expect("Eros");
+    assert_eq!(b.origin[neo], BodyOrigin::NearEarth);
+    assert_eq!(b.class[neo], BodyClass::Rocky, "NEOs are bare rock");
+    assert_eq!(class_name(&b, neo), "near-Earth object");
+
+    // Both are small bodies for the renderer's debris toggle and the stats
+    // bucket, but neither is a belt body.
+    assert!(b.origin[centaur].is_small_body() && !b.origin[centaur].is_belt());
+    assert!(b.origin[neo].is_small_body() && !b.origin[neo].is_belt());
+}
+
 #[test]
 fn preset_phase_pinning_places_body_at_perihelion() {
     // `phase: Some(x)` pins the mean anomaly to `x * 2π`, which — for a

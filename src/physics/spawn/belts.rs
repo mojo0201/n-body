@@ -653,3 +653,76 @@ pub(in crate::physics) fn spawn_comets(
         spawn_belt_body(b, centre, a_au, e, m, BodyOrigin::Comet, snow_line_au, rng);
     }
 }
+
+/// The two scattered populations that live *between* the belts and the planets:
+/// Centaurs (escaped Kuiper-belt objects on wide, eccentric, icy orbits between
+/// Jupiter and Neptune) and near-Earth objects (rocky fragments whose perihelion
+/// has been dragged inside 1.3 AU).
+///
+/// The caller hands in a **private** stream, so this adds no draw to a system's
+/// shared sequence: the same seed keeps producing exactly the system it produced
+/// before, plus these bodies in whatever body budget nobody else claimed.
+/// `prim_radius_gm` sets the NEO floor, so the band moves outward around a giant
+/// star rather than starting inside its photosphere.
+pub(in crate::physics) fn spawn_scattered_small(
+    b: &mut Bodies,
+    centre: (f64, f64, f64, f64, f64),
+    prim_radius_gm: f64,
+    snow_line_au: f64,
+    budget: usize,
+    rng: &mut XorShift,
+) {
+    if budget == 0 {
+        return;
+    }
+
+    // Centaurs: one or two at most. Their orbits are chaotic between Jupiter and
+    // Neptune on Gyr timescales, so an old system holds a scattered few rather
+    // than a belt's worth.
+    let n_c = poisson(rng, 1.0).min(2).min(budget);
+    for _ in 0..n_c {
+        // Log-uniform 5–30 AU: the classical Centaur range (Chiron 13.7 AU,
+        // Pholus 20.4 AU, Chariklo 15.9 AU are all inside it).
+        let a_au = 5.0 * 6.0f64.powf(rng.next_f64());
+        let e = (0.05 + 0.45 * rng.next_f64()).clamp(0.0, 0.7);
+        // A Centaur is a KBO first: nucleus masses of 1e-9 to 1e-6 M⊕.
+        let m = sample_mass_power_law(rng, 1e-9, 1e-6, 1.8);
+        spawn_belt_body(
+            b,
+            centre,
+            a_au,
+            e,
+            m,
+            BodyOrigin::Centaur,
+            snow_line_au,
+            rng,
+        );
+    }
+
+    // Near-Earth objects: 0.6–1.3 AU, eccentric enough to cross a planet's
+    // orbit. Kept clear of 3 × the primary's radius so a red giant does not
+    // swallow them at spawn.
+    let floor_au = 3.0 * prim_radius_gm / au_in_gm() + 0.02;
+    let (lo, hi) = (0.6f64.max(floor_au), 1.3f64.max(1.6 * floor_au));
+    if hi <= lo {
+        return;
+    }
+    let left = budget.saturating_sub(n_c);
+    let n_n = poisson(rng, 0.8).min(2).min(left);
+    for _ in 0..n_n {
+        let a_au = lo + (hi - lo) * rng.next_f64();
+        let e = (0.05 + 0.40 * rng.next_f64()).clamp(0.0, 0.6);
+        // A NEO is a chip of rock: 1e-12 M⊕ is a ~1 km body, 1e-9 about 10 km.
+        let m = sample_mass_power_law(rng, 1e-12, 1e-9, 1.8);
+        spawn_belt_body(
+            b,
+            centre,
+            a_au,
+            e,
+            m,
+            BodyOrigin::NearEarth,
+            snow_line_au,
+            rng,
+        );
+    }
+}

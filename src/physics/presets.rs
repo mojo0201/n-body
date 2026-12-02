@@ -1478,6 +1478,10 @@ fn place_preset_planet(
     let origin = match p.origin.as_deref() {
         Some("comet") => BodyOrigin::Comet,
         Some("rogue") => BodyOrigin::RoguePlanet,
+        // The two scattered small-body populations. Authored rather than drawn:
+        // the random spawner only fills body budget the architecture left unused.
+        Some("centaur") => BodyOrigin::Centaur,
+        Some("neo") => BodyOrigin::NearEarth,
         _ => BodyOrigin::Spawned,
     };
     b.origin[idx] = origin;

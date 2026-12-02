@@ -34,7 +34,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// Value of the `format` field. A file without it is not one of our saves.
 pub const SAVE_FORMAT: &str = "nbody-rust-save";
 /// Bump when the layout changes in a way old code cannot read.
-pub const SAVE_VERSION: u32 = 2;
+///
+/// Version 3 added the `centaur` and `near_earth` origins. Version 2 files load
+/// unchanged (no field was added or reordered, and they cannot contain the new
+/// strings); the bump exists so a *v2* build rejects a v3 file through the
+/// version check instead of failing on an unknown origin string.
+pub const SAVE_VERSION: u32 = 3;
 /// Folder for save files, relative to the working directory.
 pub const SAVE_DIR: &str = "saves";
 /// End of every save file name.
@@ -238,6 +243,8 @@ name_table!(origin_to_str, origin_from_str, BodyOrigin, {
     BodyOrigin::Comet => "comet",
     BodyOrigin::Interstellar => "interstellar",
     BodyOrigin::RoguePlanet => "rogue_planet",
+    BodyOrigin::Centaur => "centaur",
+    BodyOrigin::NearEarth => "near_earth",
 });
 
 name_table!(class_to_str, class_from_str, BodyClass, {
@@ -891,6 +898,56 @@ mod tests {
         assert!(c.next_id >= a.next_id);
         assert_eq!(a.rng.s, c.rng.s);
         assert_eq!(a.stats.energy0.to_bits(), c.stats.energy0.to_bits());
+    }
+
+    #[test]
+    fn every_origin_survives_the_round_trip() {
+        // The name table is the only thing between a saved body and a lost
+        // population label: a missing arm would silently reload as `Spawned`.
+        let origins = [
+            BodyOrigin::Spawned,
+            BodyOrigin::AsteroidBelt,
+            BodyOrigin::KuiperCold,
+            BodyOrigin::KuiperHot,
+            BodyOrigin::KuiperResonant,
+            BodyOrigin::KuiperScattered,
+            BodyOrigin::Trojan,
+            BodyOrigin::Hilda,
+            BodyOrigin::ImpactDebris,
+            BodyOrigin::TidalDebris,
+            BodyOrigin::BackgroundDebris,
+            BodyOrigin::Comet,
+            BodyOrigin::Interstellar,
+            BodyOrigin::RoguePlanet,
+            BodyOrigin::Centaur,
+            BodyOrigin::NearEarth,
+        ];
+        let mut a = Bodies::with_capacity(origins.len());
+        for &o in &origins {
+            let i = a.push(0.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+            a.origin[i] = o;
+        }
+        let file = capture_save(&a, test_app()).unwrap();
+        let mut c = Bodies::with_capacity(0);
+        restore_save(&mut c, &file).unwrap();
+        assert_eq!(c.len(), origins.len());
+        for (k, &o) in origins.iter().enumerate() {
+            assert_eq!(c.origin[k], o, "origin {o:?} at body {k}");
+        }
+    }
+
+    /// A version 2 file predates the Centaur/NEO origins and must still load:
+    /// everything else about the layout is unchanged.
+    #[test]
+    fn version_2_files_still_load() {
+        let mut a = Bodies::with_capacity(64);
+        spawn_solar_system(&mut a);
+        let mut file = capture_save(&a, test_app()).unwrap();
+        file.version = 2;
+        let n = a.len();
+        let mut c = Bodies::with_capacity(0);
+        restore_save(&mut c, &file).unwrap();
+        assert_eq!(c.len(), n);
     }
 
     #[test]
