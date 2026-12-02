@@ -76,7 +76,12 @@ fn al_age_zero_matches_the_old_relations() {
         assert_eq!(st.radius_gm, r0 * ms_radius_factor(0.0));
         assert_eq!(st.luminosity, l0 * ms_lum_factor(0.0));
         let t = star_temperature(BodyKind::Star, m);
-        assert!((st.temperature - t).abs() < 0.2 * t, "newborn T {} vs {}", st.temperature, t);
+        assert!(
+            (st.temperature - t).abs() < 0.2 * t,
+            "newborn T {} vs {}",
+            st.temperature,
+            t
+        );
         assert_eq!(st.phase, StellarPhase::MainSequence);
     }
 }
@@ -735,6 +740,7 @@ fn evolve_sun_to_wd_expands_planet_orbit() {
 /// past the model's valid range and the resulting temperature would
 /// be unphysical.
 #[test]
+#[ignore = "500 spawns, each a full early-evolution integration; >60 s. Run with -- --ignored"]
 fn al_spawned_ages_within_universe_age() {
     for seed in 0..500u128 {
         let mut b = Bodies::with_capacity(30);
@@ -772,10 +778,11 @@ fn al_bd_ignites_when_crossing_the_hydrogen_limit() {
     assert!(!transfer_mass(&mut b, d, a, dm));
     assert_eq!(b.kind[a], BodyKind::Star);
     assert_eq!(b.age_gyr[a], 0.0);
-    assert!(b
-        .events
-        .iter()
-        .any(|e| e.text.contains("ignited as a star")));
+    assert!(
+        b.events
+            .iter()
+            .any(|e| e.text.contains("ignited as a star"))
+    );
 }
 
 /// A neutron star that accretes past `NS_M_MAX` must collapse to a BH.
@@ -798,10 +805,11 @@ fn al_ns_accreting_too_much_collapses_to_bh() {
     let dm = (NS_M_MAX - b.m[a]) / MT_EFF_COMPACT + 0.1 * M_SUN_ME;
     assert!(!transfer_mass(&mut b, d, a, dm));
     assert_eq!(b.kind[a], BodyKind::BlackHole);
-    assert!(b
-        .events
-        .iter()
-        .any(|e| e.text.contains("collapsed to a black hole")));
+    assert!(
+        b.events
+            .iter()
+            .any(|e| e.text.contains("collapsed to a black hole"))
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -853,19 +861,21 @@ fn al_mass_transfer_step_logs_begin_and_end() {
 
     assert!(mass_transfer_step(&mut b, DT));
     assert!(b.rlof[0]);
-    assert!(b
-        .events
-        .iter()
-        .any(|e| e.text.contains("began transferring")));
+    assert!(
+        b.events
+            .iter()
+            .any(|e| e.text.contains("began transferring"))
+    );
 
     // Shrink the donor well inside its lobe: RLOF ends.
     b.r[0] = 0.001;
     let _ = mass_transfer_step(&mut b, DT);
     assert!(!b.rlof[0]);
-    assert!(b
-        .events
-        .iter()
-        .any(|e| e.text.contains("stopped transferring")));
+    assert!(
+        b.events
+            .iter()
+            .any(|e| e.text.contains("stopped transferring"))
+    );
 }
 
 /// End-to-end Type Ia: a `0.999 × WD_M_MAX` white dwarf is continuously
@@ -971,10 +981,11 @@ fn al_evolve_stars_logs_ms_giant_transition() {
     b.age_gyr[0] = t_ms - 0.5 * DT;
     set_evolution_rate(&mut b, 1.0);
     evolve_stars(&mut b, DT);
-    assert!(b
-        .events
-        .iter()
-        .any(|e| e.text.contains("left the main sequence")));
+    assert!(
+        b.events
+            .iter()
+            .any(|e| e.text.contains("left the main sequence"))
+    );
 }
 
 /// The habitable zone must scale as √L. A red giant's L ~ 1000× solar

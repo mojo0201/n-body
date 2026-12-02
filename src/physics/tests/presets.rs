@@ -7,8 +7,10 @@
 //! checks below are what catch "JSON was added but never wired in" and
 //! "library silently shrank".
 //!
-//! Two `#[ignore]`d tests (`moon_stays_bound_to_earth`, `moon_parent_stable`)
-//! each run 10 000 integration steps and take ~2–2.5 min. Run them with:
+//! Three `#[ignore]`d tests: the two moon-integration ones
+//! (`moon_stays_bound_to_earth`, `moon_parent_stable`) each run 10 000
+//! integration steps (~2–2.5 min), and `every_preset_spawns_and_runs` steps
+//! every preset 100 times, including the ~215-body solar belts. Run them with:
 //!     cargo test --lib physics::tests::presets -- --ignored
 //!
 //! One test (`every_preset_spawns_and_runs`) requires `parse_body_kind`
@@ -136,6 +138,7 @@ fn preset_by_slug_is_idempotent() {
 }
 
 #[test]
+#[ignore = "every preset x 100 steps, including the ~215-body solar belts; >60 s. Run with -- --ignored"]
 fn every_preset_spawns_and_runs() {
     // The single broadest smoke test: every preset must produce a non-empty
     // system, and 100 steps must not blow up or kill a body. Panics with
@@ -1388,4 +1391,3 @@ fn belt_spec_sculpts_resonance_gaps_around_the_giant() {
     }
     assert!(found, "no seed produced an inner belt");
 }
-

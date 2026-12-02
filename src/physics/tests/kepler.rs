@@ -495,6 +495,7 @@ fn ai_bh_error_below_documented_bound() {
 /// behaviour of the 4th-order integrator, tighter than `q_*`'s 0.5 %.
 /// Realistic initial conditions plus a realistic tree.
 #[test]
+#[ignore = "500 steps over the full belt+comet solar preset; >60 s. Run with -- --ignored"]
 fn ai_solar_energy_drift_tight() {
     let mut b = Bodies::with_capacity(16);
     spawn_solar_system(&mut b);
