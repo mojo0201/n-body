@@ -1092,9 +1092,11 @@ fn heading_row(ui: &mut egui::Ui, text: &str) {
 
 /// Draw everything for one frame and return the accumulated actions.
 ///
-/// Order matters: overlays go under the panels so panels are readable on
-/// top, and the status bar is drawn before the dock so the dock's scroll
-/// area gets the remaining height.
+/// Order matters: the panels are added first — each claims space from `root`
+/// in turn — and the canvas overlays are painted afterwards into the rect they
+/// leave over. `Context::content_rect()` cannot be used as that rect: egui
+/// only subtracts OS notches from it, never panels, so a scale bar pinned to
+/// its bottom edge ends up *underneath* the timeline.
 pub fn draw(root: &mut egui::Ui, ui_state: &mut UiState, view: &ViewInfo, b: &Bodies) -> Actions {
     let ctx = &root.ctx().clone();
     let mut act = Actions::default();
@@ -1119,13 +1121,24 @@ pub fn draw(root: &mut egui::Ui, ui_state: &mut UiState, view: &ViewInfo, b: &Bo
         ui_state.system_filter = None;
     }
 
-    draw_overlays(ctx, ui_state, view, b);
-    status_bar(root, ui_state, view, b);
-    timeline_bar(root, ui_state, view, &mut act);
+    // Panels first: they claim space from `root`, and the overlays are then
+    // painted into what is left over (see `overlay_rect`).
+    let screen = ctx.content_rect();
+    let status_rect = status_bar(root, ui_state, view, b);
+    let timeline_rect = timeline_bar(root, ui_state, view, &mut act);
     save_toast(ctx, ui_state);
-    if ui_state.show_dock {
-        dock(root, ui_state, view, b, &mut act);
-    }
+    let dock_rect = if ui_state.show_dock {
+        Some(dock(root, ui_state, view, b, &mut act))
+    } else {
+        None
+    };
+    draw_overlays(
+        ctx,
+        overlay_rect(screen, status_rect, timeline_rect, dock_rect),
+        ui_state,
+        view,
+        b,
+    );
     if ui_state.diag.visible {
         diag_window(ctx, ui_state, view, b, &mut act);
     }
@@ -1170,6 +1183,10 @@ pub fn draw(root: &mut egui::Ui, ui_state: &mut UiState, view: &ViewInfo, b: &Bo
 // Overlays drawn on the canvas
 // ---------------------------------------------------------------------------
 
+/// Distance from the canvas edges to the scale bar, in points. Large enough
+/// that the end ticks and the label's backing do not touch the panel borders.
+const SCALE_BAR_INSET: f32 = 16.0;
+
 /// Convert world → screen **points** (not pixels). egui works in points
 /// (logical pixels), so the result is divided by `ppp`. The `viewport_px`
 /// field name is a bit of a misnomer — it's pixels, but we're converting
@@ -1211,12 +1228,49 @@ fn drawn_pos(view: &ViewInfo, b: &Bodies, i: usize) -> (f64, f64, f64) {
     (b.x[i], b.y[i], b.z[i])
 }
 
+/// The rect of the viewport the 3D scene is actually visible through: the
+/// viewport minus the panels that are open.
+///
+/// `Context::content_rect()` is only the viewport minus OS notches, so it
+/// happily overlaps the dock and the timeline; anything drawn against it (the
+/// scale bar, the label culling) ends up under a panel. `timeline` and `dock`
+/// are `None` when those panels are hidden or absent.
+///
+/// The result is clamped to be non-negative: a window dragged smaller than the
+/// chrome leaves a degenerate rect, not an inverted one.
+fn overlay_rect(
+    screen: egui::Rect,
+    status: egui::Rect,
+    timeline: Option<egui::Rect>,
+    dock: Option<egui::Rect>,
+) -> egui::Rect {
+    let mut r = screen;
+    r.min.y = r.min.y.max(status.max.y);
+    if let Some(t) = timeline {
+        r.max.y = r.max.y.min(t.min.y);
+    }
+    if let Some(d) = dock {
+        r.min.x = r.min.x.max(d.max.x);
+    }
+    r.max = egui::pos2(r.max.x.max(r.min.x), r.max.y.max(r.min.y));
+    r
+}
+
 /// Draw the selection ring, labels, and scale bar. All three are drawn on
 /// the `background` layer so they appear under egui's own layers (the dock,
-/// the status bar) but over the wgpu scene.
-fn draw_overlays(ctx: &egui::Context, st: &UiState, view: &ViewInfo, b: &Bodies) {
+/// the status bar) but over the wgpu scene. `screen` is the canvas rect from
+/// `overlay_rect`, not the viewport.
+fn draw_overlays(
+    ctx: &egui::Context,
+    screen: egui::Rect,
+    st: &UiState,
+    view: &ViewInfo,
+    b: &Bodies,
+) {
+    if !screen.is_positive() {
+        return;
+    }
     let painter = ctx.layer_painter(egui::LayerId::background());
-    let screen = ctx.content_rect();
 
     // Selection ring.
     if let Some(id) = view.selected
@@ -1267,40 +1321,47 @@ fn draw_overlays(ctx: &egui::Context, st: &UiState, view: &ViewInfo, b: &Bodies)
         }
     }
 
-    // Scale bar.
+    // Scale bar, in the bottom-left corner of the canvas.
     // Target screen length is 110 points; convert to world units at the
     // current zoom, snap to a nice number, then convert back to points.
     // `nice_length` rounds to the nearest 1/2/5 × 10^k, so the drawn
     // length can overshoot 110 points (up to ~157); that's fine for a
-    // decorative bar but not a strict bound.
+    // decorative bar but not a strict bound. It is capped to the canvas so
+    // the end cap never runs off the edge of the view.
     let target_px = 110.0 * view.ppp as f64;
     let len_gm = nice_length(target_px / view.zoom as f64);
-    let len_px = (len_gm * view.zoom as f64) as f32 / view.ppp;
-    // y = bottom - 22 points, centered horizontally.
-    let y = screen.bottom() - 22.0;
-    let x1 = screen.center().x + len_px * 0.5;
-    let x0 = x1 - len_px;
-    let col = Color32::from_white_alpha(170);
+    let len_px = ((len_gm * view.zoom as f64) as f32 / view.ppp)
+        .min(screen.width() - 2.0 * SCALE_BAR_INSET)
+        .max(1.0);
+    let x0 = screen.left() + SCALE_BAR_INSET;
+    let x1 = x0 + len_px;
+    let y = screen.bottom() - SCALE_BAR_INSET;
+    let cx = (x0 + x1) * 0.5;
+    let col = Color32::from_white_alpha(190);
+    // Laid out first: the label's height decides the top of the backing.
+    let galley = painter.layout_no_wrap(fmt_len(len_gm, st.units_si), FontId::monospace(11.0), col);
+    let (tw, th) = (galley.size().x, galley.size().y);
+    // A dark backing keeps the bar readable over a bright star.
+    painter.rect_filled(
+        egui::Rect::from_min_max(
+            egui::pos2(x0.min(cx - tw * 0.5) - 6.0, y - 6.0 - th - 4.0),
+            egui::pos2(x1.max(cx + tw * 0.5) + 6.0, y + 6.0),
+        ),
+        4.0,
+        Color32::from_black_alpha(110),
+    );
     painter.line_segment(
         [egui::pos2(x0, y), egui::pos2(x1, y)],
         Stroke::new(1.5_f32, col),
     );
     // End caps: 4-point vertical ticks at each end.
-    painter.line_segment(
-        [egui::pos2(x0, y - 4.0), egui::pos2(x0, y + 4.0)],
-        Stroke::new(1.5_f32, col),
-    );
-    painter.line_segment(
-        [egui::pos2(x1, y - 4.0), egui::pos2(x1, y + 4.0)],
-        Stroke::new(1.5_f32, col),
-    );
-    painter.text(
-        egui::pos2((x0 + x1) * 0.5, y - 6.0),
-        Align2::CENTER_BOTTOM,
-        fmt_len(len_gm, st.units_si),
-        FontId::monospace(11.0),
-        col,
-    );
+    for x in [x0, x1] {
+        painter.line_segment(
+            [egui::pos2(x, y - 4.0), egui::pos2(x, y + 4.0)],
+            Stroke::new(1.5_f32, col),
+        );
+    }
+    painter.galley(egui::pos2(cx - tw * 0.5, y - 5.0 - th), galley, col);
 }
 
 // ---------------------------------------------------------------------------
@@ -1308,8 +1369,9 @@ fn draw_overlays(ctx: &egui::Context, st: &UiState, view: &ViewInfo, b: &Bodies)
 // ---------------------------------------------------------------------------
 
 /// Top-of-window status strip: running state, speed, time, body count, fps,
-/// warnings, and a hint about the help key.
-fn status_bar(root: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, b: &Bodies) {
+/// warnings, and a hint about the help key. Returns the strip's rect so the
+/// canvas overlays can avoid it.
+fn status_bar(root: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, b: &Bodies) -> egui::Rect {
     let ctx = &root.ctx().clone();
     let _ = ctx;
     egui::Panel::top("status")
@@ -1366,7 +1428,9 @@ fn status_bar(root: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, b: &Bodies
                     }
                 });
             });
-        });
+        })
+        .response
+        .rect
 }
 
 // ---------------------------------------------------------------------------
@@ -1390,25 +1454,37 @@ fn format_sim_time(t: f64) -> String {
 }
 
 /// Bottom bar: scrub back through recorded history. Replays are view-only;
-/// "Live" returns to the running simulation.
-fn timeline_bar(root: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, act: &mut Actions) {
-    let Some(tl) = view.timeline else { return };
+/// "Live" returns to the running simulation. Returns the bar's rect, or
+/// `None` when there is no history to scrub or the bar is hidden.
+///
+/// The button glyphs are deliberately `◀ ▶ ‖` (U+25C0, U+25B6, U+2016) and
+/// not the media controls `⏮ ⏸ ⏭`: egui is built without its bundled fonts
+/// (`epaint_default_fonts` is not in `Cargo.lock`), and those three are in
+/// none of the five embedded faces, so they drew as blank boxes. The
+/// coverage test in `theme.rs` keeps this from happening again.
+fn timeline_bar(
+    root: &mut egui::Ui,
+    st: &mut UiState,
+    view: &ViewInfo,
+    act: &mut Actions,
+) -> Option<egui::Rect> {
+    let tl = view.timeline?;
     if !st.show_timeline {
-        return;
+        return None;
     }
     let live = tl.t_now.is_none();
-    egui::Panel::bottom("timeline")
+    let shown = egui::Panel::bottom("timeline")
         .frame(panel_frame().inner_margin(egui::Margin::symmetric(10, 4)))
         .show(root, |ui| {
             ui.horizontal(|ui| {
                 if ui
-                    .small_button("⏮")
+                    .small_button("◀◀")
                     .on_hover_text("previous frame")
                     .clicked()
                 {
                     act.timeline = Some(TimelineAct::Step(-1));
                 }
-                let play = if tl.playing { "⏸" } else { "▶" };
+                let play = if tl.playing { "‖" } else { "▶" };
                 if ui
                     .add_enabled(!live, egui::Button::new(play).small())
                     .on_hover_text("play / pause the replay")
@@ -1416,7 +1492,7 @@ fn timeline_bar(root: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, act: &mu
                 {
                     act.timeline = Some(TimelineAct::Play(!tl.playing));
                 }
-                if ui.small_button("⏭").on_hover_text("next frame").clicked() {
+                if ui.small_button("▶▶").on_hover_text("next frame").clicked() {
                     act.timeline = Some(TimelineAct::Step(1));
                 }
                 let now = tl.t_now.unwrap_or(tl.t_max);
@@ -1460,6 +1536,7 @@ fn timeline_bar(root: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, act: &mu
                 );
             });
         });
+    Some(shown.response.rect)
 }
 
 // ---------------------------------------------------------------------------
@@ -1467,8 +1544,15 @@ fn timeline_bar(root: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, act: &mu
 // ---------------------------------------------------------------------------
 
 /// The left control panel. Everything is a `CollapsingHeader` so the panel
-/// can be scrolled to whatever the user cares about.
-fn dock(root: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, b: &Bodies, act: &mut Actions) {
+/// can be scrolled to whatever the user cares about. Returns the panel's rect
+/// so the canvas overlays can avoid it.
+fn dock(
+    root: &mut egui::Ui,
+    st: &mut UiState,
+    view: &ViewInfo,
+    b: &Bodies,
+    act: &mut Actions,
+) -> egui::Rect {
     let ctx = &root.ctx().clone();
     let _ = ctx;
     egui::Panel::left("dock")
@@ -1521,7 +1605,9 @@ fn dock(root: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, b: &Bodies, act:
                         _ => section_advanced(ui, st, view, act),
                     }
                 });
-        });
+        })
+        .response
+        .rect
 }
 
 fn section_simulation(
@@ -2810,5 +2896,45 @@ mod tests {
             mask |= bit;
         }
         assert_eq!(mask, 0x1FF);
+    }
+
+    /// The canvas rect must leave the panels out. `Context::content_rect()`
+    /// does not (it only knows about OS notches), which is what put the scale
+    /// bar underneath the timeline.
+    #[test]
+    fn overlay_rect_excludes_the_panels() {
+        let screen = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1000.0, 800.0));
+        let status = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1000.0, 28.0));
+
+        // No timeline yet (nothing recorded) and no dock: everything below the
+        // status bar is canvas.
+        let r = overlay_rect(screen, status, None, None);
+        assert_eq!(r.min, egui::pos2(0.0, 28.0));
+        assert_eq!(r.max, egui::pos2(1000.0, 800.0));
+
+        // Timeline at the bottom, dock on the left: both are cut out.
+        let timeline = egui::Rect::from_min_max(egui::pos2(0.0, 770.0), egui::pos2(1000.0, 800.0));
+        let dock = egui::Rect::from_min_max(egui::pos2(0.0, 28.0), egui::pos2(235.0, 770.0));
+        let r = overlay_rect(screen, status, Some(timeline), Some(dock));
+        assert_eq!(r.min, egui::pos2(235.0, 28.0));
+        assert_eq!(r.max, egui::pos2(1000.0, 770.0));
+        // The scale bar sits `SCALE_BAR_INSET` above the canvas bottom, so it
+        // has to clear the timeline's top edge.
+        assert!(r.bottom() - SCALE_BAR_INSET < timeline.top());
+    }
+
+    /// A window dragged smaller than the chrome leaves no canvas at all, and
+    /// the rect must stay degenerate rather than inverted.
+    #[test]
+    fn overlay_rect_stays_degenerate_when_the_chrome_fills_the_window() {
+        let screen = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(300.0, 200.0));
+        let status = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(300.0, 250.0));
+        let timeline = egui::Rect::from_min_max(egui::pos2(0.0, 150.0), egui::pos2(300.0, 200.0));
+        let r = overlay_rect(screen, status, Some(timeline), None);
+        assert!(!r.is_positive(), "an empty canvas must not be drawn into");
+        assert!(
+            r.width() >= 0.0 && r.height() >= 0.0,
+            "rect inverted: {r:?}"
+        );
     }
 }
