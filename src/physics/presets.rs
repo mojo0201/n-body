@@ -212,7 +212,48 @@ pub(super) fn belt_spec_for(
         sparse_belt(&mut spec, &window, (m_sun, feh, age_gyr), rng);
     }
 
+    sculpt_belt_with_planets(&mut spec, &arch, snow_line_au, planets, rng);
     spec
+}
+
+/// Carve the inner belt with the planets that actually exist.
+///
+/// The archetype picks the *shape*; this adds the two effects the planets have
+/// on it: Kirkwood gaps at the strongest interior resonances with the
+/// outermost giant (3:1, 5:2, 2:1 — the empty lanes in the real belt), and a
+/// mass depletion proportional to the compact chain's total mass, since the
+/// planets that cleared those orbits also ground the belt down.
+fn sculpt_belt_with_planets(
+    spec: &mut BeltSpec,
+    arch: &PlanetSummary,
+    snow_line_au: f64,
+    planets: &[(usize, f64, f64)],
+    rng: &mut XorShift,
+) {
+    let chain_mass: f64 = planets
+        .iter()
+        .filter(|&&(_, m, a)| m <= 50.0 && a < snow_line_au)
+        .map(|&(_, m, _)| m)
+        .sum();
+    spec.total_mass *= (1.0 / (1.0 + chain_mass / 8.0)).clamp(0.25, 1.0);
+
+    let ag = arch.a_giant_outer;
+    if !(ag > 0.0) || !ag.is_finite() {
+        return;
+    }
+    let (lo, hi) = match &spec.inner {
+        Some(inner) => (inner.a_lo_au, inner.a_hi_au),
+        None => return,
+    };
+    for (p, q) in [(1.0f64, 3.0f64), (2.0, 5.0), (1.0, 2.0)] {
+        let a = ag * (p / q).powf(2.0 / 3.0) * (1.0 + 0.01 * (rng.next_f64() - 0.5));
+        if a > lo * 1.02 && a < hi * 0.98 && spec.gaps.len() < 16 {
+            spec.gaps.push(Gap {
+                a_au: a,
+                width_au: (0.02 * a).max(0.01),
+            });
+        }
+    }
 }
 
 /// The caller's radial window for belts, plus the star's snow line.

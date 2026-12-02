@@ -1362,3 +1362,30 @@ fn spawn_solar_systems_respects_max_bodies() {
     spawn_solar_systems(&mut b, MAX_SOLAR_SYSTEMS);
     assert!(b.len() <= MAX_BODIES, "spawned {} bodies", b.len());
 }
+
+/// A giant carves Kirkwood-style gaps in the inner belt at the 3:1, 5:2 and
+/// 2:1 resonances inside its orbit.
+#[test]
+fn belt_spec_sculpts_resonance_gaps_around_the_giant() {
+    let b = Bodies::with_capacity(0);
+    // Jupiter at 5.2 AU; the main-belt window holds all three resonances.
+    let planets = vec![(1usize, 318.0, 5.2)];
+    let two_one = 5.2 * 0.5f64.powf(2.0 / 3.0); // ≈ 3.28 AU
+    let mut found = false;
+    for seed in 0..50u128 {
+        let mut rng = XorShift::new(seed);
+        let spec = belt_spec_for(&b, M_SUN_ME, 0.0, 4.6, &planets, 2.7, 2.0, 4.5, &mut rng);
+        if spec.inner.is_none() {
+            continue; // the debris-belt occurrence gate said no
+        }
+        assert!(
+            spec.gaps.iter().any(|g| (g.a_au - two_one).abs() < 0.05),
+            "seed {seed}: no 2:1 gap near {two_one:.2} AU in {:?}",
+            spec.gaps
+        );
+        found = true;
+        break;
+    }
+    assert!(found, "no seed produced an inner belt");
+}
+
