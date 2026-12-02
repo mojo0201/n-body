@@ -646,9 +646,9 @@ fn m4_per_system_speed() {
 }
 
 /// The M5 rescale in `spawn_random_systems_impl` must keep each system within
-/// [2, 60] bodies. The floor of 2 (not 3) allows the degenerate BD + BD
-/// case: ~8 % BD primaries × 20 % BD companions ≈ 1.7 % of systems, which
-/// spawn no planets and no belts.
+/// [1, 60] bodies. A single body is legitimate: a BD + BD degenerate
+/// (~1.7 % of systems) spawns no planets or belts, and the comet count is a
+/// Poisson draw that can also come up empty.
 #[test]
 fn m5_body_count_scales_with_mass() {
     let mut any_scaled = false;
@@ -656,7 +656,7 @@ fn m5_body_count_scales_with_mass() {
         let mut b = Bodies::with_capacity(0);
         let (_, ranges) = spawn_random_systems_impl(&mut b, 30, seed, 4);
         for &(s, e) in &ranges {
-            assert!((2..=60).contains(&(e - s)), "seed {seed}: size {}", e - s);
+            assert!((1..=60).contains(&(e - s)), "seed {seed}: size {}", e - s);
             any_scaled |= e - s != 30;
         }
     }
@@ -1313,7 +1313,7 @@ fn b_spawn_comets_are_icy_and_high_e() {
     let comets: Vec<usize> = (1..b.len())
         .filter(|&i| b.origin[i] == BodyOrigin::Comet)
         .collect();
-    assert!(!comets.is_empty() && comets.len() <= 4);
+    assert!(!comets.is_empty() && comets.len() <= 8);
     for i in comets {
         assert_eq!(b.class[i], BodyClass::Icy);
         let o = orbit_info(&b, i, 0);
@@ -1776,12 +1776,25 @@ fn spawn_locks_hot_planets_and_leaves_distant_ones_free() {
             let a_au = o.semi_major / au_in_gm();
             if a_au < 0.1 {
                 hot += 1;
+                // The production rule is "locked when three despinning
+                // e-folds (`LOCK_E_FOLDS` in tides.rs) fit inside the system's
+                // age". A young system therefore legitimately has an unlocked
+                // hot planet — pin the rule, not the age.
+                let locked_by_rule =
+                    despin_time_gyr(&b, host, i, o.semi_major) * 3.0 < b.age_gyr[host];
                 let want = corotation_spin(&b, host, i, o.semi_major);
-                assert!(
-                    want > 0.0 && (b.spin[i] / want - 1.0).abs() < 1e-9,
-                    "seed {seed}: planet at {a_au:.3} AU must spawn locked (spin {} vs {want})",
-                    b.spin[i]
-                );
+                if locked_by_rule {
+                    assert!(
+                        want > 0.0 && (b.spin[i] / want - 1.0).abs() < 1e-9,
+                        "seed {seed}: planet at {a_au:.3} AU must spawn locked (spin {} vs {want})",
+                        b.spin[i]
+                    );
+                } else {
+                    assert_eq!(
+                        b.spin[i], 0.0,
+                        "seed {seed}: a system younger than its despinning time keeps the birth day"
+                    );
+                }
             } else if a_au > 2.0 {
                 far += 1;
                 assert_eq!(

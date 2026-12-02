@@ -624,8 +624,9 @@ pub(in crate::physics) fn spawn_comets(
     if budget == 0 {
         return;
     }
-    // A system has 1–3 comets on average (Poisson mean 1.5).
-    let n = poisson(rng, 1.5).clamp(0, 4).min(budget);
+    // A system has a handful of comets (Poisson mean 2.5, capped at 8): more
+    // than a token sprinkle, and the extra bodies feed the dust fields.
+    let n = poisson(rng, 2.5).clamp(0, 8).min(budget);
 
     for _ in 0..n {
         // Perihelion 0.2–3.0 AU — inside the snow line, so they become active.

@@ -1090,7 +1090,13 @@ pub(in crate::physics) fn spawn_system_opts(
     }
 
     recenter_com(b);
-    if relax_frac > 0.0 && is_early_system(b) {
+    // Leave a deterministic fraction of systems unrelaxed so their packed
+    // giant pairs scatter in the live simulation instead of being sanded down
+    // at spawn. The choice is hashed from the seed, so it adds no draw to the
+    // main stream.
+    let mut live_rng = XorShift::new(seed ^ 0x4C49_5645_4C59);
+    let live_scatter = live_rng.next_f64() < 0.12;
+    if relax_frac > 0.0 && is_early_system(b) && !live_scatter {
         evolve_early_scaled(b, relax_frac);
         recenter_com(b);
     }

@@ -141,7 +141,7 @@ pub(in crate::physics) fn spawn_ms_frame(
     }
     let p_second = (0.10 * giant_occ).min(0.5);
     let unstable_giants = has_giant && rng.next_f64() < P_UNSTABLE_GIANTS;
-    let n_giants = if unstable_giants {
+    let mut n_giants = if unstable_giants {
         2 + (rng.next_f64() < 0.4) as usize + (rng.next_f64() < 0.15) as usize
     } else if has_giant {
         if rng.next_f64() < 1.0 - p_second {
@@ -172,7 +172,10 @@ pub(in crate::physics) fn spawn_ms_frame(
         && a_hj >= a_lo
         && a_hj <= a_hi;
     if has_hj {
+        // Hot Jupiters are overwhelmingly lone giants (Steffen 2012): zero
+        // the compact chain and the cold-giant branch in the same system.
         n_compact = 0;
+        n_giants = 0;
     }
 
     // Every planet placed so far, as (index, mass, semi-major axis). Passed
@@ -256,8 +259,11 @@ pub(in crate::physics) fn spawn_ms_frame(
     // Real systems (WASP-107, WASP-117) put one giant at 0.1–1 AU with
     // moderate eccentricity — inside the snow line.
     // About 10 % of giant hosts, not 10 % of all hosts.
+    // Warm Jupiters anti-correlate with close-in super-Earth chains (Kepler +
+    // RV): 10 % of giant hosts generally, 3 % when a chain is present.
+    let p_warm = if n_compact > 0 { 0.03 } else { 0.10 };
     let has_warm =
-        has_giant && rng.next_f64() < 0.10 && n_compact + n_giants < max_planets_here && !has_hj;
+        has_giant && rng.next_f64() < p_warm && n_compact + n_giants < max_planets_here && !has_hj;
     let mut placed_w = 0usize;
     if has_warm {
         // Log-uniform from 0.1 AU (or 1.5x the inner edge) to 1 AU (or 0.9
@@ -377,7 +383,9 @@ pub(in crate::physics) fn spawn_ms_frame(
         if rng.next_f64() > 0.7 {
             continue;
         }
-        let n_moons = 1 + (rng.next_f64() * 4.0).floor() as usize; // 1..=4
+        // Real giants keep a handful of regular satellites (Jupiter's four
+        // Galileans); 2–6 is the range this body budget supports.
+        let n_moons = 2 + (rng.next_f64() * 5.0).floor() as usize; // 2..=6
         if moons_spawned + n_moons > moon_budget_limit {
             // Don't eat the whole background budget on moons.
             break;
@@ -393,12 +401,21 @@ pub(in crate::physics) fn spawn_ms_frame(
         if a_lo_m >= a_hi_m {
             continue;
         }
-        // Spread moons evenly in semi-major axis within the allowed range.
+        // Regular satellites: spread in semi-major axis, with a 2:1 pair
+        // (Io–Europa / Europa–Ganymede style) for the first two.
+        let mut prev_a = a_lo_m;
         for k in 0..n_moons {
             let m_ratio = 10f64.powf(-4.5 + rng.next_f64() * 1.0); // 3e-5 to 3e-4
             let m_moon = m_p * m_ratio;
-            let frac = (k as f64 + 1.0) / (n_moons as f64 + 1.0);
-            let a_moon = a_lo_m * (a_hi_m / a_lo_m).powf(frac);
+            let a_moon = if k == 1 {
+                let pair = prev_a * 2f64.powf(2.0 / 3.0) * (1.01 + 0.01 * rng.next_f64());
+                pair.min(a_hi_m)
+            } else {
+                let frac = (k as f64 + 1.0) / (n_moons as f64 + 1.0);
+                a_lo_m * (a_hi_m / a_lo_m).powf(frac)
+            }
+            .max(a_lo_m);
+            prev_a = a_moon;
             let angle = rng.next_f64() * std::f64::consts::TAU;
             let c6 = [fr.centre.0, fr.centre.1, 0.0, fr.centre.2, fr.centre.3, 0.0];
             let n_orb = orbit_normal(b, giant_idx, c6);
@@ -407,6 +424,26 @@ pub(in crate::physics) fn spawn_ms_frame(
             let moon_idx =
                 push_circular_about(b, giant_idx, n_orb, tilt, a_moon, angle, m_moon, BodyKind::Planet);
             // Inherit the giant's composition class so moons stay Icy.
+            b.class[moon_idx] = b.class[giant_idx];
+            b.bulk_density[moon_idx] = draw_density(rng, b.class[moon_idx]);
+            b.r[moon_idx] = b.radius_now(moon_idx);
+            moons_spawned += 1;
+        }
+        // ~10 % of giants keep a captured, retrograde irregular at a few times
+        // the regular satellites' distance (Phoebe, Triton-style).
+        if rng.next_f64() < 0.10 && moons_spawned < moon_budget_limit {
+            let a_irr = (r_hill * (0.15 + 0.20 * rng.next_f64())).max(a_hi_m * 1.5);
+            let angle = rng.next_f64() * std::f64::consts::TAU;
+            // Retrograde: tilt past 90°.
+            let tilt = (
+                std::f64::consts::PI - 20f64.to_radians() - 40f64.to_radians() * rng.next_f64(),
+                rng.next_f64() * std::f64::consts::TAU,
+            );
+            let m_irr = m_p * 10f64.powf(-6.0 + rng.next_f64());
+            let c6 = [fr.centre.0, fr.centre.1, 0.0, fr.centre.2, fr.centre.3, 0.0];
+            let n_orb = orbit_normal(b, giant_idx, c6);
+            let moon_idx =
+                push_circular_about(b, giant_idx, n_orb, tilt, a_irr, angle, m_irr, BodyKind::Planet);
             b.class[moon_idx] = b.class[giant_idx];
             b.bulk_density[moon_idx] = draw_density(rng, b.class[moon_idx]);
             b.r[moon_idx] = b.radius_now(moon_idx);
@@ -479,7 +516,7 @@ pub(in crate::physics) fn spawn_ms_frame(
     // Nothing inside the P-type limit, nothing beyond the S-type limit.
     // Single stars: no lower bound (sungrazers are fine).
     let window = (if a_lo > inner_au { a_lo } else { 0.0 }, a_hi);
-    let comet_budget = avail_after_belts.min(4);
+    let comet_budget = avail_after_belts.min(8);
     let len_before_comets = b.len();
     spawn_comets(b, fr.centre, snow_line_au, window, comet_budget, rng);
     let comet_budget_used = b.len() - len_before_comets;
