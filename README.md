@@ -103,6 +103,9 @@ every later draw.
   10 ± 2 Gyr; 30 % young, 2.5 Gyr e-folding), truncated at the age of the
   universe, so young discs and debris belts are common enough to see.
 - Giant phases, supernova kicks, white dwarf / brown dwarf cooling, remnants.
+- Spectral class `star_class` runs M..O, with the B/O divide at 16 M☉: an O star
+  reads as "O-type star" in the body list and the inspector rather than as its
+  neighbour, and O stars draw bluest in the temperature-less colour fallback.
 
 **Climate**
 - `equilibrium_temp(s)` assumes Bond albedo 0.3 (255 K at 1 S⊕);
@@ -118,6 +121,13 @@ every later draw.
 - Hot Jupiters are inflated up to ~25 % above ~150 S⊕.
 - About 25 % of rocky planets of 0.3–50 M⊕ with room in their Hill sphere get an
   impact-formed moon of 0.3–3 % of the planet's mass.
+- A spawned planet is *labelled* from its host's light, using the same
+  equilibrium temperature as its colour (`planet_thermal_class`, bands at
+  250 / 900 / 2000 K): `frozen rocky world` → `temperate rocky world` →
+  `hot rocky world` → `lava world`, and `gas giant` → `warm gas giant` →
+  `hot Jupiter` → `ultra-hot Jupiter`. With no host light to judge by (a black
+  hole, or a parent cache that is stale after an edit) the label falls back to
+  the mass class alone.
 - Gas giants in ~70 % of systems carry 2–6 regular moons (the first pair in a
   2:1 commensurability), and ~10 % of those get a captured, retrograde
   irregular at a few Hill radii.
@@ -127,7 +137,8 @@ every later draw.
   scale log-uniform 0.7–4.2°, so Kepler-flat ≈1° up to dynamically hot ≈4°);
   small-body populations use their own dispersions — asteroid belt 7°, Hilda 8°,
   Trojans 12°, cold Kuiper 2°, hot/resonant/scattered Kuiper 10–15°,
-  short-period comets 12° — and long-period comets (a > 200 AU) are isotropic.
+  short-period comets 12°, Centaurs 11°, near-Earth objects 8° — and
+  long-period comets (a > 200 AU) are isotropic.
 - `set_inclination_scale(s)` is a global multiplier on every draw: 1 is the
   default (realistic), 0 makes every orbit coplanar, which is what
   `examples/baseline.rs` pins. There is no UI control for it yet; the dock only
@@ -153,6 +164,16 @@ every later draw.
   would never get to act; locked, it inspirals as observed. Distant planets
   keep their birth day — Jupiter really is supersynchronous.
 - Spin transfer stops at corotation so a light body cannot overshoot.
+- A neutron star takes the collapsing core's angular momentum with it:
+  `ns_birth_spin` draws a log-uniform period (50 ms–3 s, with 10 % recycled to
+  1.6–30 ms) from a **private stream seeded from the body id**, so a remnant
+  forming mid-run does not renumber anything. That spin is what the label reads:
+  `millisecond pulsar` ≤ 30 ms, `pulsar` ≤ 30 s (the death line), plain
+  `neutron star` beyond. A preset can pin the measured period with
+  `"spin_period_s"` (B1257+12 = 6.22 ms, B1620−26 A = 11 ms), and a preset that
+  declares a neutron star without one still gets a birth spin. Tides never reach
+  these bodies — the planets of a pulsar sit millions of host radii outside
+  `TIDAL_MAX_RADII` — so the spin is dynamically inert.
 - `tidal_heating_w` (Peale 1979) is shown in the planet panel and added to the
   climate estimate and the colour, so a tidally worked moon is warmer than
   sunlight alone makes it.
@@ -173,8 +194,8 @@ every later draw.
 - Spawn already places ~30 % of compact chains just wide of 3:2 or 2:1.
 
 **Small bodies**
-- Yarkovsky transverse acceleration for belt, Trojan, Hilda and debris bodies under
-  100 km, with a hidden ± spin sense.
+- Yarkovsky transverse acceleration for belt, Trojan, Hilda, debris and
+  near-Earth bodies under 100 km, with a hidden ± spin sense.
 - Radiation pressure: the dust model's β = F_rad/F_grav also acts on bodies. It is
   negligible for planetesimals (β ≈ 1e-10 at 100 km) and passes the 1/2 blow-out
   limit only for sub-micrometre grains.
@@ -182,6 +203,23 @@ every later draw.
   2:1 resonances with the outermost giant, and a mass scaled by the compact
   chain that cleared it.
 - A system carries a Poisson handful of evolved comets (mean 2.5, capped at 8).
+- The two populations *between* the belts and the planets are Centaurs (icy
+  escaped KBOs, log-uniform 5–30 AU, e ≤ 0.7) and near-Earth objects (rocky,
+  0.6–1.3 AU, e ≤ 0.6 — the population Yarkovsky is measured on, and the only
+  new origin in its allow-list). The spawner fills them from whatever body
+  budget the architecture left unused and from a private stream seeded from the
+  system seed, so no existing draw moves and no system exceeds its requested
+  body count; single-star systems only, since a 5–30 AU orbit is not stable
+  beside a companion. A preset can author either with
+  `"origin": "centaur"` / `"neo"`.
+- Rings are up to 30 icy particles in the planet's orbital plane (`add_ring`:
+  the panel's slider spawns 1e-4 of the planet's mass over 1.4–2.6 R_p — visible
+  but ~700× Saturn's 1.5e-7). A preset declares the measured ring instead, in
+  planet radii: `"rings": { "particles": 30, "mass_frac": 1.5e-7, "r_in": 1.24,
+  "r_out": 2.33 }`. The particles come from their own seeded stream, so a ring
+  never renumbers a preset's phases, and an over-heavy ring (> 1e-3 M_p), one
+  starting inside the planet, or one that would contain a declared moon raises a
+  warning. `solar_system.json` gives Saturn, Jupiter and Uranus their rings.
 
 **Visuals**
 - Planet colours follow equilibrium temperature: giants by Sudarsky class, rocky
@@ -219,7 +257,9 @@ checkbox switches the boosts on, which is what you want for a demo.
 `Bodies::push` does not check `MAX_BODIES` itself. Every caller that adds bodies
 does: collisions, the spawners (random and Solar System clusters clamp the system
 count), user edits, and the check on load. The UI warns when a random spawn request
-would be clamped to fit.
+would be clamped to fit. The Solar System cluster measures each system's actual
+body count while building it, so its cap holds for whatever the preset contains
+(rings, belts, moons) rather than for a hand-tallied estimate.
 
 ## Building and testing
 
@@ -279,8 +319,20 @@ scripts/ci-slow.sh                         # the 15 ignored tests, ~14 min
   measured/model table (`WD_R_TABLE`, 0.2–1.4 M☉) and neutron stars a mild
   `R ∝ M^-0.12` anchored so it passes through both NICER measurements
   (13.0 km at 1.4 M☉, 12.4 km at 2.08 M☉; 13.3 → 12.2 km over the full
-  1.17–2.35 M☉ range). There is no TOV solve and no crystallization,
-  magnetic-field or spin-down evolution.
+  1.17–2.35 M☉ range). There is no TOV solve and no crystallization. A neutron
+  star's rotation is its birth spin and nothing else: no spin-down, no magnetic
+  field, so a magnetar and a radio pulsar are the same body here.
+- **Late stellar phases.** Only main sequence, red giant and red supergiant
+  exist. There is no subgiant, no asymptotic giant branch, and no
+  Wolf–Rayet/stripped-envelope stage before core collapse; a supernova is a
+  flash plus a kind swap (`become_remnant`), with no supernova remnant or
+  planetary nebula left behind.
+- **Black dwarfs.** White dwarfs cool along the Mestel law but are never
+  relabelled: the universe is ~10¹⁵ yr short of the first one, so this is a
+  choice about what to call a body, not a missing formula.
+- **Ring rendering.** Rings are point particles (up to 30 tracers), not an
+  annulus: there is no ring-disk render pass, so at system zoom they read as
+  faint points around the planet rather than as a disc.
 - **Planet interiors.** A spawned planet's radius comes from its sampled bulk
   density, not from a composition model; `planet_true_r` (the `ROCKY_R_M_MAX` /
   `GIANT_R_TABLE` law) is the fallback used for defaults, insights and new
