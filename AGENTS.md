@@ -17,14 +17,14 @@ Build and run:
 
 Test:
 
-- `cargo test --lib` — ~650 headless physics tests; 15 are `#[ignore]`d.
+- `cargo test --lib` — ~675 headless physics tests; 15 are `#[ignore]`d.
 - `scripts/ci-slow.sh` — the 15 ignored slow tests, run serially, ~25 min. Use before a release or when touching the spawner, early-evolution, or moon code.
-- `scripts/ci.sh` — the whole gate: clippy, unit tests, release headless, CLI contract, examples build, sweep.sh format. Run before pushing.
+- `scripts/ci.sh` — the whole gate: clippy, rustfmt, unit tests, release headless, CLI contract, examples build, sweep.sh format. Run before pushing.
 
 Lint and format:
 
 - `cargo clippy --all-targets -- -D warnings` — CI treats warnings as errors.
-- `cargo fmt` / `cargo fmt --check` — keep new code rustfmt-clean. The wider tree still has formatting drift; do not reformat unrelated files inside a feature change.
+- `cargo fmt` / `cargo fmt --check` — the tree is rustfmt-clean and `scripts/ci.sh` enforces `cargo fmt --check`; keep new code formatted.
 
 Toolchain notes: edition 2024 (let-chains `if let ... && ...` are used throughout);
 `.cargo/config.toml` builds with `-C target-cpu=native`, so binaries are tied to the

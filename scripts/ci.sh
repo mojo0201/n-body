@@ -3,13 +3,14 @@
 #
 # Runs, in order:
 #   1. clippy (all targets, warnings = errors)
-#   2. unit tests
-#   3. release build of headless
-#   4. headless CLI contract (--n 0 → exit 2; --min-ratio fail/pass; --json;
+#   2. rustfmt (formatting is enforced)
+#   3. unit tests
+#   4. release build of headless
+#   5. headless CLI contract (--n 0 → exit 2; --min-ratio fail/pass; --json;
 #      --quiet --json → exactly 1 line; --solar smoke run)
-#   5. every example compiles (they are the project's ad-hoc diagnostics and
+#   6. every example compiles (they are the project's ad-hoc diagnostics and
 #      are the first thing to rot when a signature changes)
-#   6. sweep.sh output format (header + rows, all 6-tab TSV fields) and
+#   7. sweep.sh output format (header + rows, all 6-tab TSV fields) and
 #      --help does not leak shell code
 #
 # Exits 0 only if every gate passes. Any failure leaves the last command's
