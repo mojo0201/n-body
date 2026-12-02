@@ -27,6 +27,7 @@ pub(in crate::physics) fn spawn_architecture(
                 inner_au: inner,
                 a_lo_au: inner,
                 a_hi_au: f64::INFINITY,
+                hj_floor_au: (2.5 * r_star_au).max(0.005),
                 occ_scale: 1.0,
                 m_star: b.m[prim],
                 age_gyr: b.age_gyr[prim],
@@ -58,6 +59,12 @@ pub(in crate::physics) struct Frame {
     pub(in crate::physics) a_lo_au: f64,
     /// S-type stability limit (nothing outside this).
     pub(in crate::physics) a_hi_au: f64,
+    /// Innermost orbit a hot Jupiter may take: the Roche limit of the host,
+    /// raised to the P-type limit for circumbinary hosts. Hot Jupiters are the
+    /// one class allowed inside `a_lo_au`, which for a single star is the
+    /// compact chain's inner edge (a 2–20 d Kepler period), not a stability
+    /// limit.
+    pub(in crate::physics) hj_floor_au: f64,
     /// Multiplier on planet-occurrence rates (0 = suppress all planets).
     pub(in crate::physics) occ_scale: f64,
     /// Mass in Earth masses of the star or pair that belts and moons orbit.
@@ -155,21 +162,32 @@ pub(in crate::physics) fn spawn_ms_frame(
     .min(max_planets_here.saturating_sub(n_compact));
 
     // Hot Jupiters: ~1 % of FGK hosts, ~0.1 % of M dwarfs, and mostly lone
-    // (Steffen 2012). Decide up front so the slot is removed from every
-    // later budget (compact chain, giants, moons).
+    // (Steffen 2012). Decided up front so the slot is removed from every later
+    // budget (compact chain, giants, moons).
     //
-    // Orbit is capped at P ~ 7 d (a = 0.07 AU · m^(1/3)); without the cap the
-    // inner-edge scaling alone would reach ~0.5 AU for some hosts.
+    // The orbit is drawn from the observed range (P = 2-7 d, i.e. 0.03-0.07 AU
+    // for a Sun-like host, scaling as m^(1/3)) and floored at the Roche limit.
+    // It must NOT be pegged to `inner_au`: that is the *compact chain's* inner
+    // edge (a 2-20 d Kepler period, 0.03-0.15 AU), so tying the hot Jupiter to
+    // it disabled the branch on every host whose chain started wide of ~0.06 AU.
+    //
+    // 0.01 is per host, before the metallicity boost: `giant_occ` averages ~1.0
+    // over the spawned population, because the age-metallicity trend pushes old
+    // hosts to [Fe/H] ~ -0.2. Measured 3/572 = 0.5 % of FGK hosts on seeds
+    // 0..4000 (evolved hosts with a large Roche floor and circumbinary hosts
+    // take the rest); the pre-fix 0.006 assumed a mean boost of 1.53.
     let hj_frac = if (0.5..2.0).contains(&m_sun) {
-        0.006
+        0.01
     } else {
         0.001
     };
-    let a_hj = (inner_au * (1.5 + rng.next_f64() * 2.0)).min(0.07 * m_sun.cbrt());
+    let a_top = 0.07 * m_sun.cbrt();
+    let a_hj = (0.03 * (a_top / 0.03).powf(rng.next_f64())).max(fr.hj_floor_au);
     let has_hj = rng.next_f64() < (hj_frac * giant_occ).min(0.5)
         && n_giants < max_planets_here
-        && a_hj >= inner_au * 1.2
-        && a_hj >= a_lo
+        // A circumbinary floor (or a large host) can push the draw out of the
+        // hot-Jupiter range; such a host simply gets no hot Jupiter.
+        && a_hj <= a_top
         && a_hj <= a_hi;
     if has_hj {
         // Hot Jupiters are overwhelmingly lone giants (Steffen 2012): zero
@@ -306,7 +324,7 @@ pub(in crate::physics) fn spawn_ms_frame(
             break;
         }
         let m = sample_mass_power_law(rng, MASS_GIANT_MIN, MASS_GIANT_MAX, MASS_PLAW_GIANT)
-                .min(giant_cap);
+            .min(giant_cap);
         // Observed giants are fairly eccentric (mean e ~ 0.2 for a lone
         // giant, Kipping 2013); multi-giant systems are rounder.
         let sigma_e = if n_giants == 1 { 0.15 } else { 0.08 };
@@ -421,8 +439,16 @@ pub(in crate::physics) fn spawn_ms_frame(
             let n_orb = orbit_normal(b, giant_idx, c6);
             // Regular satellites of giants sit within ~1-2 degrees of the equator.
             let tilt = tilt_rayleigh(tilt_key(&[angle, a_moon]), 1.5);
-            let moon_idx =
-                push_circular_about(b, giant_idx, n_orb, tilt, a_moon, angle, m_moon, BodyKind::Planet);
+            let moon_idx = push_circular_about(
+                b,
+                giant_idx,
+                n_orb,
+                tilt,
+                a_moon,
+                angle,
+                m_moon,
+                BodyKind::Planet,
+            );
             // Inherit the giant's composition class so moons stay Icy.
             b.class[moon_idx] = b.class[giant_idx];
             b.bulk_density[moon_idx] = draw_density(rng, b.class[moon_idx]);
@@ -442,8 +468,16 @@ pub(in crate::physics) fn spawn_ms_frame(
             let m_irr = m_p * 10f64.powf(-6.0 + rng.next_f64());
             let c6 = [fr.centre.0, fr.centre.1, 0.0, fr.centre.2, fr.centre.3, 0.0];
             let n_orb = orbit_normal(b, giant_idx, c6);
-            let moon_idx =
-                push_circular_about(b, giant_idx, n_orb, tilt, a_irr, angle, m_irr, BodyKind::Planet);
+            let moon_idx = push_circular_about(
+                b,
+                giant_idx,
+                n_orb,
+                tilt,
+                a_irr,
+                angle,
+                m_irr,
+                BodyKind::Planet,
+            );
             b.class[moon_idx] = b.class[giant_idx];
             b.bulk_density[moon_idx] = draw_density(rng, b.class[moon_idx]);
             b.r[moon_idx] = b.radius_now(moon_idx);
@@ -464,7 +498,9 @@ pub(in crate::physics) fn spawn_ms_frame(
         if moons_spawned + 1 > moon_budget_limit {
             break;
         }
-        let seed = (pm.to_bits() ^ b.x[pi].to_bits().rotate_left(17) ^ b.y[pi].to_bits().rotate_left(41)) as u128;
+        let seed = (pm.to_bits()
+            ^ b.x[pi].to_bits().rotate_left(17)
+            ^ b.y[pi].to_bits().rotate_left(41)) as u128;
         let mut mrng = XorShift::new(seed ^ 0x4D4F_4F4E);
         if mrng.next_f64() > 0.25 {
             continue;
@@ -483,7 +519,8 @@ pub(in crate::physics) fn spawn_ms_frame(
         let n_orb = orbit_normal(b, pi, c6);
         // Giant-impact moons start close to the planet's orbital plane (the Moon: 5 degrees).
         let tilt = tilt_rayleigh(tilt_key(&[angle, a_moon]), 4.0);
-        let moon_idx = push_circular_about(b, pi, n_orb, tilt, a_moon, angle, m_moon, BodyKind::Planet);
+        let moon_idx =
+            push_circular_about(b, pi, n_orb, tilt, a_moon, angle, m_moon, BodyKind::Planet);
         b.class[moon_idx] = b.class[pi];
         b.bulk_density[moon_idx] = draw_density(&mut mrng, b.class[moon_idx]);
         b.r[moon_idx] = b.radius_now(moon_idx);

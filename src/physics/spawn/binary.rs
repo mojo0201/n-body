@@ -24,7 +24,7 @@ fn sample_system_age(rng: &mut XorShift) -> f64 {
 }
 
 ///
-/// Ages are drawn uniformly over cosmic time (0 to `AGE_UNIVERSE_GYR`).
+/// Ages come from `sample_system_age` (70 % old, 30 % young — see above).
 /// A star whose sampled age exceeds its total lifetime is instead spawned as
 /// its remnant (kind, mass and cooling age), preserving `m_init`. Surviving
 /// stars are placed on the main sequence or giant branch at the mass and radius
@@ -295,7 +295,14 @@ pub(in crate::physics) fn place_outer_star(
     let (rx, ry, rz, rvx, rvy, rvz) =
         kepler_state_incl(G * mt, s.a_au * au, s.ecc, nu, omega, inc, node);
     let (f_in, f_out) = (s.m / mt, m_in / mt);
-    let (dx, dy, dz, dvx, dvy, dvz) = (f_in * rx, f_in * ry, f_in * rz, f_in * rvx, f_in * rvy, f_in * rvz);
+    let (dx, dy, dz, dvx, dvy, dvz) = (
+        f_in * rx,
+        f_in * ry,
+        f_in * rz,
+        f_in * rvx,
+        f_in * rvy,
+        f_in * rvz,
+    );
 
     // Single fused pass: accumulate the pre-shift COM and translate every
     // inner body by the same barycentric offset. Reading the pre-shift
@@ -326,8 +333,16 @@ pub(in crate::physics) fn place_outer_star(
     // barycentric offset.
     let star = push3(
         b,
-        [cx / m_in + f_out * rx, cy / m_in + f_out * ry, cz / m_in + f_out * rz],
-        [cvx / m_in + f_out * rvx, cvy / m_in + f_out * rvy, cvz / m_in + f_out * rvz],
+        [
+            cx / m_in + f_out * rx,
+            cy / m_in + f_out * ry,
+            cz / m_in + f_out * rz,
+        ],
+        [
+            cvx / m_in + f_out * rvx,
+            cvy / m_in + f_out * rvy,
+            cvz / m_in + f_out * rvz,
+        ],
         s.m,
         BodyKind::Star,
     );
@@ -404,6 +419,10 @@ pub(in crate::physics) fn spawn_binary_planets(
             inner_au: inner,
             a_lo_au: inner.max(HW_MARGIN_P * a_crit_p),
             a_hi_au: a_outer_limit_au,
+            // Circumbinary hot Jupiters do not exist (the disk cavity is
+            // wider), so the P-type limit is the floor and the `a_hj <=
+            // a_top` check below then rejects every one of them.
+            hj_floor_au: (HW_MARGIN_P * a_crit_p).max(0.005),
             occ_scale: BIN_OCC_P,
             m_star: mt,
             age_gyr: b.age_gyr[if m1 >= m2 { prim } else { comp }],
@@ -428,6 +447,7 @@ pub(in crate::physics) fn spawn_binary_planets(
             inner_au: inner_s,
             a_lo_au: inner_s,
             a_hi_au: a_hi_s.min(a_outer_limit_au),
+            hj_floor_au: (2.5 * r_host_au).max(0.005),
             occ_scale: BIN_OCC_S * (bi.a_au / 200.0).clamp(0.1, 1.0),
             m_star: b.m[host],
             age_gyr: b.age_gyr[host],

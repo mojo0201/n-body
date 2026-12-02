@@ -14,11 +14,12 @@
 //! `TAU` is written fully qualified (`std::f64::consts::TAU`) below, matching
 //! the existing style here; the bare name is not in scope via the globs.
 //!
-//! Four `#[ignore]`d tests (`g_ic_primary_diversity`, `g_ic_hot_jupiter_rate`,
+//! Five `#[ignore]`d tests (`g_ic_primary_diversity`,
+//! `g_ic_hot_jupiter_rate`, `g_ic_imf_median_mass`,
 //! `hierarchical_stars_respect_stability_limit`,
-//! `spawn_triples_and_quadruples_exist`) each run 1 500–4 000 full
+//! `spawn_triples_and_quadruples_exist`) each run 1 000–4 000 full
 //! `spawn_system` draws. A draw is not cheap — it runs the early-evolution
-//! integrator — so the tests take 2–4 min. Run them with:
+//! integrator — so the tests take a minute or more each. Run them with:
 //!     cargo test --lib physics::tests::spawn -- --ignored
 
 use super::super::*;
@@ -135,6 +136,7 @@ fn g_ic_primary_mix_realistic() {
 /// degenerating to a uniform draw. A median outside [0.2, 0.6] points to a
 /// wrong endpoint or exponent.
 #[test]
+#[ignore = "1 000 spawns, each a full early-evolution integration; >60 s. Run with -- --ignored"]
 fn g_ic_imf_median_mass() {
     let mut ms: Vec<f64> = Vec::new();
     for seed in 0..1000u128 {
@@ -151,14 +153,19 @@ fn g_ic_imf_median_mass() {
 }
 
 /// Hot Jupiters occur in ~1 % of FGK hosts (Steffen 2012). The wide
-/// [0.3 %, 3 %] band accommodates Poisson noise over 2000 seeds plus the
+/// [0.3 %, 3 %] band accommodates Poisson noise over 4000 seeds plus the
 /// per-host metallicity boost from `giant_occ`.
+///
+/// 4000 seeds, not 2000: only ~14 % of draws give a 0.5–2 M☉ main-sequence
+/// single star, so 2000 seeds yield ~277 hosts and an expected handful of hot
+/// Jupiters — too few to tell a 1 % rate from zero. 4000 doubles the host
+/// count for about a minute more.
 #[test]
-#[ignore = "2 000 draws, each a full early-evolution integration; ~148 s. Run with -- --ignored"]
+#[ignore = "4 000 draws, each a full early-evolution integration; ~160 s. Run with -- --ignored"]
 fn g_ic_hot_jupiter_rate() {
     let au = au_in_gm();
     let (mut hosts, mut hj) = (0u32, 0u32);
-    for seed in 0..2000u128 {
+    for seed in 0..4000u128 {
         let mut b = Bodies::with_capacity(30);
         spawn_system(&mut b, 30, seed);
         assert!(b.len() <= 30, "seed {}: {} bodies", seed, b.len());
