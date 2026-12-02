@@ -1366,3 +1366,24 @@ fn x_surface_climate_adds_internal_heat() {
     assert_eq!(heating_flux_s(1e-3, 0.0), 0.0);
     assert!(heating_flux_s(1e-3, 1e17).is_finite());
 }
+
+/// The star-formation history must be weighted towards old field stars while
+/// keeping a young tail, and never exceed the age of the universe.
+#[test]
+fn x_spawned_ages_follow_the_field_distribution() {
+    let mut ages: Vec<f64> = Vec::new();
+    for seed in 0..1000u128 {
+        let mut b = Bodies::with_capacity(1);
+        let mut rng = XorShift::new(seed);
+        // 0.3 M☉ never leaves the main sequence within 13.8 Gyr, so the
+        // stored age is the system age (not a remnant cooling age).
+        let i = spawn_aged_primary(&mut b, 0.3 * M_SUN_ME, BodyKind::Star, &mut rng);
+        ages.push(b.age_gyr[i]);
+    }
+    ages.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let med = ages[ages.len() / 2];
+    assert!((8.0..=12.0).contains(&med), "median age {med}");
+    assert!(ages[0] < 1.0, "no young tail: min {}", ages[0]);
+    assert!(*ages.last().unwrap() <= AGE_UNIVERSE_GYR + 1e-9);
+}
+

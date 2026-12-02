@@ -2,7 +2,27 @@
 
 use super::*;
 
-/// Push the primary of a random system at the origin and give it an age.
+/// System age in Gyr from a two-component star-formation history: 70 % old
+/// (Gaussian 10 ± 2 Gyr) and 30 % young (exponential, 2.5 Gyr e-folding),
+/// both truncated at the age of the universe.
+///
+/// A uniform draw over cosmic time over-represents the very young; the local
+/// field is weighted towards 8–12 Gyr, and that mix decides how many systems
+/// have live gas discs, warm Jupiters and young debris belts.
+fn sample_system_age(rng: &mut XorShift) -> f64 {
+    let u = rng.next_f64();
+    let mut age = if u < 0.70 {
+        sample_normal(rng, 10.0, 2.0).abs()
+    } else {
+        -2.5 * (1.0 - rng.next_f64()).ln()
+    };
+    if age > AGE_UNIVERSE_GYR {
+        // Resample once rather than piling mass on the cap.
+        age = AGE_UNIVERSE_GYR * rng.next_f64();
+    }
+    age.clamp(0.0, AGE_UNIVERSE_GYR)
+}
+
 ///
 /// Ages are drawn uniformly over cosmic time (0 to `AGE_UNIVERSE_GYR`).
 /// A star whose sampled age exceeds its total lifetime is instead spawned as
@@ -18,11 +38,12 @@ pub(in crate::physics) fn spawn_aged_primary(
     rng: &mut XorShift,
 ) -> usize {
     if kind != BodyKind::Star {
-        // Cooling-age ranges reflect the observable populations of each
-        // non-stellar primary kind.
+        // Brown dwarfs cool with their system, so they share the same
+        // star-formation history. The remnant kinds are kept for direct
+        // callers even though `sample_primary` does not draw them.
         let age = match kind {
+            BodyKind::BrownDwarf => sample_system_age(rng).max(0.05),
             BodyKind::WhiteDwarf => 0.1 + 9.9 * rng.next_f64(),
-            BodyKind::BrownDwarf => 0.1 + 4.9 * rng.next_f64(),
             BodyKind::NeutronStar | BodyKind::BlackHole => 1.0 + 9.0 * rng.next_f64(),
             k => default_age_gyr(k),
         };
@@ -32,23 +53,15 @@ pub(in crate::physics) fn spawn_aged_primary(
         b.set_mass(i, m_init);
         return i;
     }
+    // Age from the star-formation history; a star older than its lifetime is
+    // its remnant, with the excess time as its cooling age.
+    let age = sample_system_age(rng);
     let t_total = star_total_life_gyr(m_init);
-    // Sampling range is capped at the age of the universe.
-    let t_cap = t_total.min(AGE_UNIVERSE_GYR);
-    // With uniform sampling over cosmic time, the fraction of stars drawn as
-    // remnants equals the fraction of the universe's age that lies beyond the
-    // lifetime. Low-mass stars have t_cap = AGE_UNIVERSE_GYR, so p_remnant = 0.
-    let p_remnant = (1.0 - t_cap / AGE_UNIVERSE_GYR).clamp(0.0, 1.0);
-    let u = rng.next_f64();
-    if u < p_remnant {
-        // The star has evolved past its total lifetime: spawn as a remnant.
+    if age > t_total {
         let (rkind, m_rem) = remnant_of(m_init);
-        // The sampled age is uniform on [t_total, AGE_UNIVERSE_GYR], so the
-        // cooling age is uniform on [0, AGE_UNIVERSE_GYR - t_total].
-        let cool_window = (AGE_UNIVERSE_GYR - t_total).max(0.1);
         let cool_age = match rkind {
             BodyKind::WhiteDwarf | BodyKind::NeutronStar | BodyKind::BlackHole => {
-                rng.next_f64() * cool_window
+                (age - t_total).max(0.0)
             }
             _ => 0.0,
         };
@@ -57,8 +70,6 @@ pub(in crate::physics) fn spawn_aged_primary(
         b.age_gyr[i] = cool_age;
         i
     } else {
-        // Surviving star: uniform in lifetime, never older than the universe.
-        let age = rng.next_f64() * t_cap;
         let i = b.push(0.0, 0.0, 0.0, 0.0, m_init, BodyKind::Star);
         b.age_gyr[i] = age;
         // Apply the mass loss and radius growth `evolve_stars` would have
