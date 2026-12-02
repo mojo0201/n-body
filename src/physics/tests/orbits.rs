@@ -51,6 +51,7 @@ fn k_hw_formulas_match_published_values() {
 /// inner system (not just the binary barycentre). Both would produce
 /// false negatives if not excluded.
 #[test]
+#[ignore = "600 spawns of 60 bodies; >60 s. Run with -- --ignored"]
 fn k_binary_ic_respects_stability_limits() {
     let au = au_in_gm();
     let (mut stars, mut bins, mut n_s, mut n_p) = (0, 0, 0, 0);
@@ -159,15 +160,7 @@ fn k_binary_ic_respects_stability_limits() {
                 } else {
                     1
                 };
-                let c = (
-                    b.x[h],
-                    b.y[h],
-                    b.z[h],
-                    b.vx[h],
-                    b.vy[h],
-                    b.vz[h],
-                    b.m[h],
-                );
+                let c = (b.x[h], b.y[h], b.z[h], b.vx[h], b.vy[h], b.vz[h], b.m[h]);
                 let lim = HW_MARGIN_S * bi.a_crit_au * au;
                 for i in 2..b.len() {
                     if b.origin[i] != BodyOrigin::Spawned
@@ -248,12 +241,22 @@ fn k_parent_follows_binary() {
     );
 
     b.refresh_parent_cache();
-    let c = orbit_reference(&b, &host_list(&b), circ, (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0));
+    let c = orbit_reference(
+        &b,
+        &host_list(&b),
+        circ,
+        (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+    );
     assert!(
         (c.6 - mt).abs() < 1e-9,
         "circumbinary orbit is drawn about the pair"
     );
-    let s = orbit_reference(&b, &host_list(&b), near2, (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0));
+    let s = orbit_reference(
+        &b,
+        &host_list(&b),
+        near2,
+        (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+    );
     assert!(
         (s.6 - m2).abs() < 1e-9,
         "S-type orbit is drawn about its own star"
@@ -1448,6 +1451,7 @@ fn q_dissipated_zero_e0_none() {
 
 /// Stable solar system: integrator drift stays under 0.5 % over 500 steps.
 #[test]
+#[ignore = "500 steps over the full belt+comet solar preset; >60 s. Run with -- --ignored"]
 fn q_energy_drift_small_on_solar() {
     let mut b = Bodies::with_capacity(16);
     spawn_solar_system(&mut b);
@@ -2055,12 +2059,14 @@ fn s_moons_spawn_around_giants() {
                 continue;
             }
             if let Some(p) = find_parent(&b, i)
-                && b.kind[p] == BodyKind::Planet && b.m[p] >= 50.0 {
-                    total_moons += 1;
-                    if !orbit_info(&b, i, p).bound {
-                        unbound += 1;
-                    }
+                && b.kind[p] == BodyKind::Planet
+                && b.m[p] >= 50.0
+            {
+                total_moons += 1;
+                if !orbit_info(&b, i, p).bound {
+                    unbound += 1;
                 }
+            }
         }
     }
     assert!(total_moons > 0, "no giant moons spawned in 100 systems");
@@ -2081,6 +2087,7 @@ fn s_body_count_with_moons_never_exceeds_ceiling() {
 /// is a few percent of systems by design; this test guards that it exists and
 /// that its rate stays in a plausible band, using the full 3D separation.
 #[test]
+#[ignore = "500 spawns of 50 bodies; >60 s. Run with -- --ignored"]
 fn s_warm_jupiters_exist() {
     let mut n = 0;
     for seed in 0..500u128 {
@@ -2090,7 +2097,9 @@ fn s_warm_jupiters_exist() {
             if b.origin[i] != BodyOrigin::Spawned || b.m[i] < 50.0 || b.m[i] > 318.0 {
                 continue;
             }
-            let d = (b.x[i] - b.x[0]).hypot(b.y[i] - b.y[0]).hypot(b.z[i] - b.z[0]);
+            let d = (b.x[i] - b.x[0])
+                .hypot(b.y[i] - b.y[0])
+                .hypot(b.z[i] - b.z[0]);
             let a_au = d / au_in_gm();
             if a_au > 0.1 && a_au < 4.0 {
                 n += 1;
@@ -2270,6 +2279,44 @@ fn s_spawn_moon_rejects_star() {
     b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
     let mut rng = XorShift::new(1);
     assert!(spawn_moon(&mut b, 0, &mut rng).is_none());
+}
+
+/// A batched speed edit scales each body's velocity relative to its parent in
+/// all three components and commits once (`energy_offset` is rebased).
+#[test]
+fn s_scale_velocities_is_batched_and_three_dimensional() {
+    let mut b = Bodies::with_capacity(3);
+    let _star = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let au = au_in_gm();
+    let v = (G * M_SUN_ME / au).sqrt();
+    let p1 = b.push(au, 0.0, 0.0, v, 1.0, BodyKind::Planet);
+    let p2 = b.push(
+        2.0 * au,
+        0.0,
+        0.0,
+        v * std::f64::consts::FRAC_1_SQRT_2,
+        1.0,
+        BodyKind::Planet,
+    );
+    b.vz[p1] = 0.1 * v;
+    b.vz[p2] = -0.1 * v;
+    b.refresh_parent_cache();
+    b.stats.energy_offset = 42.0;
+    let before = [
+        (b.vx[p1], b.vy[p1], b.vz[p1]),
+        (b.vx[p2], b.vy[p2], b.vz[p2]),
+    ];
+
+    scale_velocities(&mut b, &[(p1, 1.5), (p2, 0.5)]);
+
+    // The star is at rest, so each body's relative velocity is its absolute one.
+    for (p, k, f) in [(p1, 0usize, 1.5), (p2, 1usize, 0.5)] {
+        let (x, y, z) = before[k];
+        assert!((b.vx[p] - x * f).abs() < 1e-12 * v, "vx[{p}]");
+        assert!((b.vy[p] - y * f).abs() < 1e-12 * v, "vy[{p}]");
+        assert!((b.vz[p] - z * f).abs() < 1e-12 * v, "vz[{p}]");
+    }
+    assert_eq!(b.stats.energy_offset, 0.0, "one commit rebases the energy");
 }
 
 // ===========================================================================

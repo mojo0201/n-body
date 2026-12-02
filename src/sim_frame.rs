@@ -89,13 +89,19 @@ impl SimState {
     }
 
     /// Fill the renderer's instance buffers; returns the comet tail vertices.
-    pub(super) fn build_render_instances(&mut self, b: &Bodies, gfx: &mut GfxState, vp: [f32; 2]) -> Vec<OrbitVertex> {
+    pub(super) fn build_render_instances(
+        &mut self,
+        b: &Bodies,
+        gfx: &mut GfxState,
+        vp: [f32; 2],
+    ) -> Vec<OrbitVertex> {
         let t_inst0 = Instant::now();
         let override_body = self
             .follow_smooth
             .and_then(|(id, pos)| b.index_of_id(id).map(|idx| (idx, pos)));
         let scene_view = self.view();
-        gfx.renderer.build_instances(b, &scene_view, vp, override_body);
+        gfx.renderer
+            .build_instances(b, &scene_view, vp, override_body);
         self.t_inst_accum += t_inst0.elapsed().as_secs_f64() * 1e6;
         let t_comet0 = Instant::now();
         let verts = nbody_rust::render::build_comet_tails(b, &scene_view);
@@ -123,12 +129,6 @@ impl SimState {
         );
     }
 
-    /// Respawn the system for the current preset.
-    ///
-    /// `count` is the *per-system* body count and is only used by `Random`;
-    /// the Solar preset takes the body count from the spawn (13 planets +
-    /// ~200 belt bodies, not the old hard-coded 9). `seed` is used by both:
-    /// `Random` uses it as the RNG seed, `Solar` as the planet-phase seed.
     /// Count a frame and, twice a second, refresh fps / steps-per-second.
     /// Returns the new window title when the numbers were refreshed.
     pub(super) fn update_fps_title(&mut self, b: &Bodies, physics_failed: bool) -> Option<String> {
@@ -138,8 +138,7 @@ impl SimState {
         if win >= 0.5 {
             self.fps = self.fps_frames as f32 / win;
             let steps = b.stats.steps;
-            self.steps_per_sec =
-                (steps.saturating_sub(self.steps_at_fps)) as f32 / win;
+            self.steps_per_sec = (steps.saturating_sub(self.steps_at_fps)) as f32 / win;
             self.steps_at_fps = steps;
             self.fps_frames = 0;
             self.fps_timer = Instant::now();
@@ -193,14 +192,19 @@ impl SimState {
     }
 
     /// Everything the UI needs to know about the current state of the view.
-    pub(super) fn make_view_info(&self, shared: &Shared, vp: [f32; 2], ppp: f32, total_bodies: usize) -> ViewInfo {
-        let effective_systems = if self.preset == Preset::Random
-            && self.last_loaded_preset.is_none()
-        {
-            self.systems
-        } else {
-            1
-        };
+    pub(super) fn make_view_info(
+        &self,
+        shared: &Shared,
+        vp: [f32; 2],
+        ppp: f32,
+        total_bodies: usize,
+    ) -> ViewInfo {
+        let effective_systems =
+            if self.preset == Preset::Random && self.last_loaded_preset.is_none() {
+                self.systems
+            } else {
+                1
+            };
         ViewInfo {
             paused: self.paused,
             speed: self.speed,
@@ -316,13 +320,11 @@ impl SimState {
         let cam_moved = (self.cam[0] - self.last_orbit_cam[0]).abs() > span_x
             || (self.cam[1] - self.last_orbit_cam[1]).abs() > span_y;
         let events_changed = events_total != self.last_orbit_events;
-        let stale = !self.paused
-            && self.last_orbit_update.elapsed().as_millis() > ORBIT_REFRESH_MS;
+        let stale = !self.paused && self.last_orbit_update.elapsed().as_millis() > ORBIT_REFRESH_MS;
         if replaying.is_none()
             && (!self.orbit_buf_valid
-            || hz_changed
-            || (orbits_visible
-                && (zoom_changed || cam_moved || events_changed || stale)))
+                || hz_changed
+                || (orbits_visible && (zoom_changed || cam_moved || events_changed || stale)))
         {
             self.orbit_posted += 1;
             *lock_ok(&shared.orbit_req) = Some((
@@ -352,13 +354,10 @@ impl SimState {
         let secs = self.t_window_start.elapsed().as_secs_f64();
         if secs >= 1.0 {
             let frames = self.t_window_frames as f64;
-            let phys_busy = shared.phys_ns.swap(0, Ordering::Relaxed) as f64
-                / (secs * 1e9)
-                * 100.0;
+            let phys_busy = shared.phys_ns.swap(0, Ordering::Relaxed) as f64 / (secs * 1e9) * 100.0;
             let ms = |us: f64| us / frames / 1000.0;
-            let dust_busy = physics::DUST_STAT_NS.swap(0, Ordering::Relaxed) as f64
-                / (secs * 1e9)
-                * 100.0;
+            let dust_busy =
+                physics::DUST_STAT_NS.swap(0, Ordering::Relaxed) as f64 / (secs * 1e9) * 100.0;
             let dust_grains = physics::DUST_STAT_GRAINS.load(Ordering::Relaxed);
             println!(
                 "[timing] n={} comets={} (tail verts {}) fps={:.0} frame={:.2}ms \

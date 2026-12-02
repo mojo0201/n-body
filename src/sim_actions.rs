@@ -208,23 +208,12 @@ impl SimState {
                 }
                 b.rng = rng;
                 if added > 0 {
-                    physics::commit_user_edits(b); // signature unconfirmed
+                    physics::commit_user_edits(b);
                 }
                 self.orbit_buf_valid = false;
             }
             Edit::VelMul(f) => {
-                // Scale the speed relative to the parent (or the
-                // primary); with neither, scale the absolute speed.
-                let refb = physics::find_parent(b, i)
-                    .or_else(|| physics::primary_index(b).filter(|&p| p != i));
-                let (rvx, rvy, rvz) = match refb {
-                    Some(p) => (b.vx[p], b.vy[p], b.vz[p]),
-                    None => (0.0, 0.0, 0.0),
-                };
-                b.vx[i] = rvx + (b.vx[i] - rvx) * f;
-                b.vy[i] = rvy + (b.vy[i] - rvy) * f;
-                b.vz[i] = rvz + (b.vz[i] - rvz) * f;
-                physics::commit_user_edits(b);
+                physics::scale_velocity(b, i, f);
                 self.orbit_buf_valid = false;
             }
             Edit::Rename(name) => {
@@ -240,7 +229,7 @@ impl SimState {
                 let ring = physics::add_ring(b, i, n.clamp(5, 30), &mut rng);
                 b.rng = rng;
                 if !ring.is_empty() {
-                    physics::commit_user_edits(b); // signature unconfirmed
+                    physics::commit_user_edits(b);
                 }
                 self.orbit_buf_valid = false;
             }
@@ -266,6 +255,10 @@ impl SimState {
                 Edit::Circularize => {
                     physics::circularize_many(b, &idx);
                 }
+                Edit::VelMul(f) => {
+                    let e: Vec<(usize, f64)> = idx.iter().map(|&i| (i, f)).collect();
+                    physics::scale_velocities(b, &e);
+                }
                 Edit::Delete => {
                     if self.selected.is_some_and(|s| ids.contains(&s)) {
                         self.selected = None;
@@ -273,7 +266,8 @@ impl SimState {
                     }
                     physics::delete_bodies(b, idx);
                 }
-                Edit::SpawnMoon(_) | Edit::AddRing(_) | Edit::VelMul(_) | Edit::Rename(_) => {}
+                // Per-body semantics: the bulk UI does not offer these.
+                Edit::SpawnMoon(_) | Edit::AddRing(_) | Edit::Rename(_) => {}
             }
             self.orbit_buf_valid = false;
         }

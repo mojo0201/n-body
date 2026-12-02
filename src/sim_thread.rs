@@ -68,10 +68,6 @@ impl Shared {
         }
     }
 
-    /// Run the paused physics step to its end. Call with the bodies lock held,
-    /// before anything that edits, deletes, saves or single-steps the bodies:
-    /// a step in flight keeps indices, a tree and a momentum baseline that an
-    /// edit would make wrong.
     /// The bodies were replaced (Generate, Load, a preset): tell the physics thread
     /// to drop any step in flight, and drop orbit lines built for the old bodies so
     /// no frame draws them. Call with the bodies lock held.
@@ -81,6 +77,10 @@ impl Shared {
         *lock_ok(&self.orbit_out) = None;
     }
 
+    /// Run the paused physics step to its end. Call with the bodies lock held,
+    /// before anything that edits, deletes, saves or single-steps the bodies:
+    /// a step in flight keeps indices, a tree and a momentum baseline that an
+    /// edit would make wrong.
     pub(super) fn settle_step(&self, b: &mut Bodies) {
         let mut slot = lock_ok(&self.job);
         if let Some(mut job) = slot.take() {
@@ -144,7 +144,11 @@ pub(super) struct PhysicsPacer {
 
 impl PhysicsPacer {
     pub(super) fn new() -> Self {
-        Self { last_tick: Instant::now(), owed: 0.0, behind_until: None }
+        Self {
+            last_tick: Instant::now(),
+            owed: 0.0,
+            behind_until: None,
+        }
     }
 
     /// Forget owed time and any step in flight (reset / load / spawn).
@@ -182,9 +186,8 @@ impl PhysicsPacer {
         }
         let mut job = lock_ok(&sh.job);
         let started = Instant::now();
-        let must_pause = || {
-            sh.render_wants.load(Ordering::Acquire) || started.elapsed() >= PHYS_SLICE
-        };
+        let must_pause =
+            || sh.render_wants.load(Ordering::Acquire) || started.elapsed() >= PHYS_SLICE;
         // A step can span several lock holds: it pauses after a sub-tick when
         // `must_pause` and resumes on the next slice.
         loop {
@@ -268,7 +271,8 @@ pub(super) fn serve_orbit_request(sh: &Shared) -> bool {
 /// bodies are then known to be whole again.
 pub(super) fn physics_supervisor(sh: Arc<Shared>) {
     while !sh.quit.load(Ordering::Relaxed) {
-        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| physics_loop(sh.clone())));
+        let run =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| physics_loop(sh.clone())));
         if run.is_ok() {
             break;
         }
@@ -307,4 +311,3 @@ pub(super) fn physics_loop(sh: Arc<Shared>) {
         }
     }
 }
-

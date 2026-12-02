@@ -118,6 +118,12 @@ pub(super) fn list_bulk_actions(ui: &mut egui::Ui, st: &mut UiState, act: &mut A
         if ui.small_button("mass ×2").clicked() {
             act.multi_edit = Some((ids.clone(), Edit::MassMul(2.0)));
         }
+        if ui.small_button("speed ÷2").clicked() {
+            act.multi_edit = Some((ids.clone(), Edit::VelMul(0.5)));
+        }
+        if ui.small_button("speed ×2").clicked() {
+            act.multi_edit = Some((ids.clone(), Edit::VelMul(2.0)));
+        }
         if ui.small_button("circularize").clicked() {
             act.multi_edit = Some((ids.clone(), Edit::Circularize));
         }

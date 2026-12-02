@@ -20,7 +20,6 @@ bytemuck = { version = "1", features = ["derive"] }
 egui = "0.37.0"
 egui-wgpu = "0.37.0"
 egui-winit = "0.37.0"
-glam = "0.34.3"
 num_cpus = "1"
 pollster = "1.0.3"
 rayon = "1.10"

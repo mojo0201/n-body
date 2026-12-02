@@ -265,6 +265,43 @@ pub fn scale_masses(b: &mut Bodies, edits: &[(usize, f64)]) {
     }
 }
 
+/// Scale body `i`'s speed relative to its parent (or the primary); with
+/// neither, scale the absolute speed. All three components scale, so an
+/// inclined orbit keeps its plane. Returns false for an out-of-range index or
+/// a non-positive / non-finite factor.
+fn scale_velocity_raw(b: &mut Bodies, i: usize, factor: f64) -> bool {
+    if i >= b.len() || !factor.is_finite() || factor <= 0.0 {
+        return false;
+    }
+    let refb = find_parent(b, i).or_else(|| primary_index(b).filter(|&p| p != i));
+    let (rvx, rvy, rvz) = match refb {
+        Some(p) => (b.vx[p], b.vy[p], b.vz[p]),
+        None => (0.0, 0.0, 0.0),
+    };
+    b.vx[i] = rvx + (b.vx[i] - rvx) * factor;
+    b.vy[i] = rvy + (b.vy[i] - rvy) * factor;
+    b.vz[i] = rvz + (b.vz[i] - rvz) * factor;
+    true
+}
+
+/// Scale one body's speed and commit.
+pub fn scale_velocity(b: &mut Bodies, i: usize, factor: f64) {
+    if scale_velocity_raw(b, i, factor) {
+        commit_user_edits(b);
+    }
+}
+
+/// Scale several bodies' speeds in one commit.
+pub fn scale_velocities(b: &mut Bodies, edits: &[(usize, f64)]) {
+    let mut any = false;
+    for &(i, f) in edits {
+        any |= scale_velocity_raw(b, i, f);
+    }
+    if any {
+        commit_user_edits(b);
+    }
+}
+
 /// Reclassify several bodies in one commit.
 pub fn set_kinds(b: &mut Bodies, edits: &[(usize, BodyKind)]) {
     for &(i, k) in edits {
