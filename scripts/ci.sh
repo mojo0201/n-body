@@ -48,13 +48,17 @@ capture_exit() {
 echo "== 1. clippy (all targets, warnings as errors) =="
 cargo clippy --all-targets -- -D warnings
 
-echo "== 2. unit tests (incl. fuzz smoke) =="
+echo "== 2. rustfmt (formatting is enforced) =="
+cargo fmt --check
+echo "  ok: tree is rustfmt-clean"
+
+echo "== 3. unit tests (incl. fuzz smoke) =="
 cargo test --lib --quiet
 
-echo "== 3. release build (headless) =="
+echo "== 4. release build (headless) =="
 cargo build --release --bin headless --quiet
 
-echo "== 4. headless CLI contract =="
+echo "== 5. headless CLI contract =="
 capture_exit 2 ./target/release/headless --n 0
 # Fail gate: --min-ratio is far above any plausible free-running ratio, so
 # the flag *must* trigger. This is a test of the flag, not of n = 100 being
@@ -82,11 +86,11 @@ if [ "$QUIET_LINES" -ne 1 ]; then
 fi
 echo "  ok: --quiet --json suppresses progress (1 line)"
 
-echo "== 5. examples compile =="
+echo "== 6. examples compile =="
 cargo build --examples --quiet
 echo "  ok: all examples build"
 
-echo "== 6. sweep.sh format =="
+echo "== 7. sweep.sh format =="
 TSV=$(mktemp)
 trap 'rm -f "$TSV"' EXIT
 scripts/sweep.sh --ns 100 --seeds 42 --secs 1 --out "$TSV" >/dev/null

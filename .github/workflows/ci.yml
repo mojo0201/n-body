@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      slow:
+        description: "Also run scripts/ci-slow.sh (15 serial physics tests, ~25 min)"
+        type: boolean
+        default: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  gate:
+    # clippy -D warnings, lib tests, release headless, CLI contract,
+    # examples build, fmt --check, sweep format. See scripts/ci.sh.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: Gate
+        run: scripts/ci.sh
+
+  slow:
+    # The spawner / moon / evolution guards. Serial and CPU-saturating, so it
+    # is manual only: Actions -> CI -> Run workflow -> tick "slow".
+    if: github.event_name == 'workflow_dispatch' && inputs.slow
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Slow physics tests
+        run: scripts/ci-slow.sh
