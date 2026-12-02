@@ -15,7 +15,7 @@ pub(super) fn systems_window(ctx: &egui::Context, st: &mut UiState, act: &mut Ac
     let mut pick: Option<Option<usize>> = None;
     egui::Window::new("Systems")
         .open(&mut open)
-        .default_pos([940.0, 60.0])
+        .default_pos(WIN_SYSTEMS)
         .default_width(380.0)
         .show(ctx, |ui| {
             if st.systems.len() < 2 {

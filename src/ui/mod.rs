@@ -1325,13 +1325,22 @@ fn draw_overlays(
             }
             let r_px = (b.r[i] * view.zoom as f64) as f32 / view.ppp;
             let text = b.name[i].clone().unwrap_or_else(|| format!("#{}", b.id[i]));
-            painter.text(
-                c + egui::vec2(r_px.max(2.0) + 3.0, 0.0),
-                Align2::LEFT_CENTER,
+            // One layout, two paints: a 1-point dark shadow under the (dim,
+            // 9-point) text is what keeps it readable over a bright star or a
+            // trail, and laying the galley out twice would double the cost.
+            let galley = painter.layout_no_wrap(
                 text,
                 FontId::monospace(9.0),
                 Color32::from_white_alpha(130),
             );
+            let anchor = c + egui::vec2(r_px.max(2.0) + 3.0, 0.0);
+            let top_left = anchor - egui::vec2(0.0, galley.size().y * 0.5);
+            painter.galley(
+                top_left + egui::vec2(1.0, 1.0),
+                galley.clone(),
+                Color32::from_black_alpha(170),
+            );
+            painter.galley(top_left, galley, Color32::from_white_alpha(150));
         }
     }
 
@@ -1581,6 +1590,27 @@ fn timeline_bar(
 // ---------------------------------------------------------------------------
 // Dock
 // ---------------------------------------------------------------------------
+
+/// Slots in the floating-window cascade, in the order a new session tends to
+/// open them. `egui::Window` only uses `default_pos` on the first frame and
+/// remembers where the user drags a window afterwards, so these decide the
+/// initial layout and nothing else.
+///
+/// Distinct slots matter: two windows that open at the same place look like one
+/// window, and the lower one is unreachable until the upper one is moved. Help
+/// and Events both used to open at `[340, 80]`.
+///
+/// The top-left cluster starts just right of the dock and steps down-right by
+/// one title bar per window; the diagnostics windows sit in their own column,
+/// where a plot is wide and tall enough to be worth reading.
+pub(super) const WIN_BODIES: [f32; 2] = [250.0, 56.0];
+pub(super) const WIN_EVENTS: [f32; 2] = [278.0, 96.0];
+pub(super) const WIN_HELP: [f32; 2] = [306.0, 136.0];
+pub(super) const WIN_SYSTEMS: [f32; 2] = [334.0, 176.0];
+pub(super) const WIN_SAVES: [f32; 2] = [362.0, 216.0];
+pub(super) const WIN_DIAG: [f32; 2] = [640.0, 56.0];
+pub(super) const WIN_ELEM: [f32; 2] = [640.0, 320.0];
+pub(super) const WIN_LIGHT: [f32; 2] = [640.0, 520.0];
 
 /// The left control panel. Everything is a `CollapsingHeader` so the panel
 /// can be scrolled to whatever the user cares about. Returns the panel's rect
@@ -2383,13 +2413,16 @@ fn selection_window(
     egui::Window::new(title)
         .id(egui::Id::unique("selection"))
         .open(&mut open)
-        // Anchored top-right with a 10-point margin, so it sits over the
-        // 3D scene but doesn't collide with the dock.
-        .anchor(Align2::RIGHT_TOP, [-10.0, 40.0])
+        // Opens at the right edge, clear of the dock and of the window
+        // cascade, but as a `default_pos` rather than an `anchor`: anchoring
+        // pins the window every frame, and a pinned window cannot be dragged
+        // out of the way of whatever it is sitting on.
+        .default_pos(ctx.content_rect().right_top() + egui::vec2(-280.0, 40.0))
         .resizable(false)
         .collapsible(true)
         .default_width(260.0)
         .show(ctx, |ui| {
+            selection_headline(ui, si, b, i, parent);
             selection_follow_row(ui, view, b, parent, act);
             let sec = section_toggles(ui, st, stellar, planetish, parent.is_some());
             // Height is capped to "screen height minus 300 points", so the
@@ -2448,6 +2481,28 @@ fn sync_edit_fields_to_selection(st: &mut UiState, b: &Bodies, i: usize) {
         st.edit_vel = 1.0;
         st.edit_confirm_delete = None;
     }
+}
+
+/// One line under the title with the facts the panel is usually opened for:
+/// mass, radius, and (for an orbiting body) distance and period. They are also
+/// in the "Physical" / "Orbit" sections below, but those are behind a section
+/// toggle and a scroll, so the window used to answer "what is this?" only after
+/// the user went looking.
+fn selection_headline(ui: &mut egui::Ui, si: bool, b: &Bodies, i: usize, parent: Option<usize>) {
+    let mut parts = vec![fmt_mass(b.m[i], si), fmt_len(b.r[i], si)];
+    if let Some(p) = parent {
+        let o = ph::orbit_info(b, i, p);
+        parts.push(format!("{} out", fmt_len(o.dist, si)));
+        if o.bound && o.period.is_finite() {
+            parts.push(format!("P = {}", fmt_time(o.period, si)));
+        }
+    }
+    ui.label(
+        RichText::new(parts.join("  ·  "))
+            .monospace()
+            .small()
+            .color(theme().colors.dim()),
+    );
 }
 
 /// Follow checkbox and the "select parent" shortcut at the top of the window.

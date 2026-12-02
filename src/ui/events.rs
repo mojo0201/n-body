@@ -57,7 +57,7 @@ pub(super) fn events_window(ctx: &egui::Context, st: &mut UiState, b: &Bodies, a
     egui::Window::new(format!("Events ({})", b.events.len()))
         .id(egui::Id::unique("events_window"))
         .open(&mut open)
-        .default_pos([340.0, 80.0])
+        .default_pos(WIN_EVENTS)
         .default_size([620.0, 520.0])
         .resizable(true)
         .show(ctx, |ui| {

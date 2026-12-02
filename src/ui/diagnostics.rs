@@ -21,7 +21,7 @@ pub(super) fn light_curve_window(
         .filter(|&i| b.kind[i] == BodyKind::Star);
     egui::Window::new("Light curve")
         .open(&mut open)
-        .default_pos([640.0, 520.0])
+        .default_pos(WIN_LIGHT)
         .default_width(340.0)
         .resizable(true)
         .show(ctx, |ui| {
@@ -60,7 +60,7 @@ pub(super) fn elements_window(ctx: &egui::Context, st: &mut UiState, view: &View
     let selected = view.selected.and_then(|id| b.index_of_id(id));
     egui::Window::new("Orbit elements")
         .open(&mut open)
-        .default_pos([640.0, 320.0])
+        .default_pos(WIN_ELEM)
         .default_width(340.0)
         .resizable(true)
         .show(ctx, |ui| {
@@ -201,7 +201,7 @@ pub(super) fn diag_window(
     let mut open = st.diag.visible;
     egui::Window::new("Diagnostics")
         .open(&mut open)
-        .default_pos([640.0, 60.0])
+        .default_pos(WIN_DIAG)
         .default_width(380.0)
         .resizable(true)
         .show(ctx, |ui| {

@@ -55,6 +55,7 @@ pub(super) fn saves_window(ctx: &egui::Context, st: &mut UiState, act: &mut Acti
         .id(egui::Id::unique("saves_window"))
         .open(&mut open)
         .default_width(360.0)
+        .default_pos(WIN_SAVES)
         .resizable(true)
         .show(ctx, |ui| {
             if st.save_list_time.elapsed() > Duration::from_secs(3) {

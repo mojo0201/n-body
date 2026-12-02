@@ -36,7 +36,7 @@ pub(super) fn list_window(
     let mut open = st.show_list;
     egui::Window::new("Bodies")
         .open(&mut open)
-        .default_pos([320.0, 60.0])
+        .default_pos(WIN_BODIES)
         .default_width(600.0)
         .show(ctx, |ui| {
             list_toolbar(ui, st, b);
@@ -248,7 +248,7 @@ pub(super) fn help_window(ctx: &egui::Context, st: &mut UiState) {
     let mut open = st.show_help;
     egui::Window::new("Help")
         .open(&mut open)
-        .default_pos([340.0, 80.0])
+        .default_pos(WIN_HELP)
         .resizable(false)
         .show(ctx, |ui| {
             egui::Grid::new("help_keys").num_columns(2).spacing([14.0, 2.0]).show(ui, |ui| {
