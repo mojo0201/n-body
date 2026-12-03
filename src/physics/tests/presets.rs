@@ -2130,6 +2130,158 @@ fn preset_planet_radii_match_measured() {
     }
 }
 
+/// The measured mass of each planet, held to its error bar.
+///
+/// The radii table above pins `radius_now(m, rho)` only for the bodies it
+/// lists, and that function is `m` and `rho` together: a preset can carry a
+/// mass that is wrong by a factor and still reproduce the right radius, so
+/// long as its density is wrong by the same factor in the other direction.
+/// Nothing else in the suite looks at a preset's mass directly, so a mass
+/// transcribed in the wrong unit is invisible for the bodies no radius pin
+/// covers. This is the other half of the pair.
+///
+/// (library slug, body name, measured mass in Earth masses, tolerance as a
+/// fraction of it). Tolerances track the measurement: the Solar System and
+/// the TRAPPIST-1 chain are known to a per cent or better, TTV masses a few
+/// per cent, and RV masses on hot Jupiters enough to absorb a later
+/// re-analysis of the same data.
+#[test]
+fn preset_planet_masses_match_measured() {
+    let expected: &[(&str, &str, f64, f64)] = &[
+        // Solar System: IAU/JPL nominal masses.
+        ("solar_system", "Mercury", 0.0553, 0.01),
+        ("solar_system", "Venus", 0.815, 0.01),
+        ("solar_system", "Earth", 1.0, 0.01),
+        ("solar_system", "Mars", 0.107, 0.01),
+        ("solar_system", "Jupiter", 317.83, 0.01),
+        ("solar_system", "Saturn", 95.16, 0.01),
+        ("solar_system", "Uranus", 14.54, 0.01),
+        ("solar_system", "Neptune", 17.15, 0.01),
+        ("solar_system", "Pluto", 0.00218, 0.01),
+        ("solar_system", "Ceres", 0.000159, 0.01),
+        // TRAPPIST-1 (Agol et al. 2021): all seven, to ~2 %.
+        ("trappist_1", "b", 1.374, 0.03),
+        ("trappist_1", "c", 1.308, 0.03),
+        ("trappist_1", "d", 0.388, 0.03),
+        ("trappist_1", "e", 0.692, 0.03),
+        ("trappist_1", "f", 1.039, 0.03),
+        ("trappist_1", "g", 1.321, 0.03),
+        ("trappist_1", "h", 0.326, 0.03),
+        // Kepler-11 (Lissauer et al. 2013, TTV). `g` is the least constrained
+        // member of the chain, hence its much wider tolerance.
+        ("kepler_11", "b", 1.9, 0.10),
+        ("kepler_11", "c", 2.9, 0.10),
+        ("kepler_11", "d", 7.3, 0.10),
+        ("kepler_11", "e", 8.0, 0.10),
+        ("kepler_11", "f", 2.0, 0.10),
+        ("kepler_11", "g", 15.0, 0.30),
+        // Kepler-36 (Carter et al. 2012): the density contrast, 7.46 vs 0.89.
+        ("kepler_36", "b", 4.45, 0.10),
+        ("kepler_36", "c", 8.08, 0.10),
+        // Kepler-16 b (Doyle et al. 2011): 0.333 M_J.
+        ("kepler_16", "Kepler-16 b", 105.9, 0.05),
+        // 55 Cnc e (Dawson & Fabrycky 2010): 8.08 M_Earth.
+        ("55_cancri", "e (Janssen)", 8.08, 0.10),
+        // KELT-9 b (Gaudi et al. 2017): 2.88 M_J.
+        ("kelt_9", "KELT-9 b", 915.0, 0.05),
+        // HD 80606 b (Hebrard et al. 2010): 3.94 M_J.
+        ("hd_80606", "HD 80606 b", 1252.0, 0.08),
+        // WASP-12b (Collins et al. 2017): 1.47 M_J.
+        ("wasp_12b", "WASP-12b", 467.0, 0.05),
+        // WASP-17b (Anderson et al. 2010, Southworth 2012): 0.51 M_J.
+        ("wasp_17b", "WASP-17b", 162.0, 0.05),
+    ];
+    assert!(
+        expected.len() >= 30,
+        "the table shrank to {} entries",
+        expected.len()
+    );
+    let mut slugs: Vec<&str> = expected.iter().map(|e| e.0).collect();
+    slugs.sort_unstable();
+    slugs.dedup();
+    for slug in slugs {
+        let preset = load_preset_by_slug(slug).unwrap_or_else(|| panic!("no preset {slug}"));
+        let mut b = Bodies::with_capacity(512);
+        spawn_from_preset(&mut b, &preset);
+        for &(_, name, real, tol) in expected.iter().filter(|e| e.0 == slug) {
+            let i =
+                find_named(&b, name).unwrap_or_else(|| panic!("{slug} has no body named {name}"));
+            let m = b.m[i];
+            assert!(
+                (m / real - 1.0).abs() < tol,
+                "{slug} {name}: m = {m} M_Earth, measured {real} M_Earth ({:+.1} %)",
+                100.0 * (m / real - 1.0)
+            );
+        }
+    }
+}
+
+/// A coarse net under the two tables: every spawned planet's density and
+/// derived radius are physically possible.
+///
+/// The anchored tables pin the bodies whose mass or radius has actually been
+/// measured, which is 31 of the 95 planets in the library. This covers the
+/// rest, and it is deliberately blunt: it catches a gross unit slip, not a
+/// stale measurement. `bulk_density` is copied from the JSON (or drawn by
+/// class when absent) and `radius_now` derives the radius from it, so a
+/// `density_gcc` entered in kg/m³ shows up as 1000x here, and a `m_earth`
+/// entered in Jupiter masses inflates the derived radius by 6.8x.
+#[test]
+fn preset_planet_masses_and_densities_stay_physical() {
+    // Densities span Kepler-51 c's 0.034 g/cc super-puff to Kepler-36 b's
+    // 7.46 g/cc, the densest known planet. The band leaves room for a new
+    // preset at either end and still trips on a kg/m³ density (x1000).
+    const RHO_MIN: f64 = 0.02;
+    const RHO_MAX: f64 = 20.0;
+    // Radii run from Mercury's 0.383 R_Earth to PDS 70 b's ~30 (a 5 Myr giant
+    // still contracting). Bodies lighter than M_FLOOR are left out: the solar
+    // preset carries comets whose nuclei are ~1e-4 R_Earth, and a band wide
+    // enough to hold those catches nothing.
+    const R_MIN: f64 = 0.1;
+    const R_MAX: f64 = 35.0;
+    const M_FLOOR: f64 = 0.05;
+
+    let mut densities = 0usize;
+    let mut radii = 0usize;
+    for (slug, preset) in load_presets() {
+        let mut b = Bodies::with_capacity(512);
+        spawn_from_preset(&mut b, preset);
+        for i in 0..b.len() {
+            // Moons carry `Planet` too (with a parent), so this covers the
+            // preset's planets, their moons, and the belt bodies.
+            if !matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet) {
+                continue;
+            }
+            let name = b.name[i].as_deref().unwrap_or("?");
+            let rho = b.bulk_density[i];
+            assert!(
+                (RHO_MIN..=RHO_MAX).contains(&rho),
+                "{slug}: {name} has bulk density {rho} g/cc, outside {RHO_MIN}..={RHO_MAX}"
+            );
+            densities += 1;
+            if b.m[i] < M_FLOOR {
+                continue;
+            }
+            let r = b.r[i] / R_EARTH_GM;
+            assert!(
+                (R_MIN..=R_MAX).contains(&r),
+                "{slug}: {name} (m = {} M_Earth, rho = {rho} g/cc) has R = {r:.4} R_Earth, \
+                 outside {R_MIN}..={R_MAX}; a mass in Jupiter masses puts it at 6.8x",
+                b.m[i]
+            );
+            radii += 1;
+        }
+    }
+    assert!(
+        densities >= 90,
+        "only {densities} bodies had their density checked; the net lost coverage"
+    );
+    assert!(
+        radii >= 70,
+        "only {radii} bodies had their radius checked; the net lost coverage"
+    );
+}
+
 /// The declared belt mass is the mass the spawner actually produces.
 ///
 /// `BeltPreset::to_spec` uses `total_mass_earth` as *both* the inner and the

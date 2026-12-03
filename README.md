@@ -232,7 +232,15 @@ every later draw.
   radius: a preset stores a mass and a bulk density, so
   `preset_planet_radii_match_measured` recomputes `radius_from_density` and holds
   every transit-measured body to its error bar — a density typo cannot hide
-  behind a plausible-looking mass. `moons_sit_well_inside_the_parent_hill_sphere`
+  behind a plausible-looking mass. `preset_planet_masses_match_measured` is the
+  other half of that pair: the radius is `radius_now(m, rho)`, so a mass that is
+  wrong by a factor still reproduces the right radius when the density is wrong
+  by the same factor the other way, and no other test read a preset's mass at
+  all. `preset_planet_masses_and_densities_stay_physical` is the coarse net
+  underneath both tables, over every planet and moon in the library: it catches
+  a `density_gcc` entered in kg/m³ or a `m_earth` entered in Jupiter masses,
+  which is a unit slip rather than a stale measurement.
+  `moons_sit_well_inside_the_parent_hill_sphere`
   keeps every moon inside half its parent's Hill radius (the Moon, at 27 %, is
   the tightest case) and outside the parent's body, and
   `trojans_sit_at_the_lagrange_points_and_hildas_in_the_3_2_resonance` pins the
