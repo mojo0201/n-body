@@ -330,6 +330,40 @@ fn j_compact_remaps_parent_cache() {
     assert_eq!(c.parent_cache, vec![None, Some(2), Some(1)]);
 }
 
+/// Every per-body column survives `push`, `compact` and `copy_from` with the
+/// same length.
+///
+/// `Bodies` is a struct of 32 parallel vectors, and an index into one is an
+/// index into all of them. `assert_columns_consistent` runs after each of the
+/// three in debug builds, so a column a future edit forgets to push, copy or
+/// truncate trips at the edit rather than as a wrong mass, a stale name or an
+/// index panic deep in the force loop. This test drives all three paths
+/// through it, and keeps working under `cargo test --release`.
+#[test]
+fn j_columns_stay_aligned_across_push_compact_and_copy() {
+    let mut b = Bodies::with_capacity(16);
+    for k in 0..6 {
+        b.push(k as f64, 0.0, 0.0, 0.0, 1.0 + k as f64, BodyKind::Planet);
+    }
+    b.assert_columns_consistent();
+    assert_eq!(b.len(), 6);
+
+    // Drop a body from the middle and one from the end: `compact` has to
+    // truncate all 32 columns, not only the ones the step loop reads.
+    b.dead[2] = true;
+    b.dead[5] = true;
+    b.compact();
+    b.assert_columns_consistent();
+    assert_eq!(b.len(), 4);
+    assert_eq!(b.m[2], 4.0, "compaction moved the wrong body into slot 2");
+
+    let mut dst = Bodies::with_capacity(1);
+    dst.copy_from(&b);
+    dst.assert_columns_consistent();
+    assert_eq!(dst.len(), b.len());
+    assert_eq!(dst.id, b.id, "copy_from lost the id column");
+}
+
 // ===========================================================================
 // t — multi-system spawn
 // ===========================================================================

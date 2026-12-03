@@ -1554,6 +1554,8 @@ impl Bodies {
         self.fx_out.clear();
         self.fx_s_max.clear();
         self.fx_w_max.clear();
+        #[cfg(debug_assertions)]
+        self.assert_columns_consistent();
     }
 
     /// Current body count. Includes bodies marked `dead` but not yet compacted.
@@ -1565,6 +1567,68 @@ impl Bodies {
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.x.is_empty()
+    }
+
+    /// Every per-body column has the same length.
+    ///
+    /// The state is 32 parallel vectors indexed by body, and all but one of
+    /// them have to agree on `len()`. A forgotten `push` — or a `compact` that
+    /// skips a column — does not fail where it happens: it surfaces later as a
+    /// wrong mass, a missing name, or an index panic deep in the force loop,
+    /// with nothing pointing back at the edit. Debug builds check it after
+    /// every mutation of the body set.
+    ///
+    /// The exception is `parent_cache`, which is a cache rather than a column:
+    /// `copy_from` drops it and `parent_cache_valid` says whether it may be
+    /// read, so its only two legal lengths are 0 and `n`. Every reader either
+    /// goes through `.get(i)` or checks `parent_cache_valid && len() == n`.
+    ///
+    /// This is not a `debug_assert!` inside `push` because it also has to run
+    /// after `compact` and `copy_from`, and it is a public method so the test
+    /// below can call it under `cargo test --release` too; the *call sites*
+    /// are what `debug_assertions` gates.
+    pub fn assert_columns_consistent(&self) {
+        let n = self.x.len();
+        let columns: [(&str, usize); 30] = [
+            ("y", self.y.len()),
+            ("vx", self.vx.len()),
+            ("vy", self.vy.len()),
+            ("z", self.z.len()),
+            ("vz", self.vz.len()),
+            ("ax", self.ax.len()),
+            ("ay", self.ay.len()),
+            ("az", self.az.len()),
+            ("_px", self._px.len()),
+            ("_py", self._py.len()),
+            ("_pz", self._pz.len()),
+            ("m", self.m.len()),
+            ("r", self.r.len()),
+            ("kind", self.kind.len()),
+            ("dead", self.dead.len()),
+            ("id", self.id.len()),
+            ("name", self.name.len()),
+            ("imm", self.imm.len()),
+            ("origin", self.origin.len()),
+            ("bulk_density", self.bulk_density.len()),
+            ("class", self.class.len()),
+            ("rung", self.rung.len()),
+            ("dtl", self.dtl.len()),
+            ("spin", self.spin.len()),
+            ("disrupting", self.disrupting.len()),
+            ("coalesce_counter", self.coalesce_counter.len()),
+            ("age_gyr", self.age_gyr.len()),
+            ("m_init", self.m_init.len()),
+            ("rlof", self.rlof.len()),
+            ("comet_grains", self.comet_grains.len()),
+        ];
+        for (name, len) in columns {
+            assert_eq!(len, n, "Bodies::{name} has length {len} but x has {n}");
+        }
+        let cache = self.parent_cache.len();
+        assert!(
+            cache == 0 || cache == n,
+            "Bodies::parent_cache has length {cache}, expected 0 or {n}"
+        );
     }
 
     /// Append a body with defaults for every per-body field not passed in
@@ -1611,6 +1675,8 @@ impl Bodies {
         self.m_init.push(m);
         self.rlof.push(false);
         self.comet_grains.push(0);
+        #[cfg(debug_assertions)]
+        self.assert_columns_consistent();
         i
     }
 
@@ -1773,6 +1839,8 @@ impl Bodies {
                 .and_then(|k| remap.get(k).copied())
                 .filter(|&v| v != usize::MAX);
         }
+        #[cfg(debug_assertions)]
+        self.assert_columns_consistent();
     }
 
     fn any_dead(&self) -> bool {
