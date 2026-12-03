@@ -601,8 +601,18 @@ fn solar_moon_periods_match_real() {
         ("Europa", 3.551),
         ("Ganymede", 7.155),
         ("Callisto", 16.689),
+        // The two irregular Jovians: Amalthea is inside Io, Himalia is a
+        // captured outer moon at 0.077 AU (still only 25 % of the Hill radius).
+        ("Amalthea", 0.498),
+        ("Himalia", 250.6),
         ("Titan", 15.945),
+        ("Hyperion", 21.28),
+        // Phoebe is retrograde (i = 175 deg); its period is a magnitude, and a
+        // sign mistake in the spawner would show up as a bound-but-wrong orbit.
+        ("Phoebe", 550.3),
+        ("Puck", 0.762),
         ("Triton", 5.877),
+        ("Larissa", 0.555),
         ("Charon", 6.387),
     ];
     for &(name, real) in &expected {
@@ -813,24 +823,123 @@ fn moon_of_dwarf_not_labelled_dwarf() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn solar_system_has_both_comets() {
+fn solar_system_has_its_named_comets() {
     let mut b = Bodies::with_capacity(0);
     spawn_solar_system(&mut b);
     let comets: Vec<usize> = (0..b.len())
         .filter(|&i| b.origin[i] == BodyOrigin::Comet)
         .collect();
-    assert_eq!(comets.len(), 2, "Solar System must contain 67P and Halley");
+    assert_eq!(
+        comets.len(),
+        3,
+        "Solar System must contain 67P, Halley and Encke"
+    );
     let names: Vec<&str> = comets
         .iter()
         .filter_map(|&i| b.name[i].as_deref())
         .collect();
     assert!(names.contains(&"67P/Churyumov-Gerasimenko"), "missing 67P");
     assert!(names.contains(&"1P/Halley"), "missing Halley");
+    assert!(names.contains(&"2P/Encke"), "missing Encke");
     for &i in &comets {
         // Comets are Icy regardless of heliocentric distance; that's the
         // whole point of the `class_for` special case.
         assert_eq!(b.class[i], BodyClass::Icy, "comets are icy");
     }
+}
+
+// ---------------------------------------------------------------------------
+// Solar System small-body inventory
+// ---------------------------------------------------------------------------
+
+/// The heliocentric small bodies must sit in the radial band their population
+/// implies.
+///
+/// A mis-copied `a_au` or a wrong `origin` string is invisible to every other
+/// preset test: the body still spawns, still has a finite position, and its
+/// period is whatever its (wrong) `a` implies. This is the check that the four
+/// populations -- main belt, Centaurs, TNOs, comets -- stay in their own bands,
+/// and that the two Centaurs carry `BodyOrigin::Centaur` (a tag nothing else in
+/// the preset library uses, so a typo would silently spawn two more planets).
+#[test]
+fn solar_system_small_bodies_sit_where_they_belong() {
+    let mut b = Bodies::with_capacity(0);
+    spawn_solar_system(&mut b);
+    b.refresh_parent_cache();
+    let star = (0..b.len())
+        .find(|&i| b.kind[i] == BodyKind::Star)
+        .expect("no star");
+    let au = au_in_gm();
+    let a_of = |name: &str| -> f64 {
+        let i = find_named(&b, name).unwrap_or_else(|| panic!("no body named {name}"));
+        let o = orbit_info(&b, i, star);
+        assert!(o.bound, "{name} is unbound");
+        o.semi_major / au
+    };
+
+    // Main belt, 2.1-3.3 AU: the five named asteroids that are not dwarfs.
+    for (name, lo, hi) in [
+        ("Juno", 2.55, 2.80),
+        ("Eunomia", 2.50, 2.75),
+        ("Psyche", 2.80, 3.05),
+        ("Davida", 3.05, 3.30),
+        ("Interamnia", 2.95, 3.20),
+    ] {
+        let a = a_of(name);
+        assert!(
+            (lo..=hi).contains(&a),
+            "{name}: a = {a} AU, expected {lo}..{hi}"
+        );
+    }
+
+    // Centaurs: between Jupiter and Neptune, and tagged as such.
+    for (name, lo, hi) in [("Chariklo", 14.0, 17.0), ("Chiron", 12.0, 15.0)] {
+        let i = find_named(&b, name).unwrap_or_else(|| panic!("no body named {name}"));
+        assert_eq!(
+            b.origin[i],
+            BodyOrigin::Centaur,
+            "{name} is not tagged a Centaur"
+        );
+        let a = a_of(name);
+        assert!(
+            (lo..=hi).contains(&a),
+            "{name}: a = {a} AU, expected {lo}..{hi}"
+        );
+    }
+
+    // Trans-Neptunian objects live outside 30 AU by definition.
+    for name in ["Ixion", "Varuna", "Arrokoth", "Varda"] {
+        let a = a_of(name);
+        assert!(a > 30.0, "{name}: a = {a} AU, inside Neptune's orbit");
+    }
+
+    // Comets are the deliberately eccentric ones: perihelion inside the inner
+    // system, aphelion beyond it. Encke is the short-period exception, with
+    // a = 2.2 AU and still e = 0.85.
+    for name in ["1P/Halley", "2P/Encke"] {
+        let i = find_named(&b, name).unwrap_or_else(|| panic!("no body named {name}"));
+        let o = orbit_info(&b, i, star);
+        assert!(o.ecc > 0.8, "{name}: e = {} is not comet-like", o.ecc);
+        assert!(
+            o.peri / au < 1.5,
+            "{name}: perihelion {:.3} AU is not inside the inner system",
+            o.peri / au
+        );
+    }
+
+    // Chariklo is the one non-giant body in the library with rings: two narrow
+    // bands at 2.6 planet radii, resolved into four particles.
+    let chariklo = find_named(&b, "Chariklo").expect("Chariklo");
+    let ring_parts = (0..b.len())
+        .filter(|&i| b.origin[i] == BodyOrigin::ImpactDebris)
+        .filter(|&i| {
+            (b.x[i] - b.x[chariklo])
+                .hypot(b.y[i] - b.y[chariklo])
+                .hypot(b.z[i] - b.z[chariklo])
+                < 3.0 * b.r[chariklo]
+        })
+        .count();
+    assert_eq!(ring_parts, 4, "Chariklo must carry its two rings");
 }
 
 // ---------------------------------------------------------------------------

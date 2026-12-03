@@ -471,7 +471,11 @@ fn aa_random_systems_ring_and_count() {
 fn solar_preset_loads_at_present_age() {
     let preset = solar_system_preset();
     assert_eq!(preset.name, "Solar System");
-    assert_eq!(preset.planets.len(), 21);
+    // 8 planets + 8 dwarfs + 8 named main-belt asteroids + 4 TNOs + 2 centaurs
+    // + 3 comets. The count is deliberate: it is the one place a body that fell
+    // out of the JSON during an edit shows up. Moons live in the planets'
+    // `moons` arrays and are not counted here.
+    assert_eq!(preset.planets.len(), 33);
     let mut b = Bodies::with_capacity(0);
     spawn_solar_system(&mut b);
     assert!(b.len() >= 9, "Solar System spawned {} bodies", b.len());
