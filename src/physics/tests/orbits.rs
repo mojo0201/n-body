@@ -51,7 +51,7 @@ fn k_hw_formulas_match_published_values() {
 /// inner system (not just the binary barycentre). Both would produce
 /// false negatives if not excluded.
 #[test]
-#[ignore = "600 spawns of 60 bodies; >60 s. Run with -- --ignored"]
+#[ignore = "600 spawns of 60 bodies; ~18 s, and saturates the rayon pool. Run with -- --ignored"]
 fn k_binary_ic_respects_stability_limits() {
     let au = au_in_gm();
     let (mut stars, mut bins, mut n_s, mut n_p) = (0, 0, 0, 0);
@@ -1451,7 +1451,7 @@ fn q_dissipated_zero_e0_none() {
 
 /// Stable solar system: integrator drift stays under 0.5 % over 500 steps.
 #[test]
-#[ignore = "500 steps over the full belt+comet solar preset; >60 s. Run with -- --ignored"]
+#[ignore = "500 steps over the full belt+comet solar preset; ~30 s, and saturates the rayon pool. Run with -- --ignored"]
 fn q_energy_drift_small_on_solar() {
     let mut b = Bodies::with_capacity(16);
     spawn_solar_system(&mut b);
@@ -2087,7 +2087,7 @@ fn s_body_count_with_moons_never_exceeds_ceiling() {
 /// is a few percent of systems by design; this test guards that it exists and
 /// that its rate stays in a plausible band, using the full 3D separation.
 #[test]
-#[ignore = "500 spawns of 50 bodies; >60 s. Run with -- --ignored"]
+#[ignore = "500 spawns of 50 bodies; ~19 s, and saturates the rayon pool. Run with -- --ignored"]
 fn s_warm_jupiters_exist() {
     let mut n = 0;
     for seed in 0..500u128 {

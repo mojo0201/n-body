@@ -7,10 +7,10 @@
 //! checks below are what catch "JSON was added but never wired in" and
 //! "library silently shrank".
 //!
-//! Three `#[ignore]`d tests: the two moon-integration ones
-//! (`moon_stays_bound_to_earth`, `moon_parent_stable`) each run 10 000
-//! integration steps (~2–2.5 min), and `every_preset_spawns_and_runs` steps
-//! every preset 100 times, including the ~215-body solar belts. Run them with:
+//! Two `#[ignore]`d tests: `moon_stays_bound_and_parented` runs 10 000
+//! integration steps over the full solar preset (~566 s), and
+//! `every_preset_spawns_and_runs` steps every preset 100 times (~22 s),
+//! including the full solar preset's belts, comets and rings. Run them with:
 //!     cargo test --lib physics::tests::presets -- --ignored
 //!
 //! One test (`every_preset_spawns_and_runs`) requires `parse_body_kind`
@@ -138,7 +138,7 @@ fn preset_by_slug_is_idempotent() {
 }
 
 #[test]
-#[ignore = "every preset x 100 steps, including the ~215-body solar belts; >60 s. Run with -- --ignored"]
+#[ignore = "every preset x 100 steps, including the full solar preset's belts, comets and rings; ~22 s, and saturates the rayon pool. Run with -- --ignored"]
 fn every_preset_spawns_and_runs() {
     // The single broadest smoke test: every preset must produce a non-empty
     // system, and 100 steps must not blow up or kill a body. Panics with
@@ -547,14 +547,17 @@ fn solar_moon_periods_match_real() {
 }
 
 #[test]
-#[ignore = "10 000 integration steps; ~137 s. Run with -- --ignored"]
-fn moon_stays_bound_to_earth() {
+#[ignore = "10 000 integration steps over the full solar preset; ~566 s. Run with -- --ignored"]
+fn moon_stays_bound_and_parented() {
     // Ten thousand steps is long enough for a broken integrator or a
     // wrong-mu `push_orbit` to eject the Moon; a correct one keeps the
-    // distance within a factor of two of the initial separation.
+    // distance within a factor of two of the initial separation. The parent
+    // cache is rebuilt every step, so the same loop also catches a close pass
+    // to another body stealing the Moon.
     //
-    // Ignored by default because 10 000 steps takes ~2 min.
-    // Run explicitly with `cargo test --lib physics::tests::presets -- --ignored`.
+    // Both properties share one loop because a single `advance` over the full
+    // solar preset costs ~28 ms: split into two tests, as they were, this was
+    // 58 % of `scripts/ci-slow.sh`'s wall time for one loop's worth of signal.
     let mut b = Bodies::with_capacity(0);
     spawn_solar_system(&mut b);
     let a0 = 0.0025695 * au_in_gm();
@@ -569,23 +572,6 @@ fn moon_stays_bound_to_earth() {
             0.5 * a0,
             2.0 * a0
         );
-    }
-}
-
-#[test]
-#[ignore = "10 000 integration steps; ~155 s. Run with -- --ignored"]
-fn moon_parent_stable() {
-    // The parent cache is rebuilt every step; this test catches a
-    // regression where a close pass to another body steals the Moon.
-    //
-    // Ignored by default because 10 000 steps takes ~2.5 min.
-    // Run explicitly with `cargo test --lib physics::tests::presets -- --ignored`.
-    let mut b = Bodies::with_capacity(0);
-    spawn_solar_system(&mut b);
-    for step in 0..10_000 {
-        advance(&mut b, DT);
-        let e = find_named(&b, "Earth").expect("Earth vanished");
-        let m = find_named(&b, "Moon").unwrap_or_else(|| panic!("Moon vanished at step {step}"));
         assert_eq!(
             find_parent(&b, m),
             Some(e),

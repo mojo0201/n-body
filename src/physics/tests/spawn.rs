@@ -63,7 +63,7 @@ fn g_ic_random_architecture_sane() {
 /// one of the three `sample_primary` branches (stellar / BD draw) or the
 /// `remnant_of` conversion has stopped firing.
 #[test]
-#[ignore = "1 500 draws, each a full early-evolution integration; ~115 s. Run with -- --ignored"]
+#[ignore = "1 500 draws, each a full early-evolution integration; ~42 s, and saturates the rayon pool. Run with -- --ignored"]
 fn g_ic_primary_diversity() {
     let mut seen = [false; 5];
     for seed in 0..1500u128 {
@@ -250,7 +250,7 @@ fn g_ic_primary_mix_realistic() {
 /// degenerating to a uniform draw. A median outside [0.2, 0.6] points to a
 /// wrong endpoint or exponent.
 #[test]
-#[ignore = "1 000 spawns, each a full early-evolution integration; >60 s. Run with -- --ignored"]
+#[ignore = "1 000 spawns, each a full early-evolution integration; ~28 s, and saturates the rayon pool. Run with -- --ignored"]
 fn g_ic_imf_median_mass() {
     let mut ms: Vec<f64> = Vec::new();
     for seed in 0..1000u128 {
@@ -275,7 +275,7 @@ fn g_ic_imf_median_mass() {
 /// Jupiters — too few to tell a 1 % rate from zero. 4000 doubles the host
 /// count for about a minute more.
 #[test]
-#[ignore = "4 000 draws, each a full early-evolution integration; ~160 s. Run with -- --ignored"]
+#[ignore = "4 000 draws, each a full early-evolution integration; ~140 s. Run with -- --ignored"]
 fn g_ic_hot_jupiter_rate() {
     let au = au_in_gm();
     let (mut hosts, mut hj) = (0u32, 0u32);
@@ -1117,7 +1117,7 @@ fn spawn_unstable_giant_systems_exist() {
 /// safe bound given ~46 % of FGK stars are binary and the triple/quad
 /// probabilities stack on top.
 #[test]
-#[ignore = "4 000 draws, each a full early-evolution integration; ~250 s. Run with -- --ignored"]
+#[ignore = "4 000 draws, each a full early-evolution integration; ~136 s. Run with -- --ignored"]
 fn spawn_triples_and_quadruples_exist() {
     let (mut hosts, mut triples, mut quads) = (0u32, 0u32, 0u32);
     for seed in 0..4000u128 {
@@ -1151,7 +1151,7 @@ fn spawn_triples_and_quadruples_exist() {
 /// the Mardling–Aarseth stability check with a healthy safety margin;
 /// a failure means `plan_outer_star` is producing unstable hierarchies.
 #[test]
-#[ignore = "3 000 draws, each a full early-evolution integration; ~209 s. Run with -- --ignored"]
+#[ignore = "3 000 draws, each a full early-evolution integration; ~90 s. Run with -- --ignored"]
 fn hierarchical_stars_respect_stability_limit() {
     for seed in 0..3000u128 {
         let mut b = Bodies::with_capacity(20);
