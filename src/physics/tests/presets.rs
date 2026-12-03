@@ -635,6 +635,114 @@ fn solar_moon_periods_match_real() {
     }
 }
 
+/// The four small Plutonian moons get the three-body treatment the preset's
+/// numbers assume: placed about the **Pluto-Charon barycentre** (which is where
+/// JPL measures their `a` from) with the pair's total mass, and the pair
+/// recoils so the group carries no spurious momentum.
+///
+/// Nothing else covers these four. `solar_moon_periods_match_real` stops at
+/// Charon, and a Pluto-centred placement reads back as a *plausible* orbit —
+/// `a = 42 665 km`, `e = 0.0002` in the Pluto frame — while the pair frame,
+/// which is the one that decides stability, has `e = 0.33` with periapsis on
+/// Charon's orbit. That is not a cosmetic difference: Styx was absorbed between
+/// t = 31 d and 42 d in the preset (`tmp_pluto` diagnostic), so this test pins
+/// the barycentric elements and the recoil.
+#[test]
+fn plutonian_moons_start_on_their_declared_barycentric_orbits() {
+    let mut b = Bodies::with_capacity(0);
+    spawn_solar_system(&mut b);
+    let pl = find_named(&b, "Pluto").expect("Pluto");
+    let ch = find_named(&b, "Charon").expect("Charon");
+    let m_pair = b.m[pl] + b.m[ch];
+
+    // Barycentric elements of `i` about the Pluto-Charon pair.
+    let bary = |i: usize| {
+        let com = |v: &[f64]| (b.m[pl] * v[pl] + b.m[ch] * v[ch]) / m_pair;
+        let (dx, dy, dz) = (b.x[i] - com(&b.x), b.y[i] - com(&b.y), b.z[i] - com(&b.z));
+        let (dvx, dvy, dvz) = (
+            b.vx[i] - com(&b.vx),
+            b.vy[i] - com(&b.vy),
+            b.vz[i] - com(&b.vz),
+        );
+        let r = (dx * dx + dy * dy + dz * dz).sqrt();
+        let v2 = dvx * dvx + dvy * dvy + dvz * dvz;
+        let mu = G * (m_pair + b.m[i]);
+        let rv = dx * dvx + dy * dvy + dz * dvz;
+        let ex = ((v2 - mu / r) * dx - rv * dvx) / mu;
+        let ey = ((v2 - mu / r) * dy - rv * dvy) / mu;
+        let ez = ((v2 - mu / r) * dz - rv * dvz) / mu;
+        let e = (ex * ex + ey * ey + ez * ez).sqrt();
+        let a = 1.0 / (2.0 / r - v2 / mu);
+        (a, e, std::f64::consts::TAU * (a * a * a / mu).sqrt())
+    };
+
+    // (name, declared a_au, declared e, real period in days)
+    let expected = [
+        ("Styx", 0.0002852, 0.0002, 20.16_f64),
+        ("Nix", 0.0003255, 0.0020, 24.85),
+        ("Kerberos", 0.0003864, 0.0033, 32.17),
+        ("Hydra", 0.0004327, 0.0060, 38.20),
+    ];
+    for &(name, a_au, e, p_days) in &expected {
+        let i = find_named(&b, name).unwrap_or_else(|| panic!("no body named {name}"));
+        let (a, e_now, period) = bary(i);
+        let a_want = a_au * au_in_gm();
+        assert!(
+            (a / a_want - 1.0).abs() < 0.02,
+            "{name}: barycentric a {:.5} Gm vs {:.5} Gm declared",
+            a,
+            a_want
+        );
+        assert!(
+            (e_now - e).abs() < 0.01,
+            "{name}: barycentric e {e_now:.5} vs {e:.4} declared"
+        );
+        let period_d = period * time_unit_s() / 86_400.0;
+        assert!(
+            (period_d / p_days - 1.0).abs() < 0.05,
+            "{name}: {period_d:.3} d vs {p_days:.3} d"
+        );
+    }
+
+    // The recoil. Pluto's group is placed so that its centre of mass — not
+    // Pluto's own centre — follows the orbit the preset declares: without the
+    // recoil the group carries `m_Charon·v_Charon` = 12 % of Charon's orbital
+    // velocity, which shows up here as a several-per-cent error in `a` and
+    // ~0.02 in `e`.
+    let mut members = vec![pl, ch];
+    for name in ["Styx", "Nix", "Kerberos", "Hydra"] {
+        members.push(find_named(&b, name).unwrap());
+    }
+    let m_tot: f64 = members.iter().map(|&i| b.m[i]).sum();
+    let com = |v: &[f64]| members.iter().map(|&i| b.m[i] * v[i]).sum::<f64>() / m_tot;
+    let sun = find_named(&b, "Sun").expect("Sun");
+    let (cx, cy, cz) = (
+        com(&b.x) - b.x[sun],
+        com(&b.y) - b.y[sun],
+        com(&b.z) - b.z[sun],
+    );
+    let (cvx, cvy, cvz) = (
+        com(&b.vx) - b.vx[sun],
+        com(&b.vy) - b.vy[sun],
+        com(&b.vz) - b.vz[sun],
+    );
+    let r = (cx * cx + cy * cy + cz * cz).sqrt();
+    let v2 = cvx * cvx + cvy * cvy + cvz * cvz;
+    let mu = G * (b.m[sun] + m_tot);
+    let a_au = 1.0 / (2.0 / r - v2 / mu) / au_in_gm();
+    let rv = cx * cvx + cy * cvy + cz * cvz;
+    let ev = |d: f64, dv: f64| ((v2 - mu / r) * d - rv * dv) / mu;
+    let e_com = ev(cx, cvx).hypot(ev(cy, cvy)).hypot(ev(cz, cvz));
+    assert!(
+        (a_au / 39.482 - 1.0).abs() < 0.01,
+        "Pluto system barycentre at {a_au:.3} AU, declared 39.482"
+    );
+    assert!(
+        (e_com - 0.2488).abs() < 0.02,
+        "Pluto system barycentre e {e_com:.4}, declared 0.2488"
+    );
+}
+
 /// Every moon must sit inside its parent's Hill sphere: that is the condition
 /// for the orbit to be stable at all, and the reason `find_parent` can keep the
 /// pair bound. The classic limit for a prograde satellite is about half the

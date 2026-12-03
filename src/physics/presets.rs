@@ -1713,6 +1713,13 @@ fn planet_class(m_earth: f64, origin: BodyOrigin, a_au: f64, snow_line_au: f64) 
 }
 
 /// Place a planet's moons in its orbital plane (plus any preset tilt).
+///
+/// Moons are placed outward-in (the presets list them by increasing `a`), and
+/// each one sees the heaviest moon already placed inside its orbit as part of
+/// its frame: that is what puts the four outer Plutonian moons on Pluto-Charon
+/// barycentric orbits. After every placement the group is re-centred on the
+/// planet's original state, so the moons' orbital momentum is balanced by a
+/// recoil of the planet instead of being added to the system's.
 fn place_preset_moons(
     b: &mut Bodies,
     p: &PlanetPreset,
@@ -1721,6 +1728,17 @@ fn place_preset_moons(
     circumbinary: bool,
     warnings: &mut Vec<String>,
 ) {
+    let anchor = [
+        b.x[planet],
+        b.y[planet],
+        b.z[planet],
+        b.vx[planet],
+        b.vy[planet],
+        b.vz[planet],
+    ];
+    let mut members: Vec<usize> = vec![planet];
+    // (index, semi-major axis) of the moons placed so far, outward-in.
+    let mut placed: Vec<(usize, f64)> = Vec::with_capacity(p.moons.len());
     for moon in &p.moons {
         let mangle = b.rng.next_f64() * std::f64::consts::TAU;
         let normal = if circumbinary {
@@ -1737,9 +1755,18 @@ fn place_preset_moons(
             orbit_normal(b, planet, host_state)
         };
         let tilt = (moon.inc_deg.to_radians(), moon.node_deg.to_radians());
+        let companion = placed
+            .iter()
+            .filter(|(_, a)| *a < moon.a_au)
+            .max_by(|x, y| b.m[x.0].total_cmp(&b.m[y.0]))
+            .map(|(i, _)| *i);
+        let frame = MoonFrame {
+            primary: planet,
+            companion,
+        };
         let mi = push_moon_orbit(
             b,
-            planet,
+            &frame,
             moon.a_au,
             moon.e,
             moon.m_earth,
@@ -1761,6 +1788,9 @@ fn place_preset_moons(
             .density_gcc
             .unwrap_or_else(|| draw_density(&mut b.rng, mcls));
         b.r[mi] = b.radius_now(mi);
+        members.push(mi);
+        recentre_moon_group(b, &members, anchor);
+        placed.push((mi, moon.a_au));
     }
 }
 
@@ -1978,29 +2008,66 @@ pub(super) fn push_orbit_incl(
     )
 }
 
-/// Push a moon on a Kepler orbit about its parent planet.
+/// The centre a moon's orbit is measured against: its primary alone, or the
+/// primary plus the heaviest moon orbiting *inside* it (`Pluto` + `Charon`
+/// for the four outer Plutonian moons).
 ///
-/// The orbit is planet-relative: `a_au`/`e` are exactly the elements the
-/// preset declares, and exactly the elements `orbit_info`, the UI panel and
-/// `solar_moon_periods_match_real` read back. That also means an inner moon's
-/// mass is *not* folded into the parent's — a satellite orbiting outside a
-/// heavy companion (Styx outside Charon, Ilmarë outside… nothing) then has a
-/// period up to a few per cent longer than the real one, which is the
-/// one-level-of-hierarchy approximation the rest of the spawner makes too.
+/// This is the only place the spawner has to resolve a three-body hierarchy,
+/// and getting it wrong is not cosmetic. Charon is 12 % of Pluto's mass, so
+/// the system has two distinct centres 10 760 km apart, and the two published
+/// conventions for a moon's `a` differ by exactly that: Charon's 19 591 km is
+/// measured from Pluto's centre, while Styx's 42 656 km is measured from the
+/// Pluto-Charon *barycentre* (that is how JPL tables the small moons).
+#[derive(Clone, Copy)]
+pub(super) struct MoonFrame {
+    /// The planet the moon belongs to.
+    primary: usize,
+    /// Heaviest already-placed moon inside this one's orbit, if any.
+    companion: Option<usize>,
+}
+
+/// Position, velocity and mass of a frame's centre of mass.
+fn moon_frame_state(b: &Bodies, frame: &MoonFrame) -> ([f64; 3], [f64; 3], f64) {
+    let p = frame.primary;
+    let pos = |i: usize| [b.x[i], b.y[i], b.z[i]];
+    let vel = |i: usize| [b.vx[i], b.vy[i], b.vz[i]];
+    let Some(q) = frame.companion else {
+        return (pos(p), vel(p), b.m[p]);
+    };
+    let (mp, mq) = (b.m[p], b.m[q]);
+    let m = mp + mq;
+    let (pp, pq) = (pos(p), pos(q));
+    let (vp, vq) = (vel(p), vel(q));
+    (
+        [0, 1, 2].map(|k| (mp * pp[k] + mq * pq[k]) / m),
+        [0, 1, 2].map(|k| (mp * vp[k] + mq * vq[k]) / m),
+        m,
+    )
+}
+
+/// Push a moon on a Kepler orbit about `frame`'s centre of mass.
 ///
-/// The alternative, placing the moon about the planet-plus-inner-moons
-/// barycentre with the group's total mass (what this did before), looks more
-/// careful and is much worse: Charon is 12 % of Pluto's mass, so the
-/// barycentre sits 2 340 km off Pluto's centre and Styx (42 660 km out) ran
-/// 21 % fast relative to Pluto. Its declared `e = 0.0002` came out as
-/// `e = 0.45`, which drove it through Kerberos/Nix/Hydra within days, out of
-/// the system, and back into Pluto — where `pick_survivor` ranked the moon's
-/// `BodyKind::Planet` above Pluto's `DwarfPlanet` and the fuzz test lost
-/// Pluto to its own satellite.
+/// Two ingredients are needed together, and getting only one of them is what
+/// made both earlier versions wrong:
+///
+/// * **The frame.** A moon outside a heavy companion orbits the pair, so it is
+///   placed about the pair's barycentre with `μ = G(m₁ + m₂ + m)`.
+/// * **The recoil.** Placing a moon on an orbit about `p` without moving `p`
+///   leaves the group carrying `Σ mᵢvᵢ` of momentum: the primary stays on its
+///   authored heliocentric orbit while the barycentre does not, and every
+///   moon then reads back as a highly eccentric orbit about the primary.
+///   `place_preset_moons` re-centres the group after each placement, so the
+///   moons' momentum is balanced by a recoil of the primary.
+///
+/// Measured: planet-frame placement with no recoil left Styx on an `e = 0.33`
+/// orbit whose periapsis coincided with Charon's orbit, and Styx was absorbed
+/// between t = 31 d and 42 d (`tmp_pluto` diagnostic). Barycentre placement
+/// with the group's total mass but *also* no recoil (the version before that)
+/// ran Styx 21 % fast about Pluto and gave `e = 0.45`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn push_moon_orbit(
     b: &mut Bodies,
-    parent: usize,
+    frame: &MoonFrame,
     a_au: f64,
     e: f64,
     m_me: f64,
@@ -2009,9 +2076,10 @@ pub(super) fn push_moon_orbit(
     tilt: (f64, f64),
 ) -> usize {
     let a = a_au * au_in_gm();
+    let (c, cv, m) = moon_frame_state(b, frame);
     let nu = true_anomaly(solve_kepler(mean_anomaly, e), e);
     // Planar orbit about +z, then rotate it into the planet's plane.
-    let (x, y, vx, vy) = kepler_state(G * (b.m[parent] + m_me), a, e, nu, 0.0);
+    let (x, y, vx, vy) = kepler_state(G * (m + m_me), a, e, nu, 0.0);
     let n2 = tilted_normal(normal, tilt);
     let (p, v) = if n2 == [0.0, 0.0, 1.0] {
         ([x, y, 0.0], [vx, vy, 0.0])
@@ -2024,15 +2092,46 @@ pub(super) fn push_moon_orbit(
     };
     push3(
         b,
-        [b.x[parent] + p[0], b.y[parent] + p[1], b.z[parent] + p[2]],
-        [
-            b.vx[parent] + v[0],
-            b.vy[parent] + v[1],
-            b.vz[parent] + v[2],
-        ],
+        [c[0] + p[0], c[1] + p[1], c[2] + p[2]],
+        [cv[0] + v[0], cv[1] + v[1], cv[2] + v[2]],
         m_me,
         BodyKind::Planet,
     )
+}
+
+/// Shift a planet and its moons as a unit so their centre of mass sits on
+/// `anchor` — the planet's state before its first moon was placed.
+///
+/// This is the recoil half of the hierarchy: the moons move about the primary,
+/// so the primary must move about their common centre of mass, and the *group*
+/// (not the planet alone) is what follows the orbit the preset declares. Every
+/// member gets the same offset, so relative orbits — and therefore what
+/// `orbit_info` reads back for each moon — are untouched.
+fn recentre_moon_group(b: &mut Bodies, members: &[usize], anchor: [f64; 6]) {
+    let mut m_tot = 0.0;
+    let mut c = [0.0f64; 6];
+    for &i in members {
+        let m = b.m[i];
+        m_tot += m;
+        c[0] += m * b.x[i];
+        c[1] += m * b.y[i];
+        c[2] += m * b.z[i];
+        c[3] += m * b.vx[i];
+        c[4] += m * b.vy[i];
+        c[5] += m * b.vz[i];
+    }
+    if !(m_tot > 0.0) {
+        return;
+    }
+    let d = [0, 1, 2, 3, 4, 5].map(|k| anchor[k] - c[k] / m_tot);
+    for &i in members {
+        b.x[i] += d[0];
+        b.y[i] += d[1];
+        b.z[i] += d[2];
+        b.vx[i] += d[3];
+        b.vy[i] += d[4];
+        b.vz[i] += d[5];
+    }
 }
 
 /// Most Solar Systems the UI slider can ask for.
