@@ -57,13 +57,15 @@ pub fn roman(mut n: usize) -> String {
     out
 }
 
-/// Planet letter for the `k`-th planet of a star (0 gives `b`): b..z, then aa, ab..
-fn planet_letter(k: usize) -> String {
-    let c = |i: usize| (b'b' + i as u8) as char;
+/// Planet letter for the `k`-th planet of a star (0 gives `b`): b..z, then the
+/// IAU's two-letter continuation aa, ab.. (25 gives `aa`, not `bb`).
+pub(super) fn planet_letter(k: usize) -> String {
+    let lower = |i: usize| (b'a' + (i % 26) as u8) as char;
     if k < 25 {
-        c(k).to_string()
+        ((b'b' + k as u8) as char).to_string()
     } else {
-        format!("{}{}", c((k - 25) / 25 % 25), c((k - 25) % 25))
+        let n = k - 25;
+        format!("{}{}", lower(n / 26), lower(n % 26))
     }
 }
 
