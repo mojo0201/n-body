@@ -1,5 +1,6 @@
 {
     "name": "ε Eridani",
+    "reference": "Hatzes et al. 2000, ApJ 544, L145 (epsilon Eri b); NASA Exoplanet Archive",
     "dust_boost": 1.0,
     "star": {
         "name": "ε Eri",

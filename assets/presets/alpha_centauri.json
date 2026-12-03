@@ -1,5 +1,6 @@
 {
   "name": "Alpha Centauri",
+  "reference": "Kervella et al. 2016, A&A 587, A153 (alpha Cen A/B masses); Anglada-Escude et al. 2016, Nature 536, 437 (Proxima b); Faria et al. 2022, A&A 658, A115 (Proxima d)",
   "dust_boost": 0.5,
   "star": {
     "name": "α Centauri A",

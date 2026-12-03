@@ -1,5 +1,6 @@
 {
     "name": "Kepler-51",
+    "reference": "Masuda 2014, ApJ 783, 53 (b, c, d); NASA Exoplanet Archive",
     "dust_boost": 0.5,
     "star": {
         "name": "Kepler-51",

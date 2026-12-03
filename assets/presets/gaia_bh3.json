@@ -1,5 +1,6 @@
 {
     "name": "Gaia BH3",
+    "reference": "Gaia Collaboration (Panuzzo et al.) 2024, A&A 686, L2 (discovery)",
     "dust_boost": 0.1,
     "star": {
         "name": "Gaia BH3 giant",

@@ -1,5 +1,6 @@
 {
     "name": "Gliese 876",
+    "reference": "Rivera et al. 2010, ApJ 719, 890 (four-planet fit); Marcy et al. 1998, ApJ 505, L147 (GJ 876 b)",
     "dust_boost": 0.5,
     "star": {
         "name": "Gliese 876",

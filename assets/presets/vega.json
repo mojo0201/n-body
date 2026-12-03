@@ -1,5 +1,6 @@
 {
     "name": "Vega",
+    "reference": "Aumann et al. 1984, ApJ 278, 23 (IRAS debris disk); Su et al. 2013, ApJ 763, 118 (Herschel imaging)",
     "dust_boost": 2.0,
     "star": {
         "mass_earth": 710840.0,

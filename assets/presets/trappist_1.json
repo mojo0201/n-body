@@ -1,5 +1,6 @@
 {
     "name": "TRAPPIST-1",
+    "reference": "Gillon et al. 2017, Nature 542, 456 (discovery); Agol et al. 2021, PSJ 2, 1 (masses and radii)",
     "dust_boost": 0.3,
     "star": {
         "mass_earth": 29898.0,

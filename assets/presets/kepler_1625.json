@@ -1,5 +1,6 @@
 {
     "name": "Kepler-1625",
+    "reference": "Morton et al. 2016, ApJ 822, 86 (validation); Berger et al. 2018, ApJ 866, 99 (HST transit)",
     "dust_boost": 0.5,
     "star": {
         "name": "Kepler-1625",

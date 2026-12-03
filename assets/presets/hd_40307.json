@@ -1,5 +1,6 @@
 {
     "name": "HD 40307",
+    "reference": "Mayor et al. 2009, A&A 493, 639 (discovery)",
     "dust_boost": 1.0,
     "star": {
         "mass_earth": 256368.0,

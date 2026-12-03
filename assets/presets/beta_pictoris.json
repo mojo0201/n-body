@@ -1,5 +1,6 @@
 {
     "name": "β Pictoris",
+    "reference": "Lagrange et al. 2010, Science 329, 418 (beta Pic b); Lagrange et al. 2019, A&A 621, L8 (beta Pic c)",
     "dust_boost": 2.0,
     "star": {
         "name": "β Pic",

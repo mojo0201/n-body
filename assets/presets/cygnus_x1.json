@@ -1,5 +1,6 @@
 {
     "name": "Cygnus X-1",
+    "reference": "Orosz et al. 2011, ApJ 742, 84 (dynamical mass); Webster & Murdin 1972, Nature 235, 37 (identification)",
     "dust_boost": 0.1,
     "star": {
         "name": "HDE 226868",

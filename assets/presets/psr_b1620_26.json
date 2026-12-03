@@ -1,5 +1,6 @@
 {
     "name": "PSR B1620-26",
+    "reference": "Sigurdsson et al. 2003, Science 301, 193 (planet in M4); NASA Exoplanet Archive",
     "dust_boost": 0.1,
     "star": {
         "name": "PSR B1620-26 A",

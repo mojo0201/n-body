@@ -1,5 +1,6 @@
 {
     "name": "Fomalhaut",
+    "reference": "Kalas et al. 2005, Nature 435, 1067 (debris belt imaging); MacGregor et al. 2017, ApJ 842, 8 (ALMA belt geometry)",
     "dust_boost": 2.0,
     "star": {
         "name": "Fomalhaut A",

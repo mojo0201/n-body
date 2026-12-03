@@ -1,5 +1,6 @@
 {
     "name": "PDS 70",
+    "reference": "Keppler et al. 2018, A&A 617, A44 (PDS 70 b); Haffert et al. 2019, Nature Astronomy 3, 749 (PDS 70 c)",
     "dust_boost": 3.0,
     "star": {
         "name": "PDS 70",

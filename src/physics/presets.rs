@@ -622,9 +622,11 @@ pub(super) fn default_dust_boost() -> f64 {
 pub struct SystemPreset {
     pub name: String,
     /// Where the numbers come from — the discovery paper, the catalogue, the
-    /// epoch. Provenance only: nothing reads it. A preset is a set of measured
-    /// values, and the next audit needs to know which measurement each one was
-    /// pinned to before it can judge whether the value is still current.
+    /// epoch. Provenance only: no code path reads it, but
+    /// `every_preset_declares_its_reference` requires every preset to carry
+    /// one. A preset is a set of measured values, and the next audit needs to
+    /// know which measurement each one was pinned to before it can judge
+    /// whether the value is still current.
     #[serde(default)]
     pub reference: Option<String>,
     /// Multiplies the initial dust density. Default 1.

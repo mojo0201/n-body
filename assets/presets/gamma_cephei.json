@@ -1,5 +1,6 @@
 {
     "name": "γ Cephei",
+    "reference": "Hatzes et al. 2003, ApJ 599, 1383 (gamma Cep b); NASA Exoplanet Archive",
     "dust_boost": 1.0,
     "star": {
         "name": "γ Cep A",

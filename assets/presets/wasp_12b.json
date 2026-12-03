@@ -1,5 +1,6 @@
 {
     "name": "WASP-12b",
+    "reference": "Hebb et al. 2009, ApJ 693, 1920 (discovery); NASA Exoplanet Archive",
     "dust_boost": 0.5,
     "star": {
         "name": "WASP-12",

@@ -1,5 +1,6 @@
 {
     "name": "HD 80606",
+    "reference": "Naef et al. 2001, A&A 375, L27 (discovery); Hebrard et al. 2010, A&A 509, A19 (eccentric orbit)",
     "dust_boost": 0.5,
     "star": {
         "name": "HD 80606",

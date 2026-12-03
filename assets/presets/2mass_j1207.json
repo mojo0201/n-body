@@ -1,5 +1,6 @@
 {
   "name": "2M1207",
+  "reference": "Chauvin et al. 2004, A&A 425, L29 (2M1207 b discovery); NASA Exoplanet Archive",
   "dust_boost": 3.0,
   "star": {
     "name": "2M1207 A",

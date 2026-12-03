@@ -200,10 +200,18 @@ fn kepler_11_is_a_six_planet_chain() {
     assert_eq!(n, 6);
 }
 
-/// Provenance: the presets added by the audit say where their numbers came
-/// from, and the field survives the loader.
+/// Provenance: every preset says where its numbers came from, and the field
+/// survives the loader.
+///
+/// The field is the only link between a JSON and the measurement it was
+/// pinned to. Without it the next audit can see that a value is stale but
+/// not which observation it was meant to reproduce, so it cannot tell a typo
+/// from a superseded measurement. The two presets written with the field are
+/// held to their actual author; the rest only have to be provenance-shaped —
+/// long enough to be a citation, and carrying a year or a catalogue name —
+/// which is what stops a placeholder from satisfying the field.
 #[test]
-fn new_presets_declare_their_reference() {
+fn every_preset_declares_its_reference() {
     for (slug, needle) in [("kepler_11", "Lissauer"), ("wasp_17b", "Anderson")] {
         let preset = load_preset_by_slug(slug).unwrap_or_else(|| panic!("no preset {slug}"));
         let r = preset
@@ -211,6 +219,27 @@ fn new_presets_declare_their_reference() {
             .as_deref()
             .unwrap_or_else(|| panic!("{slug} declares no reference"));
         assert!(r.contains(needle), "{slug} reference: {r}");
+    }
+    for (slug, preset) in load_presets() {
+        let r = preset
+            .reference
+            .as_deref()
+            .unwrap_or_else(|| panic!("{slug} declares no reference"));
+        assert!(
+            r.len() >= 20,
+            "{slug} reference is too short to be a citation: {r}"
+        );
+        let has_year = r
+            .as_bytes()
+            .windows(4)
+            .any(|w| w.iter().all(u8::is_ascii_digit));
+        let has_catalogue = ["NASA", "SIMBAD", "IAU", "JPL"]
+            .iter()
+            .any(|c| r.contains(c));
+        assert!(
+            has_year || has_catalogue,
+            "{slug} reference names no year and no catalogue: {r}"
+        );
     }
 }
 

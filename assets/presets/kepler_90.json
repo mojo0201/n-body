@@ -1,5 +1,6 @@
 {
     "name": "Kepler-90",
+    "reference": "Shallue & Vanderburg 2018, AJ 155, 94 (Kepler-90 i); NASA Exoplanet Archive",
     "dust_boost": 1.0,
     "star": {
         "name": "Kepler-90",

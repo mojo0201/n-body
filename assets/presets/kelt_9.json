@@ -1,5 +1,6 @@
 {
     "name": "KELT-9",
+    "reference": "Gaudi et al. 2017, Nature 546, 514 (discovery)",
     "dust_boost": 0.5,
     "star": {
         "name": "KELT-9",

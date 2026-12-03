@@ -1,5 +1,6 @@
 {
     "name": "HL Tauri",
+    "reference": "ALMA Partnership 2015, ApJ 808, L3 (disk imaging)",
     "dust_boost": 5.0,
     "star": {
         "name": "HL Tau",

@@ -1,5 +1,6 @@
 {
     "name": "WD 1856+534",
+    "reference": "Vanderburg et al. 2020, Nature 585, 363 (discovery)",
     "dust_boost": 0.3,
     "star": {
         "name": "WD 1856+534",

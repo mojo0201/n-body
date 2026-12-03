@@ -1,5 +1,6 @@
 {
     "name": "Gaia BH1",
+    "reference": "El-Badry et al. 2023, MNRAS 518, 1057 (discovery)",
     "dust_boost": 0.1,
     "star": {
         "name": "Gaia BH1 star",

@@ -1,5 +1,6 @@
 {
   "name": "55 Cancri",
+  "reference": "Butler et al. 1997, ApJ 474, 115 (55 Cnc b); Winn et al. 2011, ApJ 737, L18 (55 Cnc e transit); NASA Exoplanet Archive",
   "dust_boost": 1.0,
   "star": {
     "name": "55 Cancri A",

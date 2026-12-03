@@ -1,5 +1,6 @@
 {
     "name": "Kepler-47",
+    "reference": "Orosz et al. 2012, Science 337, 1511 (b, c); Orosz et al. 2019, AJ 157, 174 (d)",
     "dust_boost": 0.5,
     "star": {
         "name": "Kepler-47 A",

@@ -1,5 +1,6 @@
 {
     "name": "Kepler-16",
+    "reference": "Doyle et al. 2011, Science 333, 1602 (discovery)",
     "dust_boost": 0.5,
     "star": {
         "name": "Kepler-16 A",

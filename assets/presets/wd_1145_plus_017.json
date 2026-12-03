@@ -1,5 +1,6 @@
 {
   "name": "WD 1145+017",
+  "reference": "Vanderburg et al. 2015, Nature 526, 546 (discovery)",
   "dust_boost": 5.0,
   "star": {
     "name": "WD 1145+017",

@@ -1,5 +1,6 @@
 {
     "name": "Sagittarius A*",
+    "reference": "GRAVITY Collaboration 2019, A&A 625, L10 (mass and distance); Genzel et al. 2010, RvMP 82, 3121",
     "dust_boost": 0.1,
     "star": {
         "name": "Sgr A*",

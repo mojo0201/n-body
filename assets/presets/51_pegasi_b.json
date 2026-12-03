@@ -1,5 +1,6 @@
 {
   "name": "51 Pegasi b",
+  "reference": "Mayor & Queloz 1995, Nature 378, 355 (discovery); NASA Exoplanet Archive",
   "dust_boost": 0.5,
   "star": {
     "mass_earth": 362911.193083,

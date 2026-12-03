@@ -1,5 +1,6 @@
 {
     "name": "PSR B1257+12",
+    "reference": "Wolszczan & Frail 1992, Nature 355, 145 (discovery)",
     "dust_boost": 0.1,
     "star": {
         "name": "PSR B1257+12",

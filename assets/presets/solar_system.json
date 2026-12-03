@@ -1,5 +1,6 @@
 {
     "name": "Solar System",
+    "reference": "NASA JPL Horizons (DE440); IAU 2015 nominal solar and planetary values",
     "dust_boost": 1.0,
     "star": {
         "name": "Sun",

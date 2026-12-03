@@ -249,10 +249,21 @@ every later draw.
   unknown `origin` (a typo'd `"centuar"` becomes a plain spawned planet, loudly)
   — are returned by `spawn_from_preset` and logged to the event log when the app
   loads a preset, so a bad JSON is visible in the UI rather than only in a test.
-- A preset may carry `"reference": "Lissauer et al. 2013, ApJ 770, 131; NASA
-  Exoplanet Archive"` — provenance for the next audit, read by nothing but
-  `new_presets_declare_their_reference`. `kepler_11` and `wasp_17b` have one; the
-  older presets predate the field.
+  An unknown belt population `kind` is the one field that does not degrade
+  gracefully: `parse_preset` runs `BeltPreset::to_spec` at load, so a typo'd
+  `kind` fails `load_presets()` outright (`belt_preset_unknown_kind_is_rejected`)
+  instead of quietly becoming a Kuiper belt — the kind decides which population
+  owns the belt's mass share, and the wrong label would be worse than a loud
+  error. A typo'd `origin`, by contrast, only warns.
+- Every preset carries `"reference"`: where its numbers came from. The field
+  names the discovery paper, the measurement that pinned a mass or radius, and
+  the catalogue to check it against —
+  `"reference": "Lissauer et al. 2011, ApJS 197, 8 (discovery); Lissauer et al.
+  2013, ApJ 770, 131 (TTV masses); NASA Exoplanet Archive"`. Nothing reads it
+  at runtime; `every_preset_declares_its_reference` requires every preset to
+  have one, and rejects a placeholder by demanding a year or a catalogue name.
+  Systems whose numbers are catalogue values rather than one paper's result
+  (`algol`) say so instead of inventing a citation.
 
 **Visuals**
 - Planet colours follow equilibrium temperature: giants by Sudarsky class, rocky

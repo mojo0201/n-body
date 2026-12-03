@@ -1,5 +1,6 @@
 {
     "name": "Sirius",
+    "reference": "Bond et al. 2017, ApJ 840, 70 (Hubble masses of Sirius A and B)",
     "dust_boost": 0.5,
     "star": {
         "name": "Sirius A",

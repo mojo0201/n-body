@@ -1,5 +1,6 @@
 {
     "name": "HR 8799",
+    "reference": "Marois et al. 2008, Science 322, 1348 (b, c, d); Marois et al. 2010, Nature 468, 1080 (e)",
     "dust_boost": 2.0,
     "star": {
         "mass_earth": 489431.0,

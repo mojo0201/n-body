@@ -1,5 +1,6 @@
 {
     "name": "Kepler-36",
+    "reference": "Carter et al. 2012, Science 337, 556 (discovery)",
     "dust_boost": 0.5,
     "star": {
         "name": "Kepler-36",

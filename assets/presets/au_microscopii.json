@@ -1,5 +1,6 @@
 {
   "name": "AU Microscopii",
+  "reference": "Plavchan et al. 2020, Nature 582, 497 (AU Mic b); Martioli et al. 2021, A&A 649, L1 (AU Mic c)",
   "dust_boost": 2.0,
   "star": {
     "name": "AU Microscopii",

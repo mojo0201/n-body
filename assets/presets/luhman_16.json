@@ -1,5 +1,6 @@
 {
     "name": "Luhman 16",
+    "reference": "Luhman 2013, ApJ 767, L1 (binary discovery)",
     "dust_boost": 0.5,
     "star": {
         "name": "Luhman 16 A",

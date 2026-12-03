@@ -1,5 +1,6 @@
 {
   "name": "Algol",
+  "reference": "SIMBAD (beta Persei: component masses, spectral types, orbit)",
   "dust_boost": 0.3,
   "star": {
     "name": "Algol Aa1",
