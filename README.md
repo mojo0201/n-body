@@ -77,6 +77,14 @@ every later draw.
 - Exact O(n²) pair sums up to `BH_THRESHOLD` = 600 bodies (serial below
   `PAR_DIRECT_MIN` = 150, parallel above); a Barnes–Hut octree above that with
   θ = 0.5 (`BH_THETA`, ≈1 % force error). Softening is 100 km (`SOFT2`).
+- Above the threshold the octree evaluates **cold** bodies (rung 0, active once
+  per block) and direct sums evaluate the **hot** ones (rung ≥ 1, active every
+  sub-tick). The split is by rung, not by the size of the active set, so a body
+  sees one evaluator for the whole block. Keying it on `active.len()` instead
+  gave every hot body a tree force on the all-active sub-tick and a direct sum
+  on the others; that once-per-block discontinuity pumped the Solar System's
+  Pluto–Charon system until Styx was unbound after ~40 d
+  (`am_eval_forces_splits_by_rung_not_by_active_set_size`).
 - Adaptive block stepping: a body on rung r advances `DT / 2^r`, and the step is
   Yoshida 4th order with a per-step velocity limiter, so close encounters stay
   stable without global sub-stepping.
@@ -209,7 +217,9 @@ every later draw.
   `"tracers": n` (the Solar System asks for 300 main-belt tracers). A pin is a
   *reallocation* — the count comes out of the same budget, so the system spawns
   no extra bodies and costs no extra step time. Procedurally generated belts
-  never pin, so every seed keeps its exact layout.
+  never pin, so every seed keeps its exact layout. The Solar System's own budget
+  is 1400, which puts it at 1533 bodies and ~10 steps/s; the belt is shared
+  300 main belt / 1020 Kuiper / 50 Trojan / 30 Hilda.
 - A system carries a Poisson handful of evolved comets (mean 2.5, capped at 8).
 - The two populations *between* the belts and the planets are Centaurs (icy
   escaped KBOs, log-uniform 5–30 AU, e ≤ 0.7) and near-Earth objects (rocky,
@@ -342,7 +352,7 @@ body count while building it, so its cap holds for whatever the preset contains
 
 ```
 cargo run --release --bin nbody-rust       # the app
-cargo test --lib                           # 732 headless physics tests
+cargo test --lib                           # 734 headless physics tests
 cargo clippy --all-targets -- -D warnings  # what CI enforces
 scripts/ci.sh                              # the whole gate
 scripts/ci-slow.sh                         # the 14 ignored tests, ~23 min
