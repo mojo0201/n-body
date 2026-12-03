@@ -9,12 +9,16 @@
 //!
 //! The friction rate for a star–planet pair is (Hut 1981)
 //!
-//!     1/t_f = (9/2) · (k₂/Q) · q(1+q) · (R/a)⁵ · n
+//! ```text
+//! 1/t_f = (9/2) · (k₂/Q) · q(1+q) · (R/a)⁵ · n
+//! ```
 //!
 //! with q = m_planet/m_host and n the mean motion. On a circular orbit the
 //! semimajor axis evolves as
 //!
-//!     da/dt = −a · (1/t_f) · (1 − Ω_host/n)
+//! ```text
+//! da/dt = −a · (1/t_f) · (1 − Ω_host/n)
+//! ```
 //!
 //! which is inward decay when Ω_host ≪ n and outward migration when
 //! Ω_host > n. Total angular momentum is conserved: whatever the orbit

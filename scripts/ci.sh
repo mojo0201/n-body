@@ -4,13 +4,15 @@
 # Runs, in order:
 #   1. clippy (all targets, warnings = errors)
 #   2. rustfmt (formatting is enforced)
-#   3. unit tests
-#   4. release build of headless
-#   5. headless CLI contract (--n 0 → exit 2; --min-ratio fail/pass; --json;
+#   3. rustdoc (warnings = errors: an unparseable doc formula or a broken
+#      intra-doc link fails the gate)
+#   4. unit tests
+#   5. release build of headless
+#   6. headless CLI contract (--n 0 → exit 2; --min-ratio fail/pass; --json;
 #      --quiet --json → exactly 1 line; --solar smoke run)
-#   6. every example compiles (they are the project's ad-hoc diagnostics and
+#   7. every example compiles (they are the project's ad-hoc diagnostics and
 #      are the first thing to rot when a signature changes)
-#   7. sweep.sh output format (header + rows, all 6-tab TSV fields) and
+#   8. sweep.sh output format (header + rows, all 6-tab TSV fields) and
 #      --help does not leak shell code
 #
 # Exits 0 only if every gate passes. Any failure leaves the last command's
@@ -53,13 +55,17 @@ echo "== 2. rustfmt (formatting is enforced) =="
 cargo fmt --check
 echo "  ok: tree is rustfmt-clean"
 
-echo "== 3. unit tests (incl. fuzz smoke) =="
+echo "== 3. rustdoc (warnings as errors) =="
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --quiet
+echo "  ok: docs build with no warnings"
+
+echo "== 4. unit tests (incl. fuzz smoke) =="
 cargo test --lib --quiet
 
-echo "== 4. release build (headless) =="
+echo "== 5. release build (headless) =="
 cargo build --release --bin headless --quiet
 
-echo "== 5. headless CLI contract =="
+echo "== 6. headless CLI contract =="
 capture_exit 2 ./target/release/headless --n 0
 # Fail gate: --min-ratio is far above any plausible free-running ratio, so
 # the flag *must* trigger. This is a test of the flag, not of n = 100 being
@@ -87,11 +93,11 @@ if [ "$QUIET_LINES" -ne 1 ]; then
 fi
 echo "  ok: --quiet --json suppresses progress (1 line)"
 
-echo "== 6. examples compile =="
+echo "== 7. examples compile =="
 cargo build --examples --quiet
 echo "  ok: all examples build"
 
-echo "== 7. sweep.sh format =="
+echo "== 8. sweep.sh format =="
 TSV=$(mktemp)
 trap 'rm -f "$TSV"' EXIT
 scripts/sweep.sh --ns 100 --seeds 42 --secs 1 --out "$TSV" >/dev/null

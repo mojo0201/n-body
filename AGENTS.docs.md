@@ -16,7 +16,9 @@ and physics, not marketing.
 
 ## Commands
 
-- `cargo doc --no-deps` — render rustdoc and fix any intra-doc-link warnings.
+- `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps` — render rustdoc and fix any
+  warning (an unparseable doc code block counts). `scripts/ci.sh` runs this, so a
+  broken intra-doc link fails the gate rather than sitting in the tree.
 - `cargo clippy --all-targets -- -D warnings` — doc lints are part of the gate
   (a few are deliberately relaxed in `src/lib.rs`).
 

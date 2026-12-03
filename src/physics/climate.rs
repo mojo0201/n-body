@@ -1,6 +1,8 @@
 //! Surface temperature estimate: equilibrium temperature plus a greenhouse term.
 //!
-//!     T_surf = T_eq(A) · (1 + ¾ τ)^¼        (grey atmosphere)
+//! ```text
+//! T_surf = T_eq(A) · (1 + ¾ τ)^¼        (grey atmosphere)
+//! ```
 //!
 //! A rough one-zone model, not a climate model:
 //! * Atmosphere: kept when the escape speed is high enough for the temperature

@@ -7,8 +7,10 @@
 //! disk's torque as a drag on its orbit (Papaloizou & Larwood 2000; Cresswell
 //! & Nelson 2008):
 //!
-//!     a_mig = −v / (2 τ_a)          (semimajor axis shrinks as ȧ/a = −1/τ_a)
-//!     a_ecc = −2 (v·r̂) r̂ / τ_e      (eccentricity damps, τ_e = τ_a / 50)
+//! ```text
+//! a_mig = −v / (2 τ_a)          (semimajor axis shrinks as ȧ/a = −1/τ_a)
+//! a_ecc = −2 (v·r̂) r̂ / τ_e      (eccentricity damps, τ_e = τ_a / 50)
+//! ```
 //!
 //! τ_a falls with planet mass (Type I: ∝ 1/m up to 100 M⊕), and giants above
 //! that open a gap and migrate more slowly (Type II). The disk has an inner

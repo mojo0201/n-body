@@ -5,7 +5,9 @@
 //! rotators gain energy and drift outward; retrograde rotators drift inward.
 //! The transverse acceleration is modelled as
 //!
-//!     a_t = f · (π R² S / c) / m,   f = 0.1 / (1 + (R / 40 km)²)
+//! ```text
+//! a_t = f · (π R² S / c) / m,   f = 0.1 / (1 + (R / 40 km)²)
+//! ```
 //!
 //! with S the stellar flux at the body, giving ~10⁻⁴ AU/Myr for a 1 km
 //! asteroid at 2.5 AU. `f` falls off for large bodies (their thermal skin is
