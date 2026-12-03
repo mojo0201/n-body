@@ -150,6 +150,142 @@ pub struct BlackHoleInstance {
     pub accretion: f32,
 }
 
+// ---------------------------------------------------------------------------
+// Vertex attribute tables
+// ---------------------------------------------------------------------------
+
+// The single source of truth for the CPU/GPU buffer layout. The pipelines
+// below use these instead of inline `&[...]` arrays, because an offset typo
+// in an inline array is invisible: the pipeline still validates, the draw
+// still runs, and the shader reads each attribute out of the wrong bytes.
+// `vertex_layouts_match_the_shader` checks every entry against
+// `offset_of!`/`size_of` on the struct above and against the `@location`s in
+// `render.wgsl`, so the three representations cannot drift apart.
+
+/// `BodyInstance`: pos, radius, color, lit, light. `_pad` has no attribute.
+const BODY_ATTRIBUTES: &[wgpu::VertexAttribute] = &[
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x3,
+        offset: 0,
+        shader_location: 0,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32,
+        offset: 12,
+        shader_location: 1,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x3,
+        offset: 16,
+        shader_location: 2,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32,
+        offset: 28,
+        shader_location: 3,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x3,
+        offset: 32,
+        shader_location: 4,
+    },
+];
+
+/// `OrbitVertex`: pos, `Unorm8x4` color.
+const ORBIT_ATTRIBUTES: &[wgpu::VertexAttribute] = &[
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x3,
+        offset: 0,
+        shader_location: 0,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Unorm8x4,
+        offset: 12,
+        shader_location: 1,
+    },
+];
+
+/// `FlashInstance`: pos, radius, progress.
+const FLASH_ATTRIBUTES: &[wgpu::VertexAttribute] = &[
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x3,
+        offset: 0,
+        shader_location: 0,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32,
+        offset: 12,
+        shader_location: 1,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32,
+        offset: 16,
+        shader_location: 2,
+    },
+];
+
+/// `DustVertex`: pos, weight, field index.
+const DUST_ATTRIBUTES: &[wgpu::VertexAttribute] = &[
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x3,
+        offset: 0,
+        shader_location: 0,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32,
+        offset: 12,
+        shader_location: 1,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Uint32,
+        offset: 16,
+        shader_location: 2,
+    },
+];
+
+/// `GlowInstance`: pos, radius, intensity, color. `_pad` has no attribute.
+const GLOW_ATTRIBUTES: &[wgpu::VertexAttribute] = &[
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x3,
+        offset: 0,
+        shader_location: 0,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32,
+        offset: 12,
+        shader_location: 1,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32,
+        offset: 16,
+        shader_location: 2,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x3,
+        offset: 20,
+        shader_location: 3,
+    },
+];
+
+/// `BlackHoleInstance`: pos, horizon radius, accretion strength.
+const BLACKHOLE_ATTRIBUTES: &[wgpu::VertexAttribute] = &[
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x3,
+        offset: 0,
+        shader_location: 0,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32,
+        offset: 12,
+        shader_location: 1,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32,
+        offset: 16,
+        shader_location: 2,
+    },
+];
+
 /// Radius of the black shadow in horizon radii: 3·sqrt(3)/2. A distant
 /// observer sees this disc, not the horizon itself, because light bends.
 /// The shader traces rays and uses the same number (`BH_B_CRIT`).
@@ -771,33 +907,7 @@ fn create_body_pipeline(ctx: &PipelineContext) -> wgpu::RenderPipeline {
     let body_instance_layout = wgpu::VertexBufferLayout {
         array_stride: std::mem::size_of::<BodyInstance>() as u64,
         step_mode: wgpu::VertexStepMode::Instance,
-        attributes: &[
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x3,
-                offset: 0,
-                shader_location: 0,
-            },
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32,
-                offset: 12,
-                shader_location: 1,
-            },
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x3,
-                offset: 16,
-                shader_location: 2,
-            },
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32,
-                offset: 28,
-                shader_location: 3,
-            },
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x3,
-                offset: 32,
-                shader_location: 4,
-            },
-        ],
+        attributes: BODY_ATTRIBUTES,
     };
 
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -831,18 +941,7 @@ fn orbit_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
     wgpu::VertexBufferLayout {
         array_stride: std::mem::size_of::<OrbitVertex>() as u64,
         step_mode: wgpu::VertexStepMode::Vertex,
-        attributes: &[
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x3,
-                offset: 0,
-                shader_location: 0,
-            },
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Unorm8x4,
-                offset: 12,
-                shader_location: 1,
-            },
-        ],
+        attributes: ORBIT_ATTRIBUTES,
     }
 }
 
@@ -892,23 +991,7 @@ fn create_flash_pipeline(ctx: &PipelineContext) -> wgpu::RenderPipeline {
     let flash_instance_layout = wgpu::VertexBufferLayout {
         array_stride: std::mem::size_of::<FlashInstance>() as u64,
         step_mode: wgpu::VertexStepMode::Instance,
-        attributes: &[
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x3,
-                offset: 0,
-                shader_location: 0,
-            },
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32,
-                offset: 12,
-                shader_location: 1,
-            },
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32,
-                offset: 16,
-                shader_location: 2,
-            },
-        ],
+        attributes: FLASH_ATTRIBUTES,
     };
 
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -984,23 +1067,7 @@ fn create_dust_resources(
     let dust_vertex_layout = wgpu::VertexBufferLayout {
         array_stride: std::mem::size_of::<DustVertex>() as u64,
         step_mode: wgpu::VertexStepMode::Instance,
-        attributes: &[
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x3,
-                offset: 0,
-                shader_location: 0,
-            },
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32,
-                offset: 12,
-                shader_location: 1,
-            },
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Uint32,
-                offset: 16,
-                shader_location: 2,
-            },
-        ],
+        attributes: DUST_ATTRIBUTES,
     };
     let additive = additive_blend();
     let dust_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -1086,28 +1153,7 @@ fn create_glow_pipeline(ctx: &PipelineContext) -> wgpu::RenderPipeline {
     let glow_instance_layout = wgpu::VertexBufferLayout {
         array_stride: std::mem::size_of::<GlowInstance>() as u64,
         step_mode: wgpu::VertexStepMode::Instance,
-        attributes: &[
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x3,
-                offset: 0,
-                shader_location: 0,
-            },
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32,
-                offset: 12,
-                shader_location: 1,
-            },
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32,
-                offset: 16,
-                shader_location: 2,
-            },
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x3,
-                offset: 20,
-                shader_location: 3,
-            },
-        ],
+        attributes: GLOW_ATTRIBUTES,
     };
 
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -1150,23 +1196,7 @@ fn create_blackhole_pipeline(ctx: &PipelineContext) -> wgpu::RenderPipeline {
     let blackhole_instance_layout = wgpu::VertexBufferLayout {
         array_stride: std::mem::size_of::<BlackHoleInstance>() as u64,
         step_mode: wgpu::VertexStepMode::Instance,
-        attributes: &[
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x3,
-                offset: 0,
-                shader_location: 0,
-            },
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32,
-                offset: 12,
-                shader_location: 1,
-            },
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32,
-                offset: 16,
-                shader_location: 2,
-            },
-        ],
+        attributes: BLACKHOLE_ATTRIBUTES,
     };
 
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -1910,5 +1940,215 @@ impl Renderer {
             pass.set_vertex_buffer(0, self.instance_buf.slice(..));
             pass.draw(0..4, 0..self.body_count);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::mem::{offset_of, size_of};
+
+    /// Bytes a vertex format occupies in the buffer.
+    fn format_size(f: wgpu::VertexFormat) -> usize {
+        match f {
+            wgpu::VertexFormat::Float32 => 4,
+            wgpu::VertexFormat::Float32x3 => 12,
+            wgpu::VertexFormat::Unorm8x4 => 4,
+            wgpu::VertexFormat::Uint32 => 4,
+            other => panic!("layout test does not know {other:?}; teach it the size"),
+        }
+    }
+
+    /// The WGSL type a format has to be declared as in the shader.
+    fn wgsl_type(f: wgpu::VertexFormat) -> &'static str {
+        match f {
+            wgpu::VertexFormat::Float32 => "f32",
+            wgpu::VertexFormat::Float32x3 => "vec3<f32>",
+            wgpu::VertexFormat::Unorm8x4 => "vec4<f32>",
+            wgpu::VertexFormat::Uint32 => "u32",
+            other => panic!("layout test does not know {other:?}; teach it the type"),
+        }
+    }
+
+    /// `(location, type)` of every `@location` member of a WGSL struct, in
+    /// declaration order.
+    fn wgsl_locations(shader: &str, name: &str) -> Vec<(u32, String)> {
+        let open = format!("struct {name} {{");
+        let start = shader
+            .find(&open)
+            .unwrap_or_else(|| panic!("render.wgsl has no `{open}`"));
+        let body = &shader[start..];
+        let end = body.find('}').expect("unterminated struct");
+        let mut out = Vec::new();
+        for line in body[..end].lines() {
+            let Some(rest) = line.trim().strip_prefix("@location(") else {
+                continue;
+            };
+            let (loc, rest) = rest.split_once(')').expect("malformed @location");
+            let (_, ty) = rest.split_once(':').expect("malformed member");
+            let ty = ty.split(',').next().unwrap_or("").trim().to_string();
+            out.push((loc.parse().expect("location is not a number"), ty));
+        }
+        out
+    }
+
+    /// The Rust struct, its attribute table and the shader must agree.
+    ///
+    /// `wgpu` cannot be asked to validate this at test time (there is no
+    /// adapter), and a mismatch does not fail loudly: the pipeline validates,
+    /// the draw runs, and every attribute is read out of the wrong bytes — a
+    /// colour taken from the wrong field, a body drawn at the wrong place, a
+    /// dust field index reinterpreted from a float. The three descriptions
+    /// live in three languages and are edited by hand, which is exactly when
+    /// a test earns its keep.
+    ///
+    /// `offset_of!` catches a reordered or re-typed Rust field; the attribute
+    /// table catches a wrong `offset:` literal, which no compiler sees; the
+    /// WGSL scan catches a renumbered or re-typed `@location`.
+    #[test]
+    fn vertex_layouts_match_the_shader() {
+        let shader = include_str!("render.wgsl");
+        // (Rust struct, its attributes, its size, [(field offset, field size)]
+        // in attribute order, the matching WGSL struct)
+        let cases: &[(
+            &str,
+            &[wgpu::VertexAttribute],
+            usize,
+            &[(usize, usize)],
+            &str,
+        )] = &[
+            (
+                "BodyInstance",
+                BODY_ATTRIBUTES,
+                size_of::<BodyInstance>(),
+                &[
+                    (offset_of!(BodyInstance, pos), size_of::<[f32; 3]>()),
+                    (offset_of!(BodyInstance, radius), size_of::<f32>()),
+                    (offset_of!(BodyInstance, color), size_of::<[f32; 3]>()),
+                    (offset_of!(BodyInstance, lit), size_of::<f32>()),
+                    (offset_of!(BodyInstance, light), size_of::<[f32; 3]>()),
+                ],
+                "Instance",
+            ),
+            (
+                "OrbitVertex",
+                ORBIT_ATTRIBUTES,
+                size_of::<OrbitVertex>(),
+                &[
+                    (offset_of!(OrbitVertex, pos), size_of::<[f32; 3]>()),
+                    (offset_of!(OrbitVertex, color), size_of::<[u8; 4]>()),
+                ],
+                "OrbitIn",
+            ),
+            (
+                "FlashInstance",
+                FLASH_ATTRIBUTES,
+                size_of::<FlashInstance>(),
+                &[
+                    (offset_of!(FlashInstance, pos), size_of::<[f32; 3]>()),
+                    (offset_of!(FlashInstance, radius), size_of::<f32>()),
+                    (offset_of!(FlashInstance, progress), size_of::<f32>()),
+                ],
+                "FlashIn",
+            ),
+            (
+                "DustVertex",
+                DUST_ATTRIBUTES,
+                size_of::<DustVertex>(),
+                &[
+                    (offset_of!(DustVertex, pos), size_of::<[f32; 3]>()),
+                    (offset_of!(DustVertex, weight), size_of::<f32>()),
+                    (offset_of!(DustVertex, field), size_of::<u32>()),
+                ],
+                "DustIn",
+            ),
+            (
+                "GlowInstance",
+                GLOW_ATTRIBUTES,
+                size_of::<GlowInstance>(),
+                &[
+                    (offset_of!(GlowInstance, pos), size_of::<[f32; 3]>()),
+                    (offset_of!(GlowInstance, radius), size_of::<f32>()),
+                    (offset_of!(GlowInstance, intensity), size_of::<f32>()),
+                    (offset_of!(GlowInstance, color), size_of::<[f32; 3]>()),
+                ],
+                "GlowIn",
+            ),
+            (
+                "BlackHoleInstance",
+                BLACKHOLE_ATTRIBUTES,
+                size_of::<BlackHoleInstance>(),
+                &[
+                    (offset_of!(BlackHoleInstance, pos), size_of::<[f32; 3]>()),
+                    (offset_of!(BlackHoleInstance, radius), size_of::<f32>()),
+                    (offset_of!(BlackHoleInstance, accretion), size_of::<f32>()),
+                ],
+                "BlackHoleIn",
+            ),
+        ];
+
+        for &(ty, attrs, stride, fields, wgsl) in cases {
+            assert_eq!(attrs.len(), fields.len(), "{ty}: attribute count");
+            let mut end = 0;
+            for (i, attr) in attrs.iter().enumerate() {
+                let (offset, size) = fields[i];
+                assert_eq!(
+                    attr.offset as usize, offset,
+                    "{ty}: attribute {i} reads at {} but its field is at {offset}",
+                    attr.offset
+                );
+                assert_eq!(
+                    attr.shader_location as usize, i,
+                    "{ty}: attribute {i} is bound to location {}",
+                    attr.shader_location
+                );
+                assert_eq!(
+                    format_size(attr.format),
+                    size,
+                    "{ty}: attribute {i} is {:?} ({} bytes) but its field is {size}",
+                    attr.format,
+                    format_size(attr.format)
+                );
+                end = offset + size;
+            }
+            assert!(
+                end <= stride,
+                "{ty}: attributes run to {end} bytes but the stride is {stride}"
+            );
+            assert_eq!(stride % 4, 0, "{ty}: stride {stride} is not 4-aligned");
+
+            let locs = wgsl_locations(shader, wgsl);
+            assert_eq!(locs.len(), attrs.len(), "{wgsl}: location count");
+            for (i, attr) in attrs.iter().enumerate() {
+                assert_eq!(
+                    locs[i].0, attr.shader_location,
+                    "{wgsl}: declares @location {} where the layout binds {}",
+                    locs[i].0, attr.shader_location
+                );
+                assert_eq!(
+                    locs[i].1,
+                    wgsl_type(attr.format),
+                    "{wgsl}: @location {i} is `{}` but {:?} needs `{}`",
+                    locs[i].1,
+                    attr.format,
+                    wgsl_type(attr.format)
+                );
+            }
+        }
+
+        // The uniform side, which the CPU-side buffer sizing assumes: `Camera`
+        // is 80 bytes, and `DustFields` holds exactly MAX_DUST_FIELDS centres.
+        assert_eq!(size_of::<CameraUniform>(), 80, "CameraUniform size");
+        let decl = "array<vec4<f32>, ";
+        let at = shader.find(decl).expect("DustFields array declaration");
+        let rest = &shader[at + decl.len()..];
+        let n: usize = rest[..rest.find('>').expect("DustFields length")]
+            .trim()
+            .parse()
+            .expect("DustFields length");
+        assert_eq!(
+            n, MAX_DUST_FIELDS,
+            "DustFields holds {n} centres but MAX_DUST_FIELDS is {MAX_DUST_FIELDS}"
+        );
     }
 }
