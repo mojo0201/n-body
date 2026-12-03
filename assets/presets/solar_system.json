@@ -279,6 +279,7 @@
             "e": 0.0113,
             "m_earth": 17.150,
             "density_gcc": 1.64,
+            "rings": { "particles": 6, "mass_frac": 1e-12, "r_in": 1.7, "r_out": 2.5 },
             "moons": [
                 {
                     "name": "Proteus",
@@ -344,12 +345,28 @@
                     "density_gcc": 1.65
                 },
                 {
+                    "name": "Styx",
+                    "inc_deg": 120.0,
+                    "a_au": 0.0002852,
+                    "e": 0.0002,
+                    "m_earth": 1.0e-10,
+                    "density_gcc": 1.0
+                },
+                {
                     "name": "Nix",
                     "inc_deg": 120.0,
                     "a_au": 0.0003255,
                     "e": 0.002,
                     "m_earth": 7.5e-9,
                     "density_gcc": 1.4
+                },
+                {
+                    "name": "Kerberos",
+                    "inc_deg": 120.0,
+                    "a_au": 0.0003864,
+                    "e": 0.0033,
+                    "m_earth": 1.5e-10,
+                    "density_gcc": 1.0
                 },
                 {
                     "name": "Hydra",
@@ -414,7 +431,16 @@
             "e": 0.159,
             "m_earth": 0.00052,
             "density_gcc": 1.9,
-            "is_dwarf": true
+            "is_dwarf": true,
+            "moons": [
+                {
+                    "name": "MK2",
+                    "a_au": 0.0001415,
+                    "e": 0.0,
+                    "m_earth": 4.7e-7,
+                    "density_gcc": 1.0
+                }
+            ]
         },
         {
             "name": "Gonggong",
@@ -424,7 +450,16 @@
             "e": 0.50,
             "m_earth": 2.93e-4,
             "density_gcc": 1.75,
-            "is_dwarf": true
+            "is_dwarf": true,
+            "moons": [
+                {
+                    "name": "Xiangliu",
+                    "a_au": 0.0001606,
+                    "e": 0.29,
+                    "m_earth": 9.0e-8,
+                    "density_gcc": 1.0
+                }
+            ]
         },
         {
             "name": "Eris",

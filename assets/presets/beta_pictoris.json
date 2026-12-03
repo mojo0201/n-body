@@ -13,14 +13,14 @@
             "a_au": 2.68,
             "e": 0.32,
             "m_earth": 2825.5,
-            "density_gcc": 0.5
+            "density_gcc": 3.8
         },
         {
             "name": "b",
             "a_au": 9.9,
             "e": 0.1,
             "m_earth": 2908.1,
-            "density_gcc": 0.5
+            "density_gcc": 3.9
         }
     ],
     "belts": {

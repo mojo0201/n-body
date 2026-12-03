@@ -219,23 +219,36 @@ every later draw.
   "r_out": 2.33 }`. The particles come from their own seeded stream, so a ring
   never renumbers a preset's phases, and an over-heavy ring (> 1e-3 M_p), one
   starting inside the planet, or one that would contain a declared moon raises a
-  warning. `solar_system.json` gives Saturn, Jupiter and Uranus their rings.
+  warning. `solar_system.json` gives all four giants their rings: Saturn's
+  bright main rings at their real mass, and Jupiter's, Uranus' and Neptune's
+  tenuous ones as faint dust bands (Neptune's five named rings as one, without
+  the transient Adams-ring arcs).
 
 **Preset data**
 - A preset's `a_au` is the value that reproduces the observed period with the
   mass it declares, so `preset_planet_periods_match_real` holds every measured
   planet to 2 %; where a paper rounds `a` to two figures (PSR B1257+12's 0.19 and
-  0.46 AU) the JSON carries the third digit. Belt `mass_frac`s sum to 1.0
-  because the spawner multiplies them by `total_mass_earth` without
-  renormalising — one number is both the inner and the outer budget — and a belt
+  0.46 AU) the JSON carries the third digit. The other measured quantity is the
+  radius: a preset stores a mass and a bulk density, so
+  `preset_planet_radii_match_measured` recomputes `radius_from_density` and holds
+  every transit-measured body to its error bar — a density typo cannot hide
+  behind a plausible-looking mass. `moons_sit_well_inside_the_parent_hill_sphere`
+  keeps every moon inside half its parent's Hill radius (the Moon, at 27 %, is
+  the tightest case) and outside the parent's body, and
+  `trojans_sit_at_the_lagrange_points_and_hildas_in_the_3_2_resonance` pins the
+  two resonant placements to 60° ± 20° and `a_giant·(2/3)^(2/3)`.
+  Belt `mass_frac`s sum to 1.0 because the spawner multiplies them by
+  `total_mass_earth` without renormalising — one number is both the inner and
+  the outer budget — and a belt
   in a multiple system must name its `host` (`"barycentre"` for a circumbinary
   belt), or its Kepler velocities use the primary alone.
   `every_preset_json_on_disk_is_embedded` keeps `assets/presets/` and
   `PRESET_SOURCES` in step.
 - The loader's warnings — a planet outside its host's stability limit, a belt
-  with no host in a multiple system, an unphysical ring, an unknown host — are
-  returned by `spawn_from_preset` and logged to the event log when the app loads
-  a preset, so a bad JSON is visible in the UI rather than only in a test.
+  with no host in a multiple system, an unphysical ring, an unknown host, an
+  unknown `origin` (a typo'd `"centuar"` becomes a plain spawned planet, loudly)
+  — are returned by `spawn_from_preset` and logged to the event log when the app
+  loads a preset, so a bad JSON is visible in the UI rather than only in a test.
 
 **Visuals**
 - Planet colours follow equilibrium temperature: giants by Sudarsky class, rocky
@@ -281,7 +294,7 @@ body count while building it, so its cap holds for whatever the preset contains
 
 ```
 cargo run --release --bin nbody-rust       # the app
-cargo test --lib                           # 705 headless physics tests
+cargo test --lib                           # 709 headless physics tests
 cargo clippy --all-targets -- -D warnings  # what CI enforces
 scripts/ci.sh                              # the whole gate
 scripts/ci-slow.sh                         # the 14 ignored tests, ~23 min

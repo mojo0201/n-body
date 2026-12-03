@@ -1567,7 +1567,17 @@ fn place_preset_planet(
         // the random spawner only fills body budget the architecture left unused.
         Some("centaur") => BodyOrigin::Centaur,
         Some("neo") => BodyOrigin::NearEarth,
-        _ => BodyOrigin::Spawned,
+        None => BodyOrigin::Spawned,
+        // A typo'd origin must not pass for an ordinary planet: `origin` drives
+        // the body's class, its label and which motion the integrator allows it,
+        // so "centuar" would silently spawn a plain planet in the wrong place.
+        Some(other) => {
+            warnings.push(format!(
+                "preset: {} declares unknown origin '{other}'; using a spawned planet",
+                p.name
+            ));
+            BodyOrigin::Spawned
+        }
     };
     b.origin[idx] = origin;
     b.class[idx] = planet_class(p.m_earth, origin, p.a_au, planet_snow_line);

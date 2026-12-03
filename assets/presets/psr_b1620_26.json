@@ -23,6 +23,7 @@
     "planets": [
         {
             "name": "PSR B1620-26 b",
+            "host": "barycentre",
             "a_au": 23.0,
             "e": 0.45,
             "m_earth": 795.0,

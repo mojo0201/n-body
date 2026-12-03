@@ -559,6 +559,76 @@ fn solar_moon_periods_match_real() {
     }
 }
 
+/// Every moon must sit inside its parent's Hill sphere: that is the condition
+/// for the orbit to be stable at all, and the reason `find_parent` can keep the
+/// pair bound. The classic limit for a prograde satellite is about half the
+/// Hill radius, and the tightest case here is the Moon at 27 % — a moon past
+/// 50 % would be a spawner bug, not a design choice.
+///
+/// The Hill radius is the parent's heliocentric orbit scaled by the mass
+/// ratio, which is the right geometry for an S-type system — every
+/// moon-bearing preset is one. Ring particles are skipped: they are debris,
+/// not satellites, and are held by the planet's gravity only in the sense the
+/// spawner placed them there.
+#[test]
+fn moons_sit_well_inside_the_parent_hill_sphere() {
+    let mut checked = 0;
+    for (slug, preset) in load_presets() {
+        if !preset.planets.iter().any(|p| !p.moons.is_empty()) {
+            continue;
+        }
+        let mut b = Bodies::with_capacity(512);
+        spawn_from_preset(&mut b, preset);
+        b.refresh_parent_cache();
+        let star = (0..b.len())
+            .find(|&i| b.kind[i] == BodyKind::Star)
+            .unwrap_or_else(|| panic!("{slug} has no star"));
+        // Central mass: the star plus any companion it orbits with.
+        let m_central: f64 = (0..b.len())
+            .filter(|&i| find_parent(&b, i).is_none())
+            .map(|i| b.m[i])
+            .sum();
+        for i in 0..b.len() {
+            if b.origin[i] == BodyOrigin::ImpactDebris {
+                continue; // ring particle
+            }
+            let Some(p) = find_parent(&b, i) else {
+                continue;
+            };
+            if !matches!(b.kind[p], BodyKind::Planet | BodyKind::DwarfPlanet) {
+                continue;
+            }
+            let name = b.name[i].as_deref().unwrap_or("?");
+            let parent = b.name[p].as_deref().unwrap_or("?");
+            let o = orbit_info(&b, i, p);
+            assert!(o.bound, "{slug}: {name} is unbound from {parent}");
+            let a_p = orbit_info(&b, p, star).semi_major;
+            assert!(
+                a_p > 0.0 && a_p.is_finite(),
+                "{slug}: {parent} has no finite heliocentric orbit"
+            );
+            let r_hill = a_p * (b.m[p] / (3.0 * m_central)).cbrt();
+            assert!(
+                o.peri > b.r[p],
+                "{slug}: {name} periapsis {:.6} Gm is inside {parent} ({:.6} Gm)",
+                o.peri,
+                b.r[p]
+            );
+            assert!(
+                o.apo < 0.5 * r_hill,
+                "{slug}: {name} apoapsis {:.6} AU is {:.1} % of {parent}'s Hill \
+                 radius {:.6} AU",
+                o.apo / au_in_gm(),
+                100.0 * o.apo / r_hill,
+                r_hill / au_in_gm()
+            );
+            checked += 1;
+        }
+    }
+    // The Solar System alone contributes 33 satellites across twelve hosts.
+    assert!(checked >= 30, "only {checked} moons were checked");
+}
+
 #[test]
 #[ignore = "10 000 integration steps over the full solar preset; ~544 s. Run with -- --ignored"]
 fn moon_stays_bound_and_parented() {
@@ -935,7 +1005,7 @@ fn preset_ring_does_not_shift_the_shared_stream() {
     );
 }
 
-/// The Solar System's three ringed giants declare their measured rings, and
+/// The Solar System's four ringed giants declare their measured rings, and
 /// Saturn's comes out at the real mass.
 #[test]
 fn solar_system_giants_declare_their_measured_rings() {
@@ -982,12 +1052,23 @@ fn solar_system_giants_declare_their_measured_rings() {
             "{name} has no ring particles"
         );
     }
-    // Neptune has none: its arcs are transient features, not a ring system.
+    // Neptune's five named rings (Galle, Le Verrier, Lassell, Arago, Adams) span
+    // 1.7–2.5 planet radii. The Adams ring's arc clumping — the transient
+    // feature that makes Neptune look different from the other three — is not
+    // modelled; the band itself is, at Jupiter-like (dust) mass.
     let neptune = find_named(&b, "Neptune").expect("Neptune");
-    assert!(
-        ring_parts(&b, neptune, 6.0).is_empty(),
-        "Neptune should have no rings in the preset"
-    );
+    let parts = ring_parts(&b, neptune, 3.0);
+    assert_eq!(parts.len(), 6, "Neptune's ring particle count");
+    for &k in &parts {
+        let r_p = (b.x[k] - b.x[neptune])
+            .hypot(b.y[k] - b.y[neptune])
+            .hypot(b.z[k] - b.z[neptune])
+            / b.r[neptune];
+        assert!(
+            (1.7..=2.5).contains(&r_p),
+            "Neptune particle at {r_p} planet radii"
+        );
+    }
 }
 
 /// A ring the mass model cannot justify is reported, not silently clipped: an
@@ -1021,6 +1102,31 @@ fn preset_ring_warnings_flag_heavy_inside_and_overlapping_rings() {
         warnings.iter().any(|w| w.contains("inside the rings of")),
         "no moon-in-ring warning: {warnings:?}"
     );
+}
+
+/// A typo'd `origin` is reported, not silently downgraded to an ordinary
+/// planet: `origin` decides the body's class, its label and which motion the
+/// integrator allows it, so "centuar" must not pass for a spawned planet.
+#[test]
+fn preset_warns_about_an_unknown_origin() {
+    let json = r#"{
+        "name": "bad-origin",
+        "star": { "name": "S", "mass_earth": 333000.0, "age_gyr": 4.6, "metallicity": 0.0 },
+        "planets": [
+            { "name": "Typo", "a_au": 5.2, "e": 0.05, "m_earth": 1.0, "origin": "centuar" }
+        ]
+    }"#;
+    let preset: SystemPreset = serde_json::from_str(json).expect("parse");
+    let mut b = Bodies::with_capacity(64);
+    let warnings = spawn_from_preset_seeded(&mut b, &preset, 3);
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("unknown origin 'centuar'")),
+        "no unknown-origin warning: {warnings:?}"
+    );
+    let i = find_named(&b, "Typo").expect("the planet still spawns");
+    assert_eq!(b.origin[i], BodyOrigin::Spawned);
 }
 
 #[test]
@@ -1579,6 +1685,90 @@ fn belt_preset_to_spec_preserves_trojans_and_gaps() {
     assert_eq!(spec.gaps.len(), 2);
 }
 
+/// Trojan clouds and Hildas are placed by resonance, not by a random draw: a
+/// trojan sits 60° ± 20° from its giant in the giant's orbital plane (L4/L5),
+/// and a Hilda sits at the 3:2 resonance `a_giant·(2/3)^(2/3)`. Both are
+/// geometric claims about the spawner that nothing else checks — a sign error
+/// in the offset or a stray `0.5` exponent would still produce plausible-
+/// looking belt bodies.
+#[test]
+fn trojans_sit_at_the_lagrange_points_and_hildas_in_the_3_2_resonance() {
+    let au = au_in_gm();
+    let a_g = 5.2;
+    let centre = (0.0, 0.0, 0.0, 0.0, M_SUN_ME);
+    let mut b = Bodies::with_capacity(600);
+    b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    // Jupiter on a circular orbit: `giant_near` matches on the vis-viva
+    // semi-major axis, and a body at rest would have a = r/2.
+    let vg = (G * (M_SUN_ME + 317.8) / (a_g * au)).sqrt();
+    let giant = b.push(a_g * au, 0.0, 0.0, vg, 317.8, BodyKind::Planet);
+    b.origin[giant] = BodyOrigin::Spawned;
+
+    let spec = BeltSpec {
+        archetype: BeltArchetype::SolarType,
+        total_mass: 0.1,
+        outer_mass: 0.0,
+        inner: None,
+        outer: None,
+        trojans: vec![Trojan {
+            giant_a_au: a_g,
+            leading_frac: 0.5,
+            mass_frac: 0.06,
+        }],
+        gaps: Vec::new(),
+    };
+    let mut rng = XorShift::new(11);
+    spawn_belts(&mut b, centre, &spec, 2.7, 400, &mut rng);
+
+    let giant_period = orbit_info(&b, giant, 0).period;
+    let (mut n_troj, mut n_hilda) = (0, 0);
+    for i in 0..b.len() {
+        match b.origin[i] {
+            BodyOrigin::Trojan => {
+                n_troj += 1;
+                // The host sits at the origin, so the position is heliocentric.
+                // Use the full 3-D radius: the cloud is tilted, and the
+                // in-plane projection alone would read low.
+                let r_au = b.x[i].hypot(b.y[i]).hypot(b.z[i]) / au;
+                assert!(
+                    (r_au / a_g - 1.0).abs() < 0.1,
+                    "trojan at {r_au:.3} AU with the giant at {a_g} AU"
+                );
+                // The L4/L5 offset is the angle to the *giant's position
+                // vector*, not the azimuth: the cloud is tilted, and a tilt
+                // shrinks the azimuth while leaving the 3-D angle alone.
+                let (gx, gy, gz) = (b.x[giant], b.y[giant], b.z[giant]);
+                let r_g = gx.hypot(gy).hypot(gz);
+                let cos = (b.x[i] * gx + b.y[i] * gy + b.z[i] * gz) / (r_au * au * r_g);
+                let ang = cos.clamp(-1.0, 1.0).acos().to_degrees();
+                assert!(
+                    (39.5..=80.5).contains(&ang),
+                    "trojan {ang:.1}° from the giant, expected 60° ± 20°"
+                );
+            }
+            BodyOrigin::Hilda => {
+                n_hilda += 1;
+                let o = orbit_info(&b, i, 0);
+                let want = a_g * (2.0f64 / 3.0).powf(2.0 / 3.0);
+                let a = o.semi_major / au;
+                assert!(
+                    (a / want - 1.0).abs() < 0.02,
+                    "Hilda at {a:.4} AU; the 3:2 resonance wants {want:.4} AU"
+                );
+                // T ∝ a^1.5, so 3:2 in semi-major axis is 2:3 in period.
+                let ratio = o.period / giant_period;
+                assert!(
+                    (ratio - 2.0 / 3.0).abs() < 0.01,
+                    "Hilda period ratio {ratio:.4}, expected 2/3"
+                );
+            }
+            _ => {}
+        }
+    }
+    assert!(n_troj > 0, "no trojans spawned");
+    assert!(n_hilda > 0, "no Hildas spawned");
+}
+
 /// A preset hot Jupiter must spawn at corotation, exactly like a random one.
 ///
 /// 51 Peg b sits at 0.053 AU with a 4.8 Gyr host: its spin despins in
@@ -1757,6 +1947,104 @@ fn preset_planet_periods_match_real() {
             m_central / M_SUN_ME,
             100.0 * (p_days / real - 1.0)
         );
+    }
+}
+
+/// A preset stores a mass and a bulk density; every consumer — the renderer,
+/// collisions, Roche geometry, a ring's `r_in`/`r_out` — sees the *radius*
+/// `radius_from_density(m, ρ)`. A density typo therefore hides until something
+/// compares that radius with the measured one, which is what this table does.
+///
+/// Only bodies a transit has measured are listed. Non-transiting RV planets
+/// and directly imaged giants carry model radii (ε Eridani b, HR 8799, PDS 70),
+/// and pinning a model would only pin whichever model the author had in mind.
+#[test]
+fn preset_planet_radii_match_measured() {
+    // (library slug, planet name, observed radius in Earth radii, tolerance as
+    // a fraction of it), from the discovery/characterisation papers as
+    // tabulated by the NASA Exoplanet Archive. The tolerance tracks the
+    // measurement error: the Solar System is exact to the digits carried, the
+    // Kepler "super-puffs" only to a few per cent.
+    let expected: &[(&str, &str, f64, f64)] = &[
+        // The anchor set: every radius known to well under 1 %.
+        ("solar_system", "Mercury", 0.3829, 0.01),
+        ("solar_system", "Venus", 0.9499, 0.01),
+        ("solar_system", "Earth", 1.0, 0.01),
+        ("solar_system", "Mars", 0.5320, 0.01),
+        ("solar_system", "Jupiter", 10.973, 0.01),
+        ("solar_system", "Saturn", 9.140, 0.01),
+        ("solar_system", "Uranus", 3.981, 0.01),
+        ("solar_system", "Neptune", 3.865, 0.01),
+        ("solar_system", "Pluto", 0.1865, 0.01),
+        ("solar_system", "Ceres", 0.0738, 0.01),
+        // TRAPPIST-1 (Agol et al. 2021): the tightest radii in the library.
+        ("trappist_1", "b", 1.116, 0.01),
+        ("trappist_1", "c", 1.097, 0.01),
+        ("trappist_1", "d", 0.788, 0.01),
+        ("trappist_1", "e", 0.920, 0.01),
+        ("trappist_1", "f", 1.045, 0.01),
+        ("trappist_1", "g", 1.129, 0.01),
+        ("trappist_1", "h", 0.755, 0.01),
+        // Kepler-90 (Shallue & Vanderburg 2018, NASA archive).
+        ("kepler_90", "b", 1.31, 0.02),
+        ("kepler_90", "c", 1.19, 0.02),
+        ("kepler_90", "d", 2.87, 0.02),
+        ("kepler_90", "e", 2.66, 0.02),
+        ("kepler_90", "f", 2.88, 0.02),
+        ("kepler_90", "g", 8.13, 0.02),
+        ("kepler_90", "h", 11.18, 0.02),
+        ("kepler_90", "i", 1.32, 0.02),
+        // Kepler-36 (Carter et al. 2012).
+        ("kepler_36", "b", 1.486, 0.01),
+        ("kepler_36", "c", 3.679, 0.01),
+        // Kepler-16 b (Doyle et al. 2011): 0.7538 R_J.
+        ("kepler_16", "Kepler-16 b", 8.449, 0.01),
+        // Kepler-47 (Orosz et al. 2019).
+        ("kepler_47", "Kepler-47 b", 3.03, 0.03),
+        ("kepler_47", "Kepler-47 c", 4.61, 0.03),
+        // Kepler-51 (Masuda 2014; Libby-Roberts et al. 2020): super-puffs.
+        ("kepler_51", "b", 6.9, 0.05),
+        ("kepler_51", "c", 9.0, 0.05),
+        ("kepler_51", "d", 9.7, 0.05),
+        // AU Mic (Plavchan et al. 2020, Martioli et al. 2021).
+        ("au_microscopii", "b", 4.19, 0.03),
+        ("au_microscopii", "c", 3.36, 0.03),
+        // 55 Cnc e (Winn et al. 2011).
+        ("55_cancri", "e (Janssen)", 1.875, 0.01),
+        // KELT-9 b (Gaudi et al. 2017): 1.891 R_J.
+        ("kelt_9", "KELT-9 b", 21.196, 0.03),
+        // HD 80606 b (Hébrard et al. 2010): 0.987 R_J.
+        ("hd_80606", "HD 80606 b", 11.06, 0.03),
+        // WASP-12b (Hebb et al. 2009, Collins et al. 2017): 1.79 R_J.
+        ("wasp_12b", "WASP-12b", 20.07, 0.03),
+    ];
+    assert!(
+        expected.len() >= 35,
+        "the table shrank to {} entries",
+        expected.len()
+    );
+    // Spawn each preset once: the pins are grouped by slug, so a dedup'd pass
+    // keeps the Solar System's belts and comets off the test's critical path.
+    let mut slugs: Vec<&str> = expected.iter().map(|e| e.0).collect();
+    slugs.sort_unstable();
+    slugs.dedup();
+    for slug in slugs {
+        let preset = load_preset_by_slug(slug).unwrap_or_else(|| panic!("no preset {slug}"));
+        let mut b = Bodies::with_capacity(512);
+        spawn_from_preset(&mut b, &preset);
+        for &(_, name, real, tol) in expected.iter().filter(|e| e.0 == slug) {
+            let i =
+                find_named(&b, name).unwrap_or_else(|| panic!("{slug} has no body named {name}"));
+            let r = b.r[i] / R_EARTH_GM;
+            assert!(
+                (r / real - 1.0).abs() < tol,
+                "{slug} {name}: R = {r:.4} R_Earth from m = {} M_Earth and {} g/cc, \
+                 measured {real} R_Earth ({:+.1} %)",
+                b.m[i],
+                b.bulk_density[i],
+                100.0 * (r / real - 1.0)
+            );
+        }
     }
 }
 

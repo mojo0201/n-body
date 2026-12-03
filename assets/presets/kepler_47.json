@@ -27,6 +27,7 @@
         },
         {
             "name": "Kepler-47 d",
+            "host": "barycentre",
             "a_au": 0.699,
             "e": 0.0,
             "m_earth": 19.0,
@@ -34,6 +35,7 @@
         },
         {
             "name": "Kepler-47 c",
+            "host": "barycentre",
             "a_au": 0.964,
             "e": 0.0,
             "m_earth": 18.0,
