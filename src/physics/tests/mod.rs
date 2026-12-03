@@ -78,6 +78,7 @@ mod save;
 mod shared;
 mod spawn;
 mod tides;
+mod transit;
 mod util;
 
 #[cfg(test)]
