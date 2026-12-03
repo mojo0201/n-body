@@ -230,7 +230,10 @@ every later draw.
   warning. `solar_system.json` gives all four giants their rings: Saturn's
   bright main rings at their real mass, and Jupiter's, Uranus' and Neptune's
   tenuous ones as faint dust bands (Neptune's five named rings as one, without
-  the transient Adams-ring arcs). The centaur Chariklo carries the only
+  the transient Adams-ring arcs). Jupiter's band stops at 2.4 planet radii, just
+  inside Amalthea's orbit: the real gossamer rings extend past the moon, but a
+  ring and a moon cannot share a two-body model, so the declared band is the
+  part that does not contain one. The centaur Chariklo carries the only
   non-giant ring in the library: its two narrow bands at 2.6 planet radii,
   resolved into four particles.
 
