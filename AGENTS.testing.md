@@ -1,17 +1,21 @@
 # AGENTS.testing.md — testing agent
 
 You own test coverage for `nbody-rust`. Tests are headless library tests under
-`src/physics/tests/`; the app/render path has no automated tests, so keep the
-physics suite strong and deterministic. For how to *write* a test and enumerate
-its cases, see `AGENTS.test-authoring.md`.
+`src/physics/tests/`; the app/render path has exactly one automated test, the
+vertex-layout contract in `src/render.rs`, so keep the physics suite strong and
+deterministic. For how to *write* a test and enumerate its cases, see
+`AGENTS.test-authoring.md`.
 
 ## Commands
 
-- `cargo test --lib` — 711 tests; 14 are `#[ignore]`d.
+- `cargo test --lib` — 715 tests; 14 are `#[ignore]`d.
 - `cargo test --lib physics::tests::<module>::<name>` — one test.
-- `cargo test --lib -- --ignored --test-threads=1` (or `scripts/ci-slow.sh`) —
-  the 14 slow tests, serially, ~23 min. Each saturates the rayon pool, so never
-  run them concurrently.
+- `scripts/ci-slow.sh` — the 14 slow tests, each in its own process, timed
+  against a recorded table (~23 min). Each saturates the rayon pool, so never
+  run them concurrently. The script also fails if its list has drifted from the
+  crate's actual `#[ignore]` set, so a renamed or newly ignored test cannot go
+  unrun. `cargo test --lib -- --ignored --test-threads=1` is the same suite
+  without the timings.
 - `scripts/ci.sh` — the full gate, including the headless CLI contract.
 - `cargo build --release --bin headless` — the harness the CLI tests drive.
 
