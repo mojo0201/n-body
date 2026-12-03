@@ -14,8 +14,8 @@
 //!     cargo test --lib physics::tests::presets -- --ignored
 //!
 //! One test (`every_preset_spawns_and_runs`) requires `parse_body_kind`
-//! in `presets.rs` to accept `"giant"` and the other standard stellar
-//! classes; `gaia_bh3`'s companion is tagged `"giant"`.
+//! in `presets.rs` to accept every `kind` the JSONs use; an unknown kind
+//! panics inside `spawn_from_preset`.
 
 use super::super::*;
 
@@ -144,9 +144,8 @@ fn every_preset_spawns_and_runs() {
     // system, and 100 steps must not blow up or kill a body. Panics with
     // the offending slug so a regression points straight at the JSON.
     //
-    // NOTE: requires `parse_body_kind` to accept `"giant"` (gaia_bh3's
-    // K-giant companion). Without that fix this test panics inside
-    // `spawn_from_preset`.
+    // NOTE: every `kind` string in the JSONs must be one `parse_body_kind`
+    // accepts; an unknown one panics inside `spawn_from_preset`.
     for (slug, preset) in load_presets() {
         let mut b = Bodies::with_capacity(0);
         spawn_from_preset(&mut b, preset);
@@ -294,9 +293,23 @@ fn preset_wd_1145_host_is_a_white_dwarf() {
 #[test]
 fn luhman_16_is_a_bd_binary() {
     let mut b = Bodies::with_capacity(0);
-    spawn_from_preset(&mut b, &load_preset_by_slug("luhman_16").unwrap());
+    let warnings = spawn_from_preset(&mut b, &load_preset_by_slug("luhman_16").unwrap());
     assert_eq!(b.kind[0], BodyKind::BrownDwarf);
     assert_eq!(b.kind[1], BodyKind::BrownDwarf);
+    // The belt is circumbinary: declaring no host would build its Kepler
+    // velocities from A alone (0.032 M☉ instead of the pair's 0.0593), which
+    // stretches the 20–100 AU belt to ~1.85x those radii with e ~ 0.4. The
+    // loader now warns about that, so an empty warning list is the check.
+    let bp = load_preset_by_slug("luhman_16")
+        .unwrap()
+        .belts
+        .expect("belt");
+    assert_eq!(
+        bp.host.as_deref(),
+        Some("barycentre"),
+        "Luhman 16's belt orbits the pair, not the primary"
+    );
+    assert!(warnings.is_empty(), "luhman_16 warns: {warnings:?}");
 }
 
 #[test]
@@ -822,7 +835,7 @@ fn preset_ring_spawns_the_declared_particles() {
         "star": { "name": "S", "mass_earth": 333000.0, "age_gyr": 4.6, "metallicity": 0.0 },
         "planets": [
             { "name": "Giant", "a_au": 5.2, "e": 0.05, "m_earth": 318.0, "density_gcc": 1.33,
-              "rings": { "particles": 12, "mass_frac": 1.5e-7, "r_in": 1.3, "r_out": 2.4 } }
+              "rings": { "particles": 12, "mass_frac": 2.6e-8, "r_in": 1.3, "r_out": 2.4 } }
         ]
     }"#;
     let preset: SystemPreset = serde_json::from_str(json).expect("parse");
@@ -851,8 +864,8 @@ fn preset_ring_spawns_the_declared_particles() {
     }
     let frac = m_ring / b.m[giant];
     assert!(
-        (frac / 1.5e-7 - 1.0).abs() < 0.05,
-        "ring mass fraction {frac:e}, expected 1.5e-7"
+        (frac / 2.6e-8 - 1.0).abs() < 0.05,
+        "ring mass fraction {frac:e}, expected 2.6e-8"
     );
 }
 
@@ -869,7 +882,7 @@ fn preset_ring_does_not_shift_the_shared_stream() {
         "star": { "name": "S", "mass_earth": 333000.0, "age_gyr": 4.6, "metallicity": 0.0 },
         "planets": [
             { "name": "Giant", "a_au": 5.2, "e": 0.05, "m_earth": 318.0, "density_gcc": 1.33,
-              "rings": { "particles": 12, "mass_frac": 1.5e-7, "r_in": 1.3, "r_out": 2.4 },
+              "rings": { "particles": 12, "mass_frac": 2.6e-8, "r_in": 1.3, "r_out": 2.4 },
               "moons": [ { "name": "M1", "a_au": 0.0125, "e": 0.007, "m_earth": 0.018 } ] },
             { "name": "Inner", "a_au": 0.4, "e": 0.0, "m_earth": 5.0, "density_gcc": 5.5 }
         ]
@@ -947,8 +960,8 @@ fn solar_system_giants_declare_their_measured_rings() {
     let m_ring: f64 = parts.iter().map(|&k| b.m[k]).sum();
     let frac = m_ring / b.m[saturn];
     assert!(
-        (frac / 1.5e-7 - 1.0).abs() < 0.05,
-        "Saturn ring mass fraction {frac:e}, expected 1.5e-7"
+        (frac / 2.6e-8 - 1.0).abs() < 0.05,
+        "Saturn ring mass fraction {frac:e}, expected 2.6e-8"
     );
     for &k in &parts {
         let r_p = (b.x[k] - b.x[saturn])
@@ -1625,4 +1638,226 @@ fn belt_spec_sculpts_resonance_gaps_around_the_giant() {
         break;
     }
     assert!(found, "no seed produced an inner belt");
+}
+
+// ---------------------------------------------------------------------------
+// Physical consistency of the shipped data
+// ---------------------------------------------------------------------------
+
+/// Every well-measured preset planet's simulated period matches the observed
+/// one to 2 %.
+///
+/// The `a_au` values were transcribed from radial-velocity and transit fits,
+/// each of which assumed a particular stellar mass. Updating `mass_earth` from
+/// a newer paper while keeping the older `a` silently changes the simulated
+/// period: 55 Cancri was 5 % long, AU Microscopii 9 % short and Gliese 876 3 %
+/// short, all from exactly that mix, and nothing caught it because only the
+/// *moons* had a period test. 2 % is far wider than the measurement error of
+/// these systems and far narrower than a transcription error, so the test pins
+/// the physics without being brittle.
+///
+/// A preset's `a` is the value that reproduces the observed period with the
+/// mass it declares, so where a paper rounds `a` to two figures (PSR B1257+12's
+/// 0.19 and 0.46 AU, ε Eridani's 3.48) the JSON carries the third digit.
+#[test]
+fn preset_planet_periods_match_real() {
+    // (library slug, planet name, observed period in days) from the discovery
+    // and characterisation papers, as tabulated by the NASA Exoplanet Archive.
+    // The slug is the library slug, which is not always the file name
+    // (`hot_jupiter` is `51_pegasi_b.json`).
+    let expected: &[(&str, &str, f64)] = &[
+        ("hot_jupiter", "b", 4.230785),
+        ("55_cancri", "e (Janssen)", 0.7365474),
+        ("55_cancri", "b (Galileo)", 14.6516),
+        ("55_cancri", "c (Brahe)", 44.373),
+        ("55_cancri", "f (Harriot)", 260.47),
+        ("55_cancri", "d (Lipperhey)", 5218.0),
+        ("au_microscopii", "b", 8.4629),
+        ("au_microscopii", "c", 18.859),
+        ("epsilon_eridani", "ε Eri b", 2671.0),
+        ("gliese_876", "d", 1.9378),
+        ("gliese_876", "c", 30.088),
+        ("gliese_876", "b", 61.116),
+        ("gliese_876", "e", 124.26),
+        ("hd_40307", "b", 4.3123),
+        ("hd_40307", "c", 9.6184),
+        ("hd_40307", "d", 20.432),
+        ("hd_40307", "e", 34.62),
+        ("hd_40307", "f", 51.68),
+        ("hd_40307", "g", 197.8),
+        ("hd_80606", "HD 80606 b", 111.4367),
+        ("kelt_9", "KELT-9 b", 1.4811235),
+        ("kepler_1625", "Kepler-1625 b", 287.379),
+        ("kepler_36", "b", 13.8399),
+        ("kepler_36", "c", 16.2385),
+        ("kepler_47", "Kepler-47 b", 49.514),
+        ("kepler_47", "Kepler-47 d", 187.35),
+        ("kepler_47", "Kepler-47 c", 303.137),
+        ("kepler_51", "b", 45.154),
+        ("kepler_51", "c", 85.312),
+        ("kepler_51", "d", 130.194),
+        ("kepler_90", "b", 7.008),
+        ("kepler_90", "c", 8.719),
+        ("kepler_90", "i", 14.449),
+        ("kepler_90", "d", 59.737),
+        ("kepler_90", "e", 91.939),
+        ("kepler_90", "f", 124.914),
+        ("kepler_90", "g", 210.607),
+        ("kepler_90", "h", 331.6),
+        ("trappist_1", "b", 1.510826),
+        ("trappist_1", "c", 2.421937),
+        ("trappist_1", "d", 4.049219),
+        ("trappist_1", "e", 6.101013),
+        ("trappist_1", "f", 9.20754),
+        ("trappist_1", "g", 12.35294),
+        ("trappist_1", "h", 18.77286),
+        ("wasp_12b", "WASP-12b", 1.09142),
+        ("wd_1856_534", "WD 1856+534 b", 1.4079405),
+        ("psr_b1257_plus_12", "Draugr", 25.262),
+        ("psr_b1257_plus_12", "Poltergeist", 66.5419),
+        ("psr_b1257_plus_12", "Phobetor", 98.2114),
+    ];
+    assert!(
+        expected.len() >= 50,
+        "the table shrank to {} entries",
+        expected.len()
+    );
+    for &(slug, name, real) in expected {
+        let preset = load_preset_by_slug(slug).unwrap_or_else(|| panic!("no preset {slug}"));
+        let p = preset
+            .planets
+            .iter()
+            .find(|p| p.name == name)
+            .unwrap_or_else(|| panic!("{slug} has no planet {name}"));
+        // The mass `place_preset_planet` puts at the focus: the host star for
+        // an S-type orbit, star + companions for a circumbinary one, or a named
+        // companion when the planet orbits one (Proxima, Sirius B).
+        let m_comp: f64 = preset.companions.iter().map(|c| c.mass_earth).sum();
+        let cutoff = preset
+            .companions
+            .first()
+            .map_or(f64::INFINITY, |c| c.a_au * HW_MARGIN_P);
+        let m_central = match p.host.as_deref() {
+            Some("barycentre") | Some("barycenter") => preset.star.mass_earth + m_comp,
+            Some(host) => preset
+                .companions
+                .iter()
+                .find(|c| c.name == host)
+                .map(|c| c.mass_earth)
+                .unwrap_or_else(|| panic!("{slug}: planet {name} names unknown host {host}")),
+            None if p.a_au > cutoff => preset.star.mass_earth + m_comp,
+            None => preset.star.mass_earth,
+        };
+        let p_days = (p.a_au.powi(3) / (m_central / M_SUN_ME)).sqrt() * 365.25;
+        assert!(
+            (p_days / real - 1.0).abs() < 0.02,
+            "{slug} {name}: {p_days:.4} d from a = {} AU and {:.4} M_sun, \
+             observed {real} d ({:+.1} %)",
+            p.a_au,
+            m_central / M_SUN_ME,
+            100.0 * (p_days / real - 1.0)
+        );
+    }
+}
+
+/// The declared belt mass is the mass the spawner actually produces.
+///
+/// `BeltPreset::to_spec` uses `total_mass_earth` as *both* the inner and the
+/// outer budget and multiplies each `mass_frac` without renormalising, so a
+/// preset whose fractions sum to 1.3 quietly spawns 1.3x its declared mass.
+/// Hildas then take `HILDA_MASS_FRAC` (0.05 %) on top, inside the window.
+#[test]
+fn preset_belt_fractions_sum_to_one() {
+    for (slug, preset) in load_presets() {
+        let Some(bp) = &preset.belts else { continue };
+        let mut sum = bp.inner.as_ref().map_or(0.0, |i| i.mass_frac);
+        if let Some(o) = &bp.outer {
+            sum += o.populations.iter().map(|p| p.mass_frac).sum::<f64>();
+        }
+        sum += bp.trojans.iter().map(|t| t.mass_frac).sum::<f64>();
+        assert!(
+            (sum - 1.0).abs() < 0.01,
+            "{slug}: belt mass fractions sum to {sum}, so the spawned mass is \
+             {sum} x total_mass_earth"
+        );
+    }
+}
+
+/// Every JSON in `assets/presets/` is embedded exactly once, under some slug.
+///
+/// `PRESET_SOURCES` and `EXPECTED_SLUGS` are both hand-maintained, so a new
+/// JSON with no `embed!` line leaves every other test green while the preset
+/// silently never loads — the mirror image of the `nice_model` case the
+/// `EXPECTED_SLUGS` comment describes. Matching on the preset's own `name`
+/// rather than the file name also catches a file replaced by a copy of another
+/// (its slug would still be unique, so nothing else would notice).
+#[test]
+fn every_preset_json_on_disk_is_embedded() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/presets");
+    let mut files: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap_or_else(|e| panic!("read {}: {e}", dir.display()))
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".json"))
+        .collect();
+    files.sort();
+    let presets = load_presets();
+    assert_eq!(
+        files.len(),
+        presets.len(),
+        "{} JSON files in {} but {} embedded presets",
+        files.len(),
+        dir.display(),
+        presets.len()
+    );
+    for file in &files {
+        let text = std::fs::read_to_string(dir.join(file)).expect("read preset");
+        let p: SystemPreset = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{file}: {e}"));
+        let hits = presets.iter().filter(|(_, q)| q.name == p.name).count();
+        assert_eq!(
+            hits, 1,
+            "{file} (name {:?}) is embedded {hits} times",
+            p.name
+        );
+    }
+}
+
+/// Both ways a preset can silently put a body on the wrong orbit warn: a belt
+/// with no `host` in a multiple system (its Kepler velocities then use the
+/// primary's mass alone, so a circumbinary belt lands on orbits that are far
+/// too wide) and an S-type planet beyond its host's stability limit even when
+/// `"host"` is omitted.
+#[test]
+fn preset_warns_about_implicit_hosts_in_a_multiple_system() {
+    let json = r#"{
+        "name": "binary-implicit-hosts",
+        "star": { "name": "A", "mass_earth": 333000.0, "age_gyr": 4.6, "metallicity": 0.0 },
+        "companions": [
+            { "name": "B", "mass_earth": 333000.0, "a_au": 1.0, "e": 0.1, "phase": 0.0 }
+        ],
+        "planets": [
+            { "name": "Far", "a_au": 0.9, "e": 0.0, "m_earth": 300.0, "density_gcc": 1.3 }
+        ],
+        "belts": {
+            "total_mass_earth": 0.01,
+            "belt_budget": 60,
+            "outer": { "populations": [
+                { "kind": "cold_classical", "a_lo_au": 20.0, "a_hi_au": 40.0,
+                  "mass_frac": 1.0, "e_sigma": 0.05 }
+            ] }
+        }
+    }"#;
+    let preset: SystemPreset = serde_json::from_str(json).expect("parse");
+    let mut b = Bodies::with_capacity(0);
+    let warnings = spawn_from_preset_seeded(&mut b, &preset, 7);
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("beyond the S-type stability limit")),
+        "no S-type warning for an implicit-primary planet: {warnings:?}"
+    );
+    assert!(
+        warnings.iter().any(|w| w.contains("belt has no host")),
+        "no belt-host warning: {warnings:?}"
+    );
 }

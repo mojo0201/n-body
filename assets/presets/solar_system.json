@@ -159,7 +159,7 @@
             "e": 0.0565,
             "m_earth": 95.160,
             "density_gcc": 0.69,
-            "rings": { "particles": 30, "mass_frac": 1.5e-7, "r_in": 1.24, "r_out": 2.33 },
+            "rings": { "particles": 30, "mass_frac": 2.6e-8, "r_in": 1.24, "r_out": 2.33 },
             "moons": [
                 {
                     "name": "Mimas",

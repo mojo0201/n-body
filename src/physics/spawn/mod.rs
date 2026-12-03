@@ -189,7 +189,7 @@ pub const RING_DEFAULT_R_INNER: f64 = 1.4;
 pub const RING_DEFAULT_R_OUTER: f64 = 2.6;
 
 /// Mass of the edit panel's ring as a fraction of the planet's mass.
-/// Deliberately generous: Saturn's rings are ~1.5e-7 M_Saturn, which is
+/// Deliberately generous: Saturn's rings are ~2.6e-8 M_Saturn, which is
 /// invisible at system zoom, so the panel defaults to a visible-but-unrealistic
 /// 1e-4. A preset that wants the real thing declares its own `mass_frac`.
 pub const RING_DEFAULT_MASS_FRAC: f64 = 1e-4;
@@ -223,7 +223,7 @@ pub fn add_ring(b: &mut Bodies, i: usize, n: usize, rng: &mut XorShift) -> Vec<u
 /// `r_out` planet radii, on circular orbits in the planet's orbital plane.
 ///
 /// The radial band and mass are parameters because a *preset* wants the measured
-/// numbers (Saturn: 1.24–2.33 R_Saturn, ~1.5e-7 of its mass) while the edit
+/// numbers (Saturn: 1.24–2.33 R_Saturn, ~2.6e-8 of its mass) while the edit
 /// panel wants something visible. Draws come from the caller's stream; a preset
 /// passes a private one, since `place_preset_planet`'s draw order is a
 /// reproducibility contract.

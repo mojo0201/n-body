@@ -10,14 +10,14 @@
   "planets": [
     {
       "name": "b",
-      "a_au": 0.0645,
+      "a_au": 0.0685493,
       "e": 0.01,
       "m_earth": 6.3,
       "density_gcc": 0.88
     },
     {
       "name": "c",
-      "a_au": 0.1101,
+      "a_au": 0.116951,
       "e": 0.01,
       "m_earth": 11.6,
       "density_gcc": 3.6

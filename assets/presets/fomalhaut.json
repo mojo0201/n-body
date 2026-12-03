@@ -20,17 +20,17 @@
             "populations": [
                 {
                     "kind": "cold_classical",
-                    "a_lo_au": 136.0,
-                    "a_hi_au": 150.0,
-                    "mass_frac": 0.8,
-                    "e_sigma": 0.12
-                },
-                {
-                    "kind": "cold_classical",
                     "a_lo_au": 78.0,
                     "a_hi_au": 100.0,
                     "mass_frac": 0.17,
                     "e_sigma": 0.05
+                },
+                {
+                    "kind": "cold_classical",
+                    "a_lo_au": 136.0,
+                    "a_hi_au": 150.0,
+                    "mass_frac": 0.8,
+                    "e_sigma": 0.12
                 }
             ]
         }

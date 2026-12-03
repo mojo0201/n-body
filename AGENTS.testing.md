@@ -7,7 +7,7 @@ its cases, see `AGENTS.test-authoring.md`.
 
 ## Commands
 
-- `cargo test --lib` — 701 tests; 14 are `#[ignore]`d.
+- `cargo test --lib` — 705 tests; 14 are `#[ignore]`d.
 - `cargo test --lib physics::tests::<module>::<name>` — one test.
 - `cargo test --lib -- --ignored --test-threads=1` (or `scripts/ci-slow.sh`) —
   the 14 slow tests, serially, ~23 min. Each saturates the rayon pool, so never

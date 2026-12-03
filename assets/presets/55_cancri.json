@@ -20,35 +20,35 @@
   "planets": [
     {
       "name": "e (Janssen)",
-      "a_au": 0.01596151,
+      "a_au": 0.015439,
       "e": 0.05,
       "m_earth": 7.74,
       "density_gcc": 6.4
     },
     {
       "name": "b (Galileo)",
-      "a_au": 0.11718228,
+      "a_au": 0.113348,
       "e": 0.0,
       "m_earth": 254.898056,
       "density_gcc": 1.0
     },
     {
       "name": "c (Brahe)",
-      "a_au": 0.245403,
+      "a_au": 0.237266,
       "e": 0.03,
       "m_earth": 50.471086,
       "density_gcc": 1.3
     },
     {
       "name": "f (Harriot)",
-      "a_au": 0.802,
+      "a_au": 0.772078,
       "e": 0.08,
       "m_earth": 48.5,
       "density_gcc": 1.3
     },
     {
       "name": "d (Lipperhey)",
-      "a_au": 5.58,
+      "a_au": 5.69498,
       "e": 0.0153,
       "m_earth": 1026.58444,
       "density_gcc": 1.5

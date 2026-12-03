@@ -10,7 +10,7 @@
     "planets": [
         {
             "name": "ε Eri b",
-            "a_au": 3.48,
+            "a_au": 3.5263,
             "e": 0.07,
             "m_earth": 209.8,
             "density_gcc": 0.9

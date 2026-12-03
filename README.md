@@ -214,12 +214,28 @@ every later draw.
   `"origin": "centaur"` / `"neo"`.
 - Rings are up to 30 icy particles in the planet's orbital plane (`add_ring`:
   the panel's slider spawns 1e-4 of the planet's mass over 1.4–2.6 R_p — visible
-  but ~700× Saturn's 1.5e-7). A preset declares the measured ring instead, in
-  planet radii: `"rings": { "particles": 30, "mass_frac": 1.5e-7, "r_in": 1.24,
+  but ~4000× Saturn's 2.6e-8). A preset declares the measured ring instead, in
+  planet radii: `"rings": { "particles": 30, "mass_frac": 2.6e-8, "r_in": 1.24,
   "r_out": 2.33 }`. The particles come from their own seeded stream, so a ring
   never renumbers a preset's phases, and an over-heavy ring (> 1e-3 M_p), one
   starting inside the planet, or one that would contain a declared moon raises a
   warning. `solar_system.json` gives Saturn, Jupiter and Uranus their rings.
+
+**Preset data**
+- A preset's `a_au` is the value that reproduces the observed period with the
+  mass it declares, so `preset_planet_periods_match_real` holds every measured
+  planet to 2 %; where a paper rounds `a` to two figures (PSR B1257+12's 0.19 and
+  0.46 AU) the JSON carries the third digit. Belt `mass_frac`s sum to 1.0
+  because the spawner multiplies them by `total_mass_earth` without
+  renormalising — one number is both the inner and the outer budget — and a belt
+  in a multiple system must name its `host` (`"barycentre"` for a circumbinary
+  belt), or its Kepler velocities use the primary alone.
+  `every_preset_json_on_disk_is_embedded` keeps `assets/presets/` and
+  `PRESET_SOURCES` in step.
+- The loader's warnings — a planet outside its host's stability limit, a belt
+  with no host in a multiple system, an unphysical ring, an unknown host — are
+  returned by `spawn_from_preset` and logged to the event log when the app loads
+  a preset, so a bad JSON is visible in the UI rather than only in a test.
 
 **Visuals**
 - Planet colours follow equilibrium temperature: giants by Sudarsky class, rocky
@@ -265,7 +281,7 @@ body count while building it, so its cap holds for whatever the preset contains
 
 ```
 cargo run --release --bin nbody-rust       # the app
-cargo test --lib                           # 701 headless physics tests
+cargo test --lib                           # 705 headless physics tests
 cargo clippy --all-targets -- -D warnings  # what CI enforces
 scripts/ci.sh                              # the whole gate
 scripts/ci-slow.sh                         # the 14 ignored tests, ~23 min

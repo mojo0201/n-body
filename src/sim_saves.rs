@@ -178,7 +178,8 @@ impl SimState {
             lock_ok(&shared.history).clear();
             self.replay = None;
             self.replay_cache = None;
-            physics::spawn_preset_with_seed(b, &preset, self.seed);
+            let warnings = physics::spawn_preset_with_seed(b, &preset, self.seed);
+            physics::log_preset_warnings(b, &warnings);
             physics::set_evolution_rate(b, self.evolution_rate);
             b.sn_kicks = self.sn_kicks;
             b.mass_transfer = self.mass_transfer;

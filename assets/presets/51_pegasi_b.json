@@ -36,7 +36,7 @@
           "kind": "cold_classical",
           "a_lo_au": 5.0,
           "a_hi_au": 30.0,
-          "mass_frac": 0.76,
+          "mass_frac": 0.77,
           "e_sigma": 0.05
         },
         {
@@ -49,12 +49,6 @@
         }
       ]
     },
-    "trojans": [
-      {
-        "giant_a_au": 0.0527,
-        "mass_frac": 0.01
-      }
-    ],
     "gaps": [
       {
         "a_au": 0.0837,

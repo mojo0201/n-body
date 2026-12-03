@@ -677,9 +677,13 @@ pub struct CompanionPreset {
     pub node_deg: f64,
 }
 
-/// Belt definition inside a preset. The `mass_frac` fields inside `inner`
-/// and each outer population are *relative* to `total_mass_earth`; the
-/// spawner normalises them.
+/// Belt definition inside a preset. Every `mass_frac` — inside `inner`, in
+/// each outer population, and in each `trojans` entry — is a *fraction of
+/// `total_mass_earth`*, which is used as both the inner and the outer budget
+/// (`BeltPreset::to_spec`). The spawner multiplies, it does not renormalise,
+/// so a preset's fractions should sum to 1.0 (Hildas then take
+/// `belts::HILDA_MASS_FRAC` on top); `preset_belt_fractions_sum_to_one` holds
+/// the shipped files to that.
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BeltPreset {
@@ -687,6 +691,9 @@ pub struct BeltPreset {
     /// belt. Absent = the primary (the old behaviour).
     #[serde(default)]
     pub host: Option<String>,
+    /// The budget each `mass_frac` is a fraction of, in Earth masses. One
+    /// number serves both reservoirs, so `0.05` with an inner `mass_frac` of
+    /// 0.008 means a 4e-4 M⊕ asteroid belt *and* a 0.05 M⊕ Kuiper belt.
     pub total_mass_earth: f64,
     /// Number of belt bodies to spawn. Default is `PRESET_BELT_BUDGET`.
     #[serde(default)]
@@ -1124,7 +1131,7 @@ pub struct RingPreset {
     /// Particles to spawn, clamped to 1..=30 like the edit panel.
     #[serde(default = "default_ring_particles")]
     pub particles: usize,
-    /// Ring mass as a fraction of the planet's mass. Saturn's is ~1.5e-7.
+    /// Ring mass as a fraction of the planet's mass. Saturn's is ~2.6e-8.
     #[serde(default = "default_ring_mass_frac")]
     pub mass_frac: f64,
     /// Inner edge, in planet radii (must exceed 1: the ring is outside the disc).
@@ -1139,7 +1146,7 @@ fn default_ring_particles() -> usize {
     24
 }
 fn default_ring_mass_frac() -> f64 {
-    1.5e-7
+    2.6e-8
 }
 fn default_ring_r_inner() -> f64 {
     RING_DEFAULT_R_INNER
@@ -1288,13 +1295,38 @@ pub(super) const PRESET_BELT_BUDGET: usize = 600;
 pub(super) const SOLAR_PHASE_SEED: u128 = 0xC0DE;
 
 /// Spawn a preset system with its star at the origin (centre of mass at rest).
-pub fn spawn_from_preset(b: &mut Bodies, preset: &SystemPreset) {
-    spawn_from_preset_seeded(b, preset, SOLAR_PHASE_SEED);
+///
+/// Returns the loader's warnings (a mass the model contradicts, a planet
+/// outside its host's stability limit, …). The app has no other channel for
+/// them, so its preset-load paths pass them to `log_preset_warnings`; tests
+/// and examples assert on the vector directly.
+pub fn spawn_from_preset(b: &mut Bodies, preset: &SystemPreset) -> Vec<String> {
+    spawn_from_preset_seeded(b, preset, SOLAR_PHASE_SEED)
 }
 
 /// Spawn a preset with its own phase seed (fresh phases each time).
-pub fn spawn_preset_with_seed(b: &mut Bodies, preset: &SystemPreset, phase_seed: u128) {
-    spawn_from_preset_seeded(b, preset, phase_seed);
+pub fn spawn_preset_with_seed(
+    b: &mut Bodies,
+    preset: &SystemPreset,
+    phase_seed: u128,
+) -> Vec<String> {
+    spawn_from_preset_seeded(b, preset, phase_seed)
+}
+
+/// Put a preset load's warnings in the event log.
+///
+/// Loading a preset is a user action and the events panel already has a
+/// "user" kind (the ring-add path logs the same way), so the warnings surface
+/// where the user is already looking instead of in a new panel.
+pub fn log_preset_warnings(b: &mut Bodies, warnings: &[String]) {
+    let (x, y) = if b.is_empty() {
+        (0.0, 0.0)
+    } else {
+        (b.x[0], b.y[0])
+    };
+    for w in warnings {
+        b.log(EventKind::User, w.clone(), x, y);
+    }
 }
 
 /// Build star, companions, planets, moons and belts into `b`, **without**
@@ -1428,12 +1460,19 @@ fn place_companions(
 struct ResolvedHost {
     index: usize,
     slot: Option<usize>,
-    /// The preset forced a circumbinary orbit around the barycentre.
-    forced_p_type: bool,
+    /// The planet orbits the host barycentre: forced by `"host":
+    /// "barycentre"`, or implied by an orbit beyond the P-type cutoff of a
+    /// multiple system.
+    circumbinary: bool,
 }
 
 /// Look up the planet's named host, warning about unknown names and about
 /// planets beyond the S-type stability limit of their host.
+///
+/// The S-type check runs for the implicit-primary case too (`"host"` absent
+/// and the orbit inside the P-type cutoff). A planet silently placed around
+/// the primary of a binary is exactly what an author is most likely to get
+/// wrong, so it is the case that most needs the warning.
 fn resolve_planet_host(
     preset: &SystemPreset,
     ctx: &PlanetContext,
@@ -1443,11 +1482,11 @@ fn resolve_planet_host(
     let mut host = ResolvedHost {
         index: ctx.star,
         slot: None,
-        forced_p_type: false,
+        circumbinary: false,
     };
     match p.host.as_deref() {
         None => {}
-        Some("barycentre") | Some("barycenter") => host.forced_p_type = true,
+        Some("barycentre") | Some("barycenter") => host.circumbinary = true,
         Some(name) => match ctx.hosts.iter().find(|(n, _, _)| n == name) {
             Some(&(_, i, slot)) => {
                 host.index = i;
@@ -1459,15 +1498,15 @@ fn resolve_planet_host(
             )),
         },
     }
-    if p.host.is_some()
-        && !host.forced_p_type
+    host.circumbinary |= p.host.is_none() && p.a_au > ctx.p_type_cutoff;
+    if !host.circumbinary
         && let Some(limit) = s_type_limit_au(preset, host.slot)
         && p.a_au > limit
     {
         warnings.push(format!(
-                    "preset: {} (a = {:.3} AU) is beyond the S-type stability limit of {:.3} AU for its host",
-                    p.name, p.a_au, limit
-                ));
+            "preset: {} (a = {:.3} AU) is beyond the S-type stability limit of {:.3} AU for its host",
+            p.name, p.a_au, limit
+        ));
     }
     host
 }
@@ -1490,7 +1529,7 @@ fn place_preset_planet(
         None => b.rng.next_f64() * std::f64::consts::TAU,
     };
     let host = resolve_planet_host(preset, ctx, p, warnings);
-    let circumbinary = host.forced_p_type || (p.host.is_none() && p.a_au > ctx.p_type_cutoff);
+    let circumbinary = host.circumbinary;
     let idx = if circumbinary {
         push_circumbinary(b, p.a_au, p.e, p.m_earth, angle)
     } else {
@@ -1562,7 +1601,7 @@ fn place_preset_rings(
     };
     if ring.mass_frac > RING_WARN_MASS_FRAC {
         warnings.push(format!(
-            "preset: {} rings hold {:.0e} of the planet's mass; real rings are ~1e-7, and this torques the moons",
+            "preset: {} rings hold {:.0e} of the planet's mass; real rings are ~1e-8, and this torques the moons",
             p.name, ring.mass_frac
         ));
     }
@@ -1712,7 +1751,19 @@ fn belt_centre(
     let primary_centre = (b.x[star], b.y[star], b.vx[star], b.vy[star], b.m[star]);
     let extent = belt_extent_au(belt_preset);
     match belt_preset.host.as_deref() {
-        None => (primary_centre, ctx.snow_line),
+        None => {
+            // A belt around the primary of a *multiple* system is usually a
+            // forgotten `"host"`: the belt's Kepler velocities then use the
+            // primary's mass alone, so a circumbinary belt ends up on orbits
+            // ~1.5–2x too wide. `luhman_16` shipped that way.
+            if !preset.companions.is_empty() {
+                warnings.push(
+                    "preset: belt has no host in a multiple system; assuming the primary (a circumbinary belt wants \"host\": \"barycentre\")"
+                        .to_string(),
+                );
+            }
+            (primary_centre, ctx.snow_line)
+        }
         Some("barycentre") | Some("barycenter") => {
             if let (Some((lo, _)), Some(limit)) = (extent, p_type_limit_au(preset))
                 && lo < limit

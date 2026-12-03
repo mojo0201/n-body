@@ -46,7 +46,8 @@ impl SimState {
         if let Some(slug) = act.load_preset.take()
             && let Some(preset) = physics::load_preset_by_slug(&slug)
         {
-            physics::spawn_from_preset(b, &preset);
+            let warnings = physics::spawn_from_preset(b, &preset);
+            physics::log_preset_warnings(b, &warnings);
             physics::set_evolution_rate(b, self.evolution_rate);
             b.sn_kicks = self.sn_kicks;
             b.mass_transfer = self.mass_transfer;

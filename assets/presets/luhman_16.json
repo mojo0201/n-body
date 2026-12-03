@@ -20,6 +20,7 @@
     ],
     "planets": [],
     "belts": {
+        "host": "barycentre",
         "belt_budget": 80,
         "total_mass_earth": 1e-6,
         "outer": {

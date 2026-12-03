@@ -37,5 +37,8 @@ and physics, not marketing.
 - Verify against the code rather than the existing prose: the two have drifted
   before (for example an old claim that `Bodies::push` enforced `MAX_BODIES`).
 - Do not reformat code while editing docs; leave `cargo fmt` to a separate change.
-- Do not edit `assets/presets/*.json` — they are data, validated by preset tests.
+- Treat `assets/presets/*.json` as data, not prose: a physical correction belongs
+  in the JSON, together with the test that pins it
+  (`preset_planet_periods_match_real` holds every measured period to 2 %,
+  `preset_belt_fractions_sum_to_one` the mass budgets).
 - No marketing copy; keep the existing terse, technical tone.

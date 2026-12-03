@@ -12,7 +12,7 @@
     "planets": [
         {
             "name": "Draugr",
-            "a_au": 0.19,
+            "a_au": 0.18848,
             "e": 0.0,
             "m_earth": 0.02,
             "density_gcc": 5.5
@@ -26,7 +26,7 @@
         },
         {
             "name": "Phobetor",
-            "a_au": 0.46,
+            "a_au": 0.46599,
             "e": 0.0252,
             "m_earth": 3.9,
             "density_gcc": 5.5
