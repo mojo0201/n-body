@@ -814,6 +814,34 @@ fn u_pick_survivor_rank_and_mass() {
     assert_eq!(pick_survivor(&d, 1, 0), (1, 0));
 }
 
+/// A satellite never outranks its own primary, even though `kind` cannot tell
+/// a moon from a planet.
+///
+/// This is what keeps Pluto from being "merged into" its 2 km moon Styx: the
+/// moon's `BodyKind::Planet` outranks the dwarf planet's `DwarfPlanet` in the
+/// kind ladder, so without the parent check the survivor would be the body
+/// 10⁷ times lighter — and the fuzz test would lose Pluto.
+#[test]
+fn u_pick_survivor_satellite_never_outranks_its_primary() {
+    let au = au_in_gm();
+    let mut b = Bodies::with_capacity(3);
+    b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let dwarf = b.push(39.0 * au, 0.0, 0.0, 0.0, 0.002, BodyKind::DwarfPlanet);
+    // A moon is a `Planet` of negligible mass, well inside the Hill sphere.
+    let moon = b.push(
+        39.0 * au + 0.0003 * au,
+        0.0,
+        0.0,
+        0.0,
+        1e-10,
+        BodyKind::Planet,
+    );
+    assert_eq!(find_parent(&b, moon), Some(dwarf), "moon has no parent");
+    // Both argument orders keep the dwarf: mass and kind rank must not decide.
+    assert_eq!(pick_survivor(&b, dwarf, moon), (dwarf, moon));
+    assert_eq!(pick_survivor(&b, moon, dwarf), (dwarf, moon));
+}
+
 // ===========================================================================
 // v — combine_origin
 // ===========================================================================

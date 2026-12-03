@@ -1721,7 +1721,6 @@ fn place_preset_moons(
     circumbinary: bool,
     warnings: &mut Vec<String>,
 ) {
-    let mut group = vec![planet];
     for moon in &p.moons {
         let mangle = b.rng.next_f64() * std::f64::consts::TAU;
         let normal = if circumbinary {
@@ -1738,9 +1737,9 @@ fn place_preset_moons(
             orbit_normal(b, planet, host_state)
         };
         let tilt = (moon.inc_deg.to_radians(), moon.node_deg.to_radians());
-        let mi = push_orbit_group(
+        let mi = push_moon_orbit(
             b,
-            &group,
+            planet,
             moon.a_au,
             moon.e,
             moon.m_earth,
@@ -1748,7 +1747,6 @@ fn place_preset_moons(
             normal,
             tilt,
         );
-        group.push(mi);
         b.name[mi] = Some(moon.name.clone());
         if moon.is_dwarf {
             apply_dwarf_flag(b, mi, warnings);
@@ -1980,13 +1978,29 @@ pub(super) fn push_orbit_incl(
     )
 }
 
-/// Push a moon on an orbit about the centre of mass of `group`
-/// (a planet plus its inner moons). The orbit speed uses the total
-/// mass of the group, so outer moons see inner moons as part of the host.
+/// Push a moon on a Kepler orbit about its parent planet.
+///
+/// The orbit is planet-relative: `a_au`/`e` are exactly the elements the
+/// preset declares, and exactly the elements `orbit_info`, the UI panel and
+/// `solar_moon_periods_match_real` read back. That also means an inner moon's
+/// mass is *not* folded into the parent's — a satellite orbiting outside a
+/// heavy companion (Styx outside Charon, Ilmarë outside… nothing) then has a
+/// period up to a few per cent longer than the real one, which is the
+/// one-level-of-hierarchy approximation the rest of the spawner makes too.
+///
+/// The alternative, placing the moon about the planet-plus-inner-moons
+/// barycentre with the group's total mass (what this did before), looks more
+/// careful and is much worse: Charon is 12 % of Pluto's mass, so the
+/// barycentre sits 2 340 km off Pluto's centre and Styx (42 660 km out) ran
+/// 21 % fast relative to Pluto. Its declared `e = 0.0002` came out as
+/// `e = 0.45`, which drove it through Kerberos/Nix/Hydra within days, out of
+/// the system, and back into Pluto — where `pick_survivor` ranked the moon's
+/// `BodyKind::Planet` above Pluto's `DwarfPlanet` and the fuzz test lost
+/// Pluto to its own satellite.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn push_orbit_group(
+pub(super) fn push_moon_orbit(
     b: &mut Bodies,
-    group: &[usize],
+    parent: usize,
     a_au: f64,
     e: f64,
     m_me: f64,
@@ -1994,23 +2008,10 @@ pub(super) fn push_orbit_group(
     normal: [f64; 3],
     tilt: (f64, f64),
 ) -> usize {
-    let mt: f64 = group.iter().map(|&k| b.m[k]).sum();
-    let (mut cx, mut cy, mut cz) = (0.0, 0.0, 0.0);
-    let (mut cvx, mut cvy, mut cvz) = (0.0, 0.0, 0.0);
-    for &k in group {
-        cx += b.m[k] * b.x[k];
-        cy += b.m[k] * b.y[k];
-        cz += b.m[k] * b.z[k];
-        cvx += b.m[k] * b.vx[k];
-        cvy += b.m[k] * b.vy[k];
-        cvz += b.m[k] * b.vz[k];
-    }
-    let (cx, cy, cz) = (cx / mt, cy / mt, cz / mt);
-    let (cvx, cvy, cvz) = (cvx / mt, cvy / mt, cvz / mt);
     let a = a_au * au_in_gm();
     let nu = true_anomaly(solve_kepler(mean_anomaly, e), e);
     // Planar orbit about +z, then rotate it into the planet's plane.
-    let (x, y, vx, vy) = kepler_state(G * (mt + m_me), a, e, nu, 0.0);
+    let (x, y, vx, vy) = kepler_state(G * (b.m[parent] + m_me), a, e, nu, 0.0);
     let n2 = tilted_normal(normal, tilt);
     let (p, v) = if n2 == [0.0, 0.0, 1.0] {
         ([x, y, 0.0], [vx, vy, 0.0])
@@ -2023,8 +2024,12 @@ pub(super) fn push_orbit_group(
     };
     push3(
         b,
-        [cx + p[0], cy + p[1], cz + p[2]],
-        [cvx + v[0], cvy + v[1], cvz + v[2]],
+        [b.x[parent] + p[0], b.y[parent] + p[1], b.z[parent] + p[2]],
+        [
+            b.vx[parent] + v[0],
+            b.vy[parent] + v[1],
+            b.vz[parent] + v[2],
+        ],
         m_me,
         BodyKind::Planet,
     )

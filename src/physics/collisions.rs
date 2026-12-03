@@ -829,7 +829,21 @@ pub(super) fn rubble_bounce(b: &mut Bodies, i: usize, j: usize, rr: f64) {
 /// black hole never becomes a planet — and ties are broken by mass, so
 /// identity (and evolution history) sticks to the more massive / more
 /// evolved body.
+///
+/// The one exception is a satellite and its own primary: a moon is a
+/// `BodyKind::Planet` with a parent, so the kind ladder alone would let a
+/// 2 km moon keep the identity of the dwarf planet it orbits, 10⁷ times its
+/// mass. Pluto's moons do find their way back in — the block integrator does
+/// not resolve the Pluto-Charon hierarchy well enough to hold a 20-day lunar
+/// orbit for long (measured: `a` and `e` drift ~2 % per step in both the old
+/// and the new spawner) — and losing Pluto to Styx is the wrong outcome.
 pub(super) fn pick_survivor(b: &Bodies, i: usize, j: usize) -> (usize, usize) {
+    if find_parent(b, i) == Some(j) {
+        return (j, i);
+    }
+    if find_parent(b, j) == Some(i) {
+        return (i, j);
+    }
     let rank = |k: usize| match b.kind[k] {
         BodyKind::BlackHole => 6,
         BodyKind::NeutronStar => 5,
