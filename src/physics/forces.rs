@@ -325,9 +325,11 @@ pub(super) fn eval_forces(b: &mut Bodies, active: &[u32]) {
 /// when the dispatch actually selects the tree path.
 ///
 /// Dispatch priority (first match wins):
-///   1. **tree**      n >= BH_THRESHOLD && active >= DIRECT_ACTIVE_MAX
-///                    — both dimensions large; O(active · log n) beats
-///                      O(active · n).
+///   1. **mixed tree/direct**  n >= BH_THRESHOLD
+///                    — cold bodies (rung 0) walk the tree, hot bodies
+///                      (rung >= 1) are summed directly. The split is by rung
+///                      so each body sees one evaluator for the whole block;
+///                      see the comment at the dispatch for why.
 ///   2. **serial**    active · n < PAR_WORK_MIN
 ///                    — the whole job costs less than a rayon dispatch;
 ///                      parallel overhead would dominate.
@@ -341,7 +343,22 @@ pub(super) fn eval_forces_with(b: &mut Bodies, active: &[u32], tree: Option<&Tre
     if active.is_empty() {
         return;
     }
-    let use_tree = n >= BH_THRESHOLD && active.len() >= DIRECT_ACTIVE_MAX;
+    // A body's force must come from the same evaluator at *every* sub-tick. The
+    // all-active tick (`tick == 2^kmax`) has `active.len() == n`, while the finer
+    // ticks carry only the hot bodies (rung >= 1); routing on `active.len()`
+    // alone therefore gave every hot body a tree force once per block and a
+    // direct-sum force on all the other ticks. That discontinuity is not a
+    // small perturbation — it pumps whatever tight system sits in the block.
+    // Measured on the Solar System preset (1133 bodies, 256 sub-ticks): Styx's
+    // barycentric e went 0.000 -> 0.31 within 30 d, then unbound, while the
+    // same system with the belts removed (132 bodies, no tree at all) held
+    // e = 0.02 for the whole run (`tmp_pump` diagnostic).
+    //
+    // So the split is by rung, not by set size: cold bodies (rung 0, active
+    // only on the all-active tick) always go through the tree, hot bodies
+    // (active on every tick from their own rung upward) always by direct sum.
+    // Both groups are then consistent across the whole block.
+    let use_tree = n >= BH_THRESHOLD;
     let threads = rayon::current_num_threads();
     // Reused result buffer, taken out of `Bodies` so the closures below can
     // borrow `b` while we fill it. `clear` + `collect_into_vec` / `extend`
@@ -362,7 +379,14 @@ pub(super) fn eval_forces_with(b: &mut Bodies, active: &[u32], tree: Option<&Tre
         let bb: &Bodies = b;
         active
             .par_iter()
-            .map(|&i| tree_ref.accel_for(bb, i as usize))
+            .map(|&i| {
+                let i = i as usize;
+                if b.rung[i] > 0 {
+                    force_direct_on(bb, i)
+                } else {
+                    tree_ref.accel_for(bb, i)
+                }
+            })
             .collect_into_vec(&mut out);
     } else if active.len() * n < PAR_WORK_MIN {
         // Tiny: dispatch would cost more than the work.

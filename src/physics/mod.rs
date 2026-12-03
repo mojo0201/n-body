@@ -118,10 +118,6 @@ pub const BH_THRESHOLD: usize = 600;
 /// if it is selected as the parallel path.
 pub const PAR_DIRECT_MIN: usize = 150;
 
-/// With fewer active bodies than this, a direct sum beats building a tree,
-/// even if the system as a whole is large.
-pub const DIRECT_ACTIVE_MAX: usize = 64;
-
 /// Minimum work (active bodies × total bodies) before spawning rayon threads
 /// pays for itself. At n = 10 000, a single active body is ~50 µs of work,
 /// well above rayon's ~10 µs dispatch cost, so this threshold alone is the

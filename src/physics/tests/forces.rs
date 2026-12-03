@@ -449,17 +449,19 @@ fn am_eval_forces_single_body() {
     assert!(b.dtl[0].is_infinite());
 }
 
-/// When the caller passes `Some(&tree)` and dispatch selects the tree path,
-/// that tree is used verbatim — not rebuilt. A stale tree (built before
-/// bodies moved) yields `accel_for` on the stale tree, which differs from a
-/// fresh build.
+/// When the caller passes `Some(&tree)`, a **cold** body (rung 0) is evaluated
+/// with that tree verbatim — not rebuilt. A stale tree (built before bodies
+/// moved) yields `accel_for` on the stale tree, which differs from a fresh
+/// build.
 #[test]
 fn am_eval_forces_uses_provided_tree() {
     let n = 2000usize;
-    if n < BH_THRESHOLD || n < DIRECT_ACTIVE_MAX {
-        return; // tree path can't be selected; nothing to test here
+    if n < BH_THRESHOLD {
+        return; // no tree below the threshold; nothing to test here
     }
     let mut b = solar_disc(n, 4);
+    // rung 0 = cold = tree path (see `eval_forces_with`).
+    b.rung.iter_mut().for_each(|r| *r = 0);
     let tree = Tree::build(&b);
     // Advance positions so the tree is stale.
     for i in 0..b.len() {
@@ -484,18 +486,67 @@ fn am_eval_forces_uses_provided_tree() {
     );
 }
 
-/// With a tiny `active` set the tree path is gated off (`DIRECT_ACTIVE_MAX`)
-/// even though a tree is provided — the direct serial path fires, and its
-/// result matches `force_direct_on` bit-for-bit.
+/// The evaluator a body uses is fixed by its **rung**, not by how big the
+/// active set is: a cold body (rung 0) walks the tree, a hot one (rung >= 1) is
+/// summed directly, and the answer does not change when the active set grows
+/// from the one body to all of them.
+///
+/// This is what keeps a rung block self-consistent. Keying the dispatch on
+/// `active.len()` instead gave every hot body a tree force on the all-active
+/// sub-tick and a direct-sum force on the others; that once-per-block
+/// discontinuity pumped the Solar System's Pluto-Charon system until Styx went
+/// unbound in about 40 d (1133 bodies, 256 sub-ticks). The same preset with its
+/// belts removed (132 bodies, so no tree) held Styx at e = 0.02 indefinitely,
+/// which is what pinned the cause to the tree/direct switch and not to the
+/// spawner or to tidal dissipation.
 #[test]
-fn am_eval_forces_ignores_tree_on_small_active() {
-    if 1 >= DIRECT_ACTIVE_MAX {
-        return; // tree would fire at n = 1 active; not our test case
+fn am_eval_forces_splits_by_rung_not_by_active_set_size() {
+    let n = 2000usize;
+    if n < BH_THRESHOLD {
+        return;
     }
-    let n = 500usize;
-    let mut b = solar_disc(n, 5);
+    let mut b = solar_disc(n, 6);
+    b.rung.iter_mut().for_each(|r| *r = 0);
+    b.rung[0] = 3; // body 0 hot, the rest cold
     let tree = Tree::build(&b);
+    let (hot_x, hot_y, _, _) = force_direct_on(&b, 0);
+    let (cold_x, cold_y, _, _) = tree.accel_for(&b, 1);
+    // The all-active sub-tick: both bodies are in `active`.
+    let all: Vec<u32> = (0..n as u32).collect();
+    eval_forces_with(&mut b, &all, Some(&tree));
+    assert_eq!(
+        (b.ax[0].to_bits(), b.ay[0].to_bits()),
+        (hot_x.to_bits(), hot_y.to_bits()),
+        "a hot body must be summed directly even when every body is active"
+    );
+    assert_eq!(
+        (b.ax[1].to_bits(), b.ay[1].to_bits()),
+        (cold_x.to_bits(), cold_y.to_bits()),
+        "a cold body must use the tree"
+    );
+    // A fine sub-tick, with only the hot body active: same force.
     eval_forces_with(&mut b, &[0u32], Some(&tree));
+    assert_eq!(
+        (b.ax[0].to_bits(), b.ay[0].to_bits()),
+        (hot_x.to_bits(), hot_y.to_bits()),
+        "a hot body's force must not depend on the size of the active set"
+    );
+}
+
+/// A system below `BH_THRESHOLD` never uses a tree, whatever the active set is:
+/// there is nothing to stay consistent with, and building one for a few hundred
+/// bodies costs more than the exact sum. A supplied tree is ignored.
+#[test]
+fn am_eval_forces_below_threshold_never_uses_a_tree() {
+    let n = 500usize;
+    if n >= BH_THRESHOLD {
+        return;
+    }
+    let mut b = solar_disc(n, 5);
+    b.rung.iter_mut().for_each(|r| *r = 0);
+    let tree = Tree::build(&b);
+    let all: Vec<u32> = (0..n as u32).collect();
+    eval_forces_with(&mut b, &all, Some(&tree));
     let (ref_x, ref_y, _, _) = force_direct_on(&b, 0);
     assert_eq!(b.ax[0].to_bits(), ref_x.to_bits(), "serial ax");
     assert_eq!(b.ay[0].to_bits(), ref_y.to_bits(), "serial ay");
