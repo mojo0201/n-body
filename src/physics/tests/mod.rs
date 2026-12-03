@@ -63,6 +63,7 @@
 //! Files: shared helpers, then one file per area (`cargo test --lib
 //! physics::tests::collisions` runs one area).
 
+mod climate;
 mod collisions;
 mod conservation;
 mod debris;

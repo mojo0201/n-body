@@ -5,13 +5,19 @@
 //! ```
 //!
 //! A rough one-zone model, not a climate model:
-//! * Atmosphere: kept when the escape speed is high enough for the temperature
-//!   (v_esc² / T_eq, calibrated so Venus and Earth hold one, Mars a thin one,
-//!   and Mercury and the Moon none; Titan, being cold, keeps its own).
+//! * Atmosphere: kept when the escape speed is high enough for the temperature,
+//!   `v_esc² / (T_eq · S^¼)`. Escape is driven by the star's heating as well as
+//!   by gravity, so the flux belongs in the test, but only weakly. Mars's
+//!   `v_esc²/T_eq` is 0.12 against Titan's 0.085, yet Mars has only a thin
+//!   atmosphere while Titan's is three times denser than Earth's — the Sun heats
+//!   Mars 40× harder. Calibrated so Mercury and the Moon are airless, Mars and
+//!   the Galilean moons thin, and Venus, Earth and Titan thick: S^¼ is the only
+//!   exponent that separates all nine, since a gravity-only test cannot put
+//!   Titan above Mars and √S puts Ganymede above Venus.
 //! * Optical depth τ: 0.84 for an Earth-like atmosphere (gives 288 K at 1 S⊕),
 //!   up to ×2.5 towards the cold edge of the habitable zone (the carbonate–
-//!   silicate thermostat), and rising to ~33 beyond the moist-greenhouse limit
-//!   (a runaway greenhouse; gives Venus's ~740 K).
+//!   silicate thermostat), and rising to ~47 beyond the moist-greenhouse limit
+//!   (a runaway greenhouse; gives Venus's 735 K).
 //! * Albedo: 0.12 bare rock, 0.30 with an atmosphere, 0.55 when frozen over
 //!   (ice–albedo feedback), 0.35 cloud tops for gas and ice giants.
 
@@ -39,7 +45,9 @@ pub struct SurfaceClimate {
 const R_EARTH_GM: f64 = 0.006371;
 const V_ESC_EARTH_KMS: f64 = 11.19;
 const TAU_EARTH: f64 = 0.84;
-const TAU_RUNAWAY: f64 = 33.0;
+/// Optical depth past the moist-greenhouse limit, calibrated to Venus: 735 K at
+/// its 1.91 S⊕ (33 gave only 675 K, 62 K below the real planet).
+const TAU_RUNAWAY: f64 = 47.0;
 
 /// Escape speed in km/s.
 fn escape_speed_kms(m: f64, r: f64) -> f64 {
@@ -84,10 +92,13 @@ pub fn surface_climate(
     }
     let v = escape_speed_kms(b.m[i], b.r[i]);
     let t_bare = equilibrium_temp_albedo(s, 0.30);
-    let hold = v * v / t_bare.max(20.0);
-    let mut atm = if hold < 0.07 {
+    // Escape speed against thermal escape, v_esc² / T_eq, weighted by the fourth
+    // root of the flux (see the module doc: it is the only exponent that puts
+    // every Solar System body in the class it belongs to).
+    let hold = v * v / (t_bare.max(20.0) * s.max(1e-6).powf(0.25));
+    let mut atm = if hold < 0.05 {
         Atmosphere::None
-    } else if hold < 0.2 {
+    } else if hold < 0.20 {
         Atmosphere::Thin
     } else {
         Atmosphere::Full
