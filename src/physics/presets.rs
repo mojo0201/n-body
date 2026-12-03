@@ -74,6 +74,12 @@ pub struct InnerBelt {
     pub plaw: f64,
     pub m_min: f64,
     pub m_max: f64,
+    /// Authored tracer count. `None` (every procedurally generated belt) means
+    /// "let the spawner decide from the mass"; `Some(n)` pins this part to `n`
+    /// bodies, taken off the top of the budget before the mass-proportional
+    /// split. It changes only *where* the tracers sit, not the belt's mass, so
+    /// it cannot make a preset spawn more than `belt_budget` bodies.
+    pub tracers: Option<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -102,6 +108,8 @@ pub struct OuterPopulation {
     pub plaw: f64,
     pub m_min: f64,
     pub m_max: f64,
+    /// Authored tracer count; see `InnerBelt::tracers`.
+    pub tracers: Option<usize>,
 }
 
 /// A Trojan cloud at a giant planet's L4/L5 point.
@@ -338,6 +346,7 @@ fn single_cold_belt(
             plaw: MASS_PLAW_KUIPER,
             m_min,
             m_max,
+            tracers: None,
         }],
     })
 }
@@ -494,6 +503,7 @@ fn main_asteroid_belt(
         plaw: MASS_PLAW_ASTEROID,
         m_min: MASS_ASTEROID_MIN,
         m_max: MASS_ASTEROID_MAX,
+        tracers: None,
     })
 }
 
@@ -537,6 +547,7 @@ fn classical_kuiper_belt(arch: &PlanetSummary, win: &RadialWindow) -> Option<Out
         plaw: MASS_PLAW_KUIPER,
         m_min: MASS_KUIPER_MIN,
         m_max: MASS_KUIPER_MAX,
+        tracers: None,
     };
     Some(OuterBelt {
         populations: vec![
@@ -596,6 +607,7 @@ pub(super) fn belt_spec_for_evolved(
                     plaw: MASS_PLAW_KUIPER,
                     m_min: MASS_KUIPER_MIN,
                     m_max: MASS_KUIPER_MAX,
+                    tracers: None,
                 }],
             }),
             trojans: Vec::new(),
@@ -726,6 +738,13 @@ pub struct InnerBeltPreset {
     pub a_lo_au: f64,
     pub a_hi_au: f64,
     pub mass_frac: f64,
+    /// Pin this belt to an exact tracer count instead of letting the spawner
+    /// derive it from `mass_frac`. Absent = derived, which is what every
+    /// procedurally generated belt does. The count comes out of `belt_budget`,
+    /// so pinning one part takes tracers *away* from the others rather than
+    /// adding bodies.
+    #[serde(default)]
+    pub tracers: Option<usize>,
 }
 
 #[derive(Clone, Debug, serde::Deserialize)]
@@ -754,6 +773,10 @@ pub struct PopulationPreset {
     /// drawn so pericentre lands near this distance.
     #[serde(default)]
     pub q_frac: Option<f64>,
+    /// Pin this population to an exact tracer count; see
+    /// `InnerBeltPreset::tracers`.
+    #[serde(default)]
+    pub tracers: Option<usize>,
 }
 
 /// Default eccentricity scale for populations that don't specify one.
@@ -998,6 +1021,7 @@ impl BeltPreset {
             plaw: MASS_PLAW_ASTEROID,
             m_min: MASS_ASTEROID_MIN,
             m_max: MASS_ASTEROID_MAX,
+            tracers: i.tracers,
         });
         let outer = self.outer.as_ref().map(|o| OuterBelt {
             populations: o
@@ -1027,6 +1051,7 @@ impl BeltPreset {
                         plaw: MASS_PLAW_KUIPER,
                         m_min: MASS_KUIPER_MIN,
                         m_max: MASS_KUIPER_MAX,
+                        tracers: p.tracers,
                     }
                 })
                 .collect(),

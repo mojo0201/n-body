@@ -1860,6 +1860,86 @@ fn belt_preset_to_spec_preserves_trojans_and_gaps() {
     assert_eq!(spec.gaps.len(), 2);
 }
 
+/// An authored tracer count is forwarded verbatim, and its absence stays
+/// absent.
+///
+/// `tracers: Some(n)` is the one preset-side control over *where* the belt
+/// budget goes, and `to_spec` is the only place that can lose it: the field is
+/// optional, so a missing `#[serde(default)]` or a forgotten passthrough would
+/// compile, load, and silently revert the Solar System to the derived split.
+#[test]
+fn belt_preset_to_spec_forwards_authored_tracer_counts() {
+    let json = r#"{
+        "total_mass_earth": 0.05,
+        "belt_budget": 1000,
+        "inner": { "a_lo_au": 2.1, "a_hi_au": 3.3, "mass_frac": 0.008, "tracers": 300 },
+        "outer": { "populations": [
+            { "kind": "cold_classical", "a_lo_au": 42.0, "a_hi_au": 48.0, "mass_frac": 0.5 },
+            { "kind": "hot_classical",  "a_lo_au": 30.0, "a_hi_au": 50.0, "mass_frac": 0.5, "tracers": 120 }
+        ] }
+    }"#;
+    let bp: BeltPreset = serde_json::from_str(json).expect("parse");
+    let spec = bp.to_spec();
+    assert_eq!(spec.inner.as_ref().unwrap().tracers, Some(300));
+    let pops = &spec.outer.as_ref().unwrap().populations;
+    assert_eq!(pops[0].tracers, None, "an absent count must stay absent");
+    assert_eq!(pops[1].tracers, Some(120));
+}
+
+/// No procedurally generated belt may pin its tracer counts.
+///
+/// The pinning path takes tracers off the top of the budget in plan order, so
+/// a procedural spec that pinned something would move bodies between
+/// populations and change every generated system's layout. `belt_spec_for`
+/// must leave the field at `None` on every branch, for every seed.
+#[test]
+fn procedural_belt_specs_never_pin_tracers() {
+    let mut checked = 0usize;
+    for seed in 0u128..128 {
+        let spec = spec_for_solar_planets(seed);
+        if let Some(inner) = &spec.inner {
+            assert_eq!(inner.tracers, None, "seed {seed}: inner belt pinned");
+            checked += 1;
+        }
+        if let Some(outer) = &spec.outer {
+            for pop in &outer.populations {
+                assert_eq!(pop.tracers, None, "seed {seed}: outer population pinned");
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 0, "no belt parts were checked");
+}
+
+/// The Solar System's main belt gets the tracer count the preset asks for, and
+/// the total number of belt bodies is still `belt_budget`.
+///
+/// Both halves matter. The first is what makes the zodiacal dust visible in the
+/// inner system (87 tracers before the count was authored, 300 now); the second
+/// is the guarantee that authoring it is a *reallocation* — the tracers come
+/// out of the Kuiper belt, so the preset spawns no extra bodies and costs no
+/// extra step time.
+#[test]
+fn solar_preset_main_belt_gets_its_authored_tracers() {
+    let preset = load_preset_by_slug("solar_system").expect("solar_system");
+    let budget = preset
+        .belts
+        .as_ref()
+        .and_then(|bp| bp.belt_budget)
+        .unwrap_or(PRESET_BELT_BUDGET);
+    let mut b = Bodies::with_capacity(0);
+    spawn_solar_system(&mut b);
+    let asteroids = (0..b.len())
+        .filter(|&i| b.origin[i] == BodyOrigin::AsteroidBelt)
+        .count();
+    assert_eq!(asteroids, 300, "main-belt tracer count");
+    let belt_total = (0..b.len()).filter(|&i| b.origin[i].is_belt()).count();
+    assert_eq!(
+        belt_total, budget,
+        "belt bodies must fill belt_budget exactly"
+    );
+}
+
 /// Trojan clouds and Hildas are placed by resonance, not by a random draw: a
 /// trojan sits 60° ± 20° from its giant in the giant's orbital plane (L4/L5),
 /// and a Hilda sits at the 3:2 resonance `a_giant·(2/3)^(2/3)`. Both are

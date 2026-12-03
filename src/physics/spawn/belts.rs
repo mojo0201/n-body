@@ -402,6 +402,12 @@ pub(in crate::physics) fn spawn_background(
 /// is capped by the budget. When the parts want more than the budget, it
 /// is shared in proportion to each part's demand (linear in mass), so a
 /// population with twice the mass keeps twice the tracers.
+///
+/// A part may instead *pin* its count (`InnerBelt::tracers` /
+/// `OuterPopulation::tracers`, from a preset). Pinned counts are taken off
+/// the top of `budget` first and the rest is shared as above, which is how a
+/// preset feeds one part without changing the total: the Solar System uses it
+/// to give the main belt 300 tracers out of the same 1000-body budget.
 pub(in crate::physics) fn spawn_belts(
     b: &mut Bodies,
     centre: (f64, f64, f64, f64, f64),
@@ -473,6 +479,33 @@ pub(in crate::physics) fn spawn_belts(
         ));
     }
 
+    // Authored tracer counts come off the top of the budget, in plan order, so
+    // a preset can pin (say) its main-belt count without changing
+    // `belt_budget`. Pinned parts are removed from the proportional split
+    // below, because a preset that asks for a number should get that number or
+    // nothing — never a silently scaled version of it.
+    let mut pinned: Vec<(BeltPart, usize)> = Vec::new();
+    let mut pinned_total = 0usize;
+    let mut k = 0;
+    while k < plan.len() {
+        let authored = match &plan[k].0 {
+            BeltPart::Inner(inner) => inner.tracers,
+            BeltPart::Outer(pop) => pop.tracers,
+            BeltPart::Trojan(..) => None,
+        };
+        if let Some(count) = authored {
+            let take = count.min(avail - pinned_total);
+            pinned_total += take;
+            let (part, _, _) = plan.remove(k);
+            if take > 0 {
+                pinned.push((part, take));
+            }
+        } else {
+            k += 1;
+        }
+    }
+    let avail = avail - pinned_total;
+
     // Keep only the parts that want the most tracers if we have more
     // parts than slots. A selection is O(n) and leaves the prefix as the
     // correct set; ordering within it does not matter downstream.
@@ -512,6 +545,10 @@ pub(in crate::physics) fn spawn_belts(
             leftover -= 1;
         }
     }
+
+    // Pinned parts rejoin the plan with their authored counts; the split above
+    // only ever ran over the unpinned ones. The weight is unused from here on.
+    plan.extend(pinned.into_iter().map(|(part, n)| (part, n, 0.0)));
 
     for (part, n, _) in &plan {
         match part {

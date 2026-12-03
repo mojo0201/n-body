@@ -681,7 +681,8 @@
         "inner": {
             "a_lo_au": 2.1,
             "a_hi_au": 3.3,
-            "mass_frac": 0.008
+            "mass_frac": 0.008,
+            "tracers": 300
         },
         "outer": {
             "populations": [
