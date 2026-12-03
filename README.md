@@ -265,10 +265,10 @@ body count while building it, so its cap holds for whatever the preset contains
 
 ```
 cargo run --release --bin nbody-rust       # the app
-cargo test --lib                           # ~675 headless physics tests
+cargo test --lib                           # 701 headless physics tests
 cargo clippy --all-targets -- -D warnings  # what CI enforces
 scripts/ci.sh                              # the whole gate
-scripts/ci-slow.sh                         # the 15 ignored tests, ~14 min
+scripts/ci-slow.sh                         # the 14 ignored tests, ~23 min
 ```
 
 - The tests live in `src/physics/tests/`, one module per area: forces and the
@@ -282,15 +282,17 @@ scripts/ci-slow.sh                         # the 15 ignored tests, ~14 min
   headless CLI contract (`--n 0` → exit 2, `--min-ratio` fail/pass, `--json`,
   `--quiet --json` prints exactly one line, a `--solar` smoke run), builds every
   example, and checks `scripts/sweep.sh`'s TSV shape.
-- Fifteen tests are `#[ignore]`d because each takes a minute or more on its own:
-  five spawn-statistics tests that run 1 000–4 000 full `spawn_system` draws
-  (each draw runs the early-evolution integrator), two moon-integration tests,
-  and eight long integration/smoke runs — the solar preset with its belts and
-  comets over 500 steps (energy drift, fuzz conservation), 500–1 000-system
-  spawn sweeps, the full preset sweep, and the stellar-evolution smoke test.
-  `scripts/ci.sh` skips them so the gate stays fast, so `scripts/ci-slow.sh`
-  runs them — use it before a release or when touching the spawner, the
-  early-evolution integrator, or the moon code.
+- Fourteen tests are `#[ignore]`d: together they take ~23 min serially, and each
+  saturates every core while it runs, so they cannot share the machine with
+  anything else. Five are spawn-statistics sweeps running 1 000–4 000 full
+  `spawn_system` draws (each draw runs the early-evolution integrator), one
+  integrates the solar preset 10 000 steps to keep the Moon bound to Earth, and
+  eight are long integration/smoke runs — the solar preset with its belts,
+  comets and rings over 500 steps (energy drift, fuzz conservation),
+  500–1 000-system spawn sweeps, the full preset sweep, and the
+  stellar-evolution smoke test. `scripts/ci.sh` skips them so the gate stays
+  fast, so `scripts/ci-slow.sh` runs them — use it before a release or when
+  touching the spawner, the early-evolution integrator, or the moon code.
 - `src/bin/headless.rs` is the throughput/energy harness (`--json`, `--quiet`);
   `scripts/sweep.sh` wraps it over n × seeds.
 - `examples/` holds ~44 throwaway diagnostics (`check_moon`, `crash_scan`,

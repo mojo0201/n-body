@@ -7,10 +7,10 @@ its cases, see `AGENTS.test-authoring.md`.
 
 ## Commands
 
-- `cargo test --lib` — ~650 tests; 15 are `#[ignore]`d.
+- `cargo test --lib` — 701 tests; 14 are `#[ignore]`d.
 - `cargo test --lib physics::tests::<module>::<name>` — one test.
 - `cargo test --lib -- --ignored --test-threads=1` (or `scripts/ci-slow.sh`) —
-  the 15 slow tests, serially, ~14 min. Each saturates the rayon pool, so never
+  the 14 slow tests, serially, ~23 min. Each saturates the rayon pool, so never
   run them concurrently.
 - `scripts/ci.sh` — the full gate, including the headless CLI contract.
 - `cargo build --release --bin headless` — the harness the CLI tests drive.
@@ -32,7 +32,10 @@ its cases, see `AGENTS.test-authoring.md`.
   serialises the tests and restores the previous value on drop, including on
   panic.
 - Slow tests carry `#[ignore = "…; ~Xs."]` with their measured time and are
-  listed in `scripts/ci-slow.sh`. Keep both the reason and the timing current.
+  listed in `scripts/ci-slow.sh`. A test that finishes in well under a minute
+  still belongs there when it saturates every core — say so, rather than
+  quoting a duration that looks too small to justify the ignore. Keep both the
+  reason and the timing current.
 - Bit-exactness matters: force and save tests pin that parallel paths reproduce
   serial results exactly (see `account_gw_loss_matches_full_scan` and the
   `copy_from` allocation-reuse tests). Follow that pattern for new code.

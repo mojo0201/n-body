@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       slow:
-        description: "Also run scripts/ci-slow.sh (15 serial physics tests, ~14 min)"
+        description: "Also run scripts/ci-slow.sh (14 serial physics tests, ~23 min)"
         type: boolean
         default: false
 

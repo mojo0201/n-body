@@ -8,7 +8,7 @@
 //! "library silently shrank".
 //!
 //! Two `#[ignore]`d tests: `moon_stays_bound_and_parented` runs 10 000
-//! integration steps over the full solar preset (~566 s), and
+//! integration steps over the full solar preset (~544 s), and
 //! `every_preset_spawns_and_runs` steps every preset 100 times (~22 s),
 //! including the full solar preset's belts, comets and rings. Run them with:
 //!     cargo test --lib physics::tests::presets -- --ignored
@@ -547,7 +547,7 @@ fn solar_moon_periods_match_real() {
 }
 
 #[test]
-#[ignore = "10 000 integration steps over the full solar preset; ~566 s. Run with -- --ignored"]
+#[ignore = "10 000 integration steps over the full solar preset; ~544 s. Run with -- --ignored"]
 fn moon_stays_bound_and_parented() {
     // Ten thousand steps is long enough for a broken integrator or a
     // wrong-mu `push_orbit` to eject the Moon; a correct one keeps the
@@ -556,8 +556,9 @@ fn moon_stays_bound_and_parented() {
     // to another body stealing the Moon.
     //
     // Both properties share one loop because a single `advance` over the full
-    // solar preset costs ~28 ms: split into two tests, as they were, this was
-    // 58 % of `scripts/ci-slow.sh`'s wall time for one loop's worth of signal.
+    // solar preset costs ~54 ms: as two tests this paid that twice, and the
+    // pair was 58 % of `scripts/ci-slow.sh`'s wall time for one loop's worth
+    // of signal.
     let mut b = Bodies::with_capacity(0);
     spawn_solar_system(&mut b);
     let a0 = 0.0025695 * au_in_gm();
