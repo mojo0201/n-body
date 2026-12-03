@@ -1,0 +1,20 @@
+{
+    "name": "WASP-17b",
+    "dust_boost": 0.5,
+    "reference": "Anderson et al. 2010, ApJ 709, 159 (discovery); Southworth 2012, MNRAS 426, 1279 (radius); NASA Exoplanet Archive",
+    "star": {
+        "name": "WASP-17",
+        "mass_earth": 436160.0,
+        "age_gyr": 3.0,
+        "metallicity": -0.25
+    },
+    "planets": [
+        {
+            "name": "WASP-17b",
+            "a_au": 0.05157,
+            "e": 0.028,
+            "m_earth": 162.7,
+            "density_gcc": 0.086
+        }
+    ]
+}

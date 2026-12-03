@@ -1,0 +1,54 @@
+{
+    "name": "Kepler-11",
+    "reference": "Lissauer et al. 2011, ApJS 197, 8 (discovery); Lissauer et al. 2013, ApJ 770, 131 (TTV masses); NASA Exoplanet Archive",
+    "star": {
+        "name": "Kepler-11",
+        "mass_earth": 319961.0,
+        "age_gyr": 8.5,
+        "metallicity": 0.0
+    },
+    "planets": [
+        {
+            "name": "b",
+            "a_au": 0.0915,
+            "e": 0.012,
+            "m_earth": 1.9,
+            "density_gcc": 1.79
+        },
+        {
+            "name": "c",
+            "a_au": 0.1069,
+            "e": 0.026,
+            "m_earth": 2.9,
+            "density_gcc": 0.49
+        },
+        {
+            "name": "d",
+            "a_au": 0.1547,
+            "e": 0.004,
+            "m_earth": 7.3,
+            "density_gcc": 1.32
+        },
+        {
+            "name": "e",
+            "a_au": 0.1946,
+            "e": 0.012,
+            "m_earth": 8.0,
+            "density_gcc": 0.48
+        },
+        {
+            "name": "f",
+            "a_au": 0.2504,
+            "e": 0.019,
+            "m_earth": 2.0,
+            "density_gcc": 0.62
+        },
+        {
+            "name": "g",
+            "a_au": 0.4658,
+            "e": 0.043,
+            "m_earth": 15.0,
+            "density_gcc": 1.69
+        }
+    ]
+}

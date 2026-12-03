@@ -621,6 +621,12 @@ pub(super) fn default_dust_boost() -> f64 {
 #[serde(deny_unknown_fields)]
 pub struct SystemPreset {
     pub name: String,
+    /// Where the numbers come from — the discovery paper, the catalogue, the
+    /// epoch. Provenance only: nothing reads it. A preset is a set of measured
+    /// values, and the next audit needs to know which measurement each one was
+    /// pinned to before it can judge whether the value is still current.
+    #[serde(default)]
+    pub reference: Option<String>,
     /// Multiplies the initial dust density. Default 1.
     #[serde(default = "default_dust_boost")]
     pub dust_boost: f64,
@@ -1254,6 +1260,7 @@ const PRESET_SOURCES: &[(&str, &str)] = &[
     ("hl_tau", embed!("hl_tau")),
     ("hr_8799", embed!("hr_8799")),
     ("kelt_9", embed!("kelt_9")),
+    ("kepler_11", embed!("kepler_11")),
     ("kepler_16", embed!("kepler_16")),
     ("kepler_1625", embed!("kepler_1625")),
     ("kepler_36", embed!("kepler_36")),
@@ -1270,6 +1277,7 @@ const PRESET_SOURCES: &[(&str, &str)] = &[
     ("trappist_1", embed!("trappist_1")),
     ("vega", embed!("vega")),
     ("wasp_12b", embed!("wasp_12b")),
+    ("wasp_17b", embed!("wasp_17b")),
     ("wd_1145_plus_017", embed!("wd_1145_plus_017")),
     ("wd_1856_534", embed!("wd_1856_534")),
 ];

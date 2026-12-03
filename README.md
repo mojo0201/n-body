@@ -249,6 +249,10 @@ every later draw.
   unknown `origin` (a typo'd `"centuar"` becomes a plain spawned planet, loudly)
   — are returned by `spawn_from_preset` and logged to the event log when the app
   loads a preset, so a bad JSON is visible in the UI rather than only in a test.
+- A preset may carry `"reference": "Lissauer et al. 2013, ApJ 770, 131; NASA
+  Exoplanet Archive"` — provenance for the next audit, read by nothing but
+  `new_presets_declare_their_reference`. `kepler_11` and `wasp_17b` have one; the
+  older presets predate the field.
 
 **Visuals**
 - Planet colours follow equilibrium temperature: giants by Sudarsky class, rocky
@@ -294,7 +298,7 @@ body count while building it, so its cap holds for whatever the preset contains
 
 ```
 cargo run --release --bin nbody-rust       # the app
-cargo test --lib                           # 709 headless physics tests
+cargo test --lib                           # 711 headless physics tests
 cargo clippy --all-targets -- -D warnings  # what CI enforces
 scripts/ci.sh                              # the whole gate
 scripts/ci-slow.sh                         # the 14 ignored tests, ~23 min

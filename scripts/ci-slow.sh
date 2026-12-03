@@ -13,7 +13,7 @@
 #                              spawn_triples_and_quadruples_exist         ~136 s
 #                              g_ic_imf_median_mass                        ~28 s
 #   physics::tests::presets    moon_stays_bound_and_parented             ~544 s
-#                              every_preset_spawns_and_runs                ~22 s
+#                              every_preset_spawns_and_runs                ~40 s
 #   physics::tests::evolution  smoke_evolution_runs_without_panic         ~200 s
 #                              al_spawned_ages_within_universe_age         ~18 s
 #   physics::tests::orbits     k_binary_ic_respects_stability_limits       ~18 s
@@ -27,9 +27,9 @@
 # carry the preset's belts, comets and rings, and the dev profile is already
 # opt-level 2, so a release build does not make them cheaper.
 #
-# Total 1362 s (~23 min) for all fourteen, measured end to end on a 12-core
+# Total 1381 s (~23 min) for all fourteen, measured end to end on a 12-core
 # box with --test-threads=1. The per-test values above are single-test runs,
-# so they sum to ~1369 s: serialising them costs ~1 s per test in process
+# so they sum to ~1388 s: serialising them costs ~1 s per test in process
 # startup and teardown.
 # Re-derive this list whenever `cargo test --lib` prints "has been running for
 # over 60 seconds".

@@ -9,7 +9,7 @@
 //!
 //! Two `#[ignore]`d tests: `moon_stays_bound_and_parented` runs 10 000
 //! integration steps over the full solar preset (~544 s), and
-//! `every_preset_spawns_and_runs` steps every preset 100 times (~22 s),
+//! `every_preset_spawns_and_runs` steps every preset 100 times (~40 s),
 //! including the full solar preset's belts, comets and rings. Run them with:
 //!     cargo test --lib physics::tests::presets -- --ignored
 //!
@@ -27,7 +27,7 @@ use super::super::*;
 /// and no `PRESET_SOURCES` entry, so it is not loaded; removing it here keeps
 /// the count assertion meaningful. Re-add both the file and the entry to
 /// restore the preset.
-const EXPECTED_SLUGS: [&str; 37] = [
+const EXPECTED_SLUGS: [&str; 39] = [
     "2mass_j1207",
     "hot_jupiter",
     "55_cancri",
@@ -47,6 +47,7 @@ const EXPECTED_SLUGS: [&str; 37] = [
     "hl_tau",
     "hr_8799",
     "kelt_9",
+    "kepler_11",
     "kepler_16",
     "kepler_1625",
     "kepler_36",
@@ -63,6 +64,7 @@ const EXPECTED_SLUGS: [&str; 37] = [
     "trappist_1",
     "vega",
     "wasp_12b",
+    "wasp_17b",
     "wd_1145_plus_017",
     "wd_1856_534",
 ];
@@ -138,7 +140,7 @@ fn preset_by_slug_is_idempotent() {
 }
 
 #[test]
-#[ignore = "every preset x 100 steps, including the full solar preset's belts, comets and rings; ~22 s, and saturates the rayon pool. Run with -- --ignored"]
+#[ignore = "every preset x 100 steps, including the full solar preset's belts, comets and rings; ~40 s, and saturates the rayon pool. Run with -- --ignored"]
 fn every_preset_spawns_and_runs() {
     // The single broadest smoke test: every preset must produce a non-empty
     // system, and 100 steps must not blow up or kill a body. Panics with
@@ -175,6 +177,41 @@ fn vega_has_no_planets_but_has_a_belt() {
     let p = load_preset_by_slug("vega").expect("vega");
     assert_eq!(p.planets.len(), 0);
     assert!(p.belts.is_some());
+}
+
+/// Kepler-11 is the archetype of the "peas in a pod" chain: six planets inside
+/// 0.47 AU, none of them a giant. It also exercises the `reference` field, which
+/// is documentation that no code reads — dead JSON rots, so a test reads it.
+#[test]
+fn kepler_11_is_a_six_planet_chain() {
+    let preset = load_preset_by_slug("kepler_11").expect("kepler_11 is wired in");
+    assert_eq!(preset.planets.len(), 6);
+    assert!(
+        preset.planets.iter().all(|p| p.a_au < 0.5),
+        "the chain should fit inside 0.5 AU"
+    );
+    // Spawning it must produce exactly six planets: no belt, no comet, and the
+    // star must not be counted as a planet.
+    let mut b = Bodies::with_capacity(64);
+    spawn_from_preset(&mut b, &preset);
+    let n = (0..b.len())
+        .filter(|&i| b.kind[i] == BodyKind::Planet && b.origin[i] == BodyOrigin::Spawned)
+        .count();
+    assert_eq!(n, 6);
+}
+
+/// Provenance: the presets added by the audit say where their numbers came
+/// from, and the field survives the loader.
+#[test]
+fn new_presets_declare_their_reference() {
+    for (slug, needle) in [("kepler_11", "Lissauer"), ("wasp_17b", "Anderson")] {
+        let preset = load_preset_by_slug(slug).unwrap_or_else(|| panic!("no preset {slug}"));
+        let r = preset
+            .reference
+            .as_deref()
+            .unwrap_or_else(|| panic!("{slug} declares no reference"));
+        assert!(r.contains(needle), "{slug} reference: {r}");
+    }
 }
 
 #[test]
@@ -1877,6 +1914,12 @@ fn preset_planet_periods_match_real() {
         ("hd_40307", "g", 197.8),
         ("hd_80606", "HD 80606 b", 111.4367),
         ("kelt_9", "KELT-9 b", 1.4811235),
+        ("kepler_11", "b", 10.30375),
+        ("kepler_11", "c", 13.02502),
+        ("kepler_11", "d", 22.68719),
+        ("kepler_11", "e", 31.9996),
+        ("kepler_11", "f", 46.6888),
+        ("kepler_11", "g", 118.37774),
         ("kepler_1625", "Kepler-1625 b", 287.379),
         ("kepler_36", "b", 13.8399),
         ("kepler_36", "c", 16.2385),
@@ -1902,13 +1945,14 @@ fn preset_planet_periods_match_real() {
         ("trappist_1", "g", 12.35294),
         ("trappist_1", "h", 18.77286),
         ("wasp_12b", "WASP-12b", 1.09142),
+        ("wasp_17b", "WASP-17b", 3.7354845),
         ("wd_1856_534", "WD 1856+534 b", 1.4079405),
         ("psr_b1257_plus_12", "Draugr", 25.262),
         ("psr_b1257_plus_12", "Poltergeist", 66.5419),
         ("psr_b1257_plus_12", "Phobetor", 98.2114),
     ];
     assert!(
-        expected.len() >= 50,
+        expected.len() >= 55,
         "the table shrank to {} entries",
         expected.len()
     );
@@ -1997,6 +2041,13 @@ fn preset_planet_radii_match_measured() {
         // Kepler-36 (Carter et al. 2012).
         ("kepler_36", "b", 1.486, 0.01),
         ("kepler_36", "c", 3.679, 0.01),
+        // Kepler-11 (Lissauer et al. 2011/2013): the low-density chain.
+        ("kepler_11", "b", 1.80, 0.02),
+        ("kepler_11", "c", 3.19, 0.02),
+        ("kepler_11", "d", 3.12, 0.02),
+        ("kepler_11", "e", 4.52, 0.02),
+        ("kepler_11", "f", 2.61, 0.02),
+        ("kepler_11", "g", 3.66, 0.02),
         // Kepler-16 b (Doyle et al. 2011): 0.7538 R_J.
         ("kepler_16", "Kepler-16 b", 8.449, 0.01),
         // Kepler-47 (Orosz et al. 2019).
@@ -2017,9 +2068,11 @@ fn preset_planet_radii_match_measured() {
         ("hd_80606", "HD 80606 b", 11.06, 0.03),
         // WASP-12b (Hebb et al. 2009, Collins et al. 2017): 1.79 R_J.
         ("wasp_12b", "WASP-12b", 20.07, 0.03),
+        // WASP-17b (Anderson et al. 2010): 1.99 R_J, the most inflated giant.
+        ("wasp_17b", "WASP-17b", 22.31, 0.03),
     ];
     assert!(
-        expected.len() >= 35,
+        expected.len() >= 45,
         "the table shrank to {} entries",
         expected.len()
     );
