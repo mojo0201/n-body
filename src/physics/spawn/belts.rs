@@ -18,7 +18,9 @@ pub(in crate::physics) const BELT_REF_MASS: f64 = 0.01;
 /// Tracers per `BELT_REF_MASS` of belt mass. Each tracer therefore stands
 /// for `BELT_REF_MASS / BELT_TRACER_SCALE` = 5×10⁻⁷ M⊕ of real debris, about a
 /// 100 km asteroid. The Solar System's main belt (≈5×10⁻⁴ M⊕) has roughly
-/// 200 asteroids that large, so a belt of that mass gets about that many.
+/// 200 asteroids that large, so a belt of that mass gets about that many —
+/// 400 by this scale, of which the preset's proportional split then grants it
+/// 87. That is why the preset pins its count instead (see `spawn_belts`).
 pub(in crate::physics) const BELT_TRACER_SCALE: f64 = 20_000.0;
 
 /// Smallest mass (M⊕) a single tracer may carry (a ~100 km asteroid). Total

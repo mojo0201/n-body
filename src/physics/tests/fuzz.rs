@@ -42,8 +42,8 @@ fn ak_fuzz_solar_conservation() {
         }
     }
 
-    // The Solar System preset now spawns 67P and Halley. Over 500 steps
-    // (~68 yr) either comet can cross its perihelion enough times to fall
+    // The Solar System preset spawns 67P, Halley and Encke. Over 500 steps
+    // (~68 yr) any comet can cross its perihelion enough times to fall
     // below COMET_DEAD_MASS and be culled by `comet_sublimate`. That is
     // physical, not a merge or escape, so the strict `b.len() == n0`
     // assertion is no longer valid. Comets are the only solar-preset bodies

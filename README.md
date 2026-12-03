@@ -202,6 +202,14 @@ every later draw.
 - The inner belt is carved by the planets that exist: gaps at the 3:1, 5:2 and
   2:1 resonances with the outermost giant, and a mass scaled by the compact
   chain that cleared it.
+- The belt body budget (`belt_budget`) is shared between parts in proportion to
+  their mass, which starves a low-mass inner belt: the Solar System's main belt
+  declared 0.8 % of the belt mass and got 87 of its 1000 tracers, while the
+  Kuiper belt took the rest. A preset can therefore pin a part's count with
+  `"tracers": n` (the Solar System asks for 300 main-belt tracers). A pin is a
+  *reallocation* — the count comes out of the same budget, so the system spawns
+  no extra bodies and costs no extra step time. Procedurally generated belts
+  never pin, so every seed keeps its exact layout.
 - A system carries a Poisson handful of evolved comets (mean 2.5, capped at 8).
 - The two populations *between* the belts and the planets are Centaurs (icy
   escaped KBOs, log-uniform 5–30 AU, e ≤ 0.7) and near-Earth objects (rocky,
@@ -222,7 +230,9 @@ every later draw.
   warning. `solar_system.json` gives all four giants their rings: Saturn's
   bright main rings at their real mass, and Jupiter's, Uranus' and Neptune's
   tenuous ones as faint dust bands (Neptune's five named rings as one, without
-  the transient Adams-ring arcs).
+  the transient Adams-ring arcs). The centaur Chariklo carries the only
+  non-giant ring in the library: its two narrow bands at 2.6 planet radii,
+  resolved into four particles.
 
 **Preset data**
 - A preset's `a_au` is the value that reproduces the observed period with the
@@ -252,6 +262,18 @@ every later draw.
   belt), or its Kepler velocities use the primary alone.
   `every_preset_json_on_disk_is_embedded` keeps `assets/presets/` and
   `PRESET_SOURCES` in step.
+- The Solar System's small bodies are the one place a preset can be wrong in a
+  way no table above sees: a TNO copied with `a_au` in kilometres still spawns,
+  still has a finite position, and its period is whatever its wrong `a` implies.
+  `solar_system_small_bodies_sit_where_they_belong` therefore pins each
+  population to its radial band (main belt, Centaurs 12–17 AU, TNOs > 30 AU, the
+  comets' `e > 0.8` and inner perihelion) and checks that the two Centaurs carry
+  `BodyOrigin::Centaur` — a tag nothing else in the library uses, so a typo
+  would silently produce two more planets. Their elements come from the JPL
+  Horizons API, their masses from Horizons' GM where one exists and from
+  `RAD × density` where it does not, so each radius lands on the measured
+  diameter (`preset_planet_masses_and_densities_stay_physical` is the net under
+  that).
 - The loader's warnings — a planet outside its host's stability limit, a belt
   with no host in a multiple system, an unphysical ring, an unknown host, an
   unknown `origin` (a typo'd `"centuar"` becomes a plain spawned planet, loudly)
@@ -317,7 +339,7 @@ body count while building it, so its cap holds for whatever the preset contains
 
 ```
 cargo run --release --bin nbody-rust       # the app
-cargo test --lib                           # 727 headless physics tests
+cargo test --lib                           # 731 headless physics tests
 cargo clippy --all-targets -- -D warnings  # what CI enforces
 scripts/ci.sh                              # the whole gate
 scripts/ci-slow.sh                         # the 14 ignored tests, ~23 min

@@ -72,9 +72,10 @@ capture_exit 2 ./target/release/headless --n 0
 # slow (which it isn't on fast machines).
 capture_exit 1 ./target/release/headless --n 100 --secs 1 --min-ratio 100000 --quiet
 capture_exit 0 ./target/release/headless --n 100 --secs 1 --min-ratio 0.001 --quiet
-# Solar is ~214 bodies and free-running throughput is nowhere near 100×
-# 480 steps/s. Use a loose threshold that only catches a real regression
-# (e.g. a hang or a 100× slowdown). The gate is: exit 0.
+# Solar carries the full preset (a thousand-plus belt tracers), and its
+# free-running throughput is nowhere near the 480 steps/s that 100x would
+# need. Use a loose threshold that only catches a real regression (a hang, or
+# a two-order-of-magnitude slowdown). The gate is: exit 0.
 capture_exit 0 ./target/release/headless --solar --secs 2 --min-ratio 0.001 --quiet
 ./target/release/headless --n 100 --secs 1 --json | jq -c . >/dev/null
 echo "  ok: --json produced valid JSON"

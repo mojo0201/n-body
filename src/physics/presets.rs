@@ -1152,7 +1152,8 @@ pub struct PlanetPreset {
     /// planet, not the star.
     #[serde(default)]
     pub moons: Vec<MoonPreset>,
-    /// A ring system, in planet radii. Only the Solar System's giants have one.
+    /// A ring system, in planet radii. In the shipped library only the four
+    /// giants and the centaur Chariklo have one.
     #[serde(default)]
     pub rings: Option<RingPreset>,
 }

@@ -466,8 +466,8 @@ impl App {
         let mut bodies = Bodies::with_capacity(64);
         physics::spawn_solar_system(&mut bodies);
         let mut sim = SimState::new();
-        // The default Solar preset contains 13 planets + ~200 belt bodies,
-        // not 9; keep `body_count` in sync with the spawn.
+        // The default Solar preset spawns well over a thousand bodies (belt
+        // tracers dominate), not 9; keep `body_count` in sync with the spawn.
         sim.body_count = bodies.len();
         let ui = UiState::new(sim.body_count, sim.seed);
         let shared = Arc::new(Shared::new(bodies, sim.paused, sim.speed));
