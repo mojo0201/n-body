@@ -733,9 +733,12 @@ pub struct OuterBeltPreset {
 }
 
 /// Preset-side description of one outer-belt population. `kind` is matched
-/// against a fixed string table in `BeltPreset::to_spec`; unknown kinds
-/// silently fall back to `cold_classical` so a typo doesn't abort the whole
-/// preset library load.
+/// against a fixed string table in `BeltPreset::to_spec`, and an unknown kind
+/// is a hard error rather than a fallback: the kind decides which physical
+/// population owns this mass share, so silently promoting a typo'd
+/// `resonant` to a cold classical belt would mislabel real mass.
+/// `parse_preset` runs `to_spec` at load time, so a typo in a shipped preset
+/// fails the first `load_presets()` instead of spawning the wrong population.
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PopulationPreset {
@@ -999,9 +1002,12 @@ impl BeltPreset {
                 .populations
                 .iter()
                 .map(|p| {
-                    // Unknown kinds fall back to cold classicals rather
-                    // than erroring: a typo in one population shouldn't
-                    // kill the entire preset library load.
+                    // An unknown kind is a hard error, deliberately: it
+                    // selects which physical population owns this mass
+                    // share, so a silent fallback would mislabel the belt
+                    // rather than merely mislabel a string. `parse_preset`
+                    // calls this at load time, so a typo in a shipped
+                    // preset fails the first `load_presets()`.
                     let kind = match p.kind.as_str() {
                         "cold_classical" => BodyOrigin::KuiperCold,
                         "hot_classical" => BodyOrigin::KuiperHot,
