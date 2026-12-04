@@ -16,6 +16,29 @@ pub struct View3 {
 
 pub const PITCH_LIMIT: f64 = std::f64::consts::FRAC_PI_2 - 0.01;
 
+/// Radians of turn per pixel of drag at the reference zoom: the view then
+/// behaves as a wheel of 200 px radius, whose rim keeps up with the cursor.
+const ROT_RAD_PER_PX: f64 = 0.005;
+/// Zoom (px/Gm) at which the drag rate is unscaled: about an inner-planet view.
+const ROT_REF_ZOOM: f64 = 1.0;
+/// Rate scales as `(ROT_REF_ZOOM / zoom)^ROT_TAPER`: the wheel you grab grows
+/// as you zoom in, so turns are fine deep in and quick far out.
+const ROT_TAPER: f64 = 0.2;
+/// Limits on that scale, so neither end of the 12-decade zoom range sticks.
+const ROT_SENS_MIN: f64 = 0.25;
+const ROT_SENS_MAX: f64 = 2.0;
+
+/// Rotation rate multiplier for a zoom in pixels per Gm. Falls back to 1.0 for
+/// a degenerate zoom (zero, negative or non-finite) rather than propagating it.
+pub fn rot_sensitivity(zoom: f64) -> f64 {
+    if !(zoom > 0.0) || !zoom.is_finite() {
+        return 1.0;
+    }
+    (ROT_REF_ZOOM / zoom)
+        .powf(ROT_TAPER)
+        .clamp(ROT_SENS_MIN, ROT_SENS_MAX)
+}
+
 impl View3 {
     pub fn new(cam: [f64; 3], yaw: f64, pitch: f64, zoom: f64) -> Self {
         Self {
@@ -117,11 +140,13 @@ impl View3 {
     }
 
     /// Turn the view: a horizontal drag spins it about z, a vertical drag
-    /// tilts it. Radians per pixel is fixed (0.005: a 600 px drag is about 170 degrees).
+    /// tilts it. The rate follows the zoom (`rot_sensitivity`): a 180 degree
+    /// turn takes roughly 310 px of drag on the widest views, 630 px at zoom
+    /// 1 and 2500 px when zoomed right into a tight pair of bodies.
     pub fn orbit_px(&mut self, dx: f64, dy: f64) {
-        const K: f64 = 0.005;
-        self.yaw += dx * K;
-        self.pitch = (self.pitch + dy * K).clamp(-PITCH_LIMIT, PITCH_LIMIT);
+        let k = ROT_RAD_PER_PX * rot_sensitivity(self.zoom);
+        self.yaw += dx * k;
+        self.pitch = (self.pitch + dy * k).clamp(-PITCH_LIMIT, PITCH_LIMIT);
     }
 
     pub fn reset_angles(&mut self) {
@@ -157,5 +182,66 @@ mod tests {
         for k in 0..3 {
             assert!((back[k] - w[k]).abs() < 1e-3, "{back:?} vs {w:?}");
         }
+    }
+
+    #[test]
+    fn rot_sensitivity_is_one_at_the_reference_zoom() {
+        assert_eq!(rot_sensitivity(ROT_REF_ZOOM), 1.0);
+    }
+
+    #[test]
+    fn rot_sensitivity_tapers_monotonically() {
+        // Sweep the whole zoom range a decade at a time: never increasing.
+        let mut prev = f64::INFINITY;
+        let mut z = 1e-7;
+        while z <= 1e5 {
+            let s = rot_sensitivity(z);
+            assert!(s <= prev, "rose at zoom {z:e}: {s} > {prev}");
+            assert!((ROT_SENS_MIN..=ROT_SENS_MAX).contains(&s), "{s} at {z:e}");
+            prev = s;
+            z *= 10.0;
+        }
+        // Both ends of the practical range saturate at the clamps.
+        assert_eq!(rot_sensitivity(1e-4), ROT_SENS_MAX);
+        assert_eq!(rot_sensitivity(1e5), ROT_SENS_MIN);
+        // Degenerate zooms fall back to unscaled instead of poisoning the angle.
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(rot_sensitivity(bad), 1.0, "zoom {bad}");
+        }
+    }
+
+    #[test]
+    fn deep_zoom_rotates_less_per_pixel() {
+        let drag = 200.0;
+        let mut wide = View3::new([0.0, 0.0, 0.0], 0.0, 0.0, 0.1);
+        let mut deep = View3::new([0.0, 0.0, 0.0], 0.0, 0.0, 1e5);
+        wide.orbit_px(drag, 0.0);
+        deep.orbit_px(drag, 0.0);
+        let ratio = wide.yaw / deep.yaw;
+        let want = rot_sensitivity(0.1) / rot_sensitivity(1e5);
+        assert!((ratio - want).abs() < 1e-12, "ratio {ratio} want {want}");
+        assert!(deep.yaw < wide.yaw);
+        // The untapped rate is still the documented 0.005 rad/px at zoom 1.
+        let mut mid = View3::new([0.0, 0.0, 0.0], 0.0, 0.0, ROT_REF_ZOOM);
+        mid.orbit_px(1.0, 0.0);
+        assert!((mid.yaw - ROT_RAD_PER_PX).abs() < 1e-15, "{}", mid.yaw);
+    }
+
+    #[test]
+    fn deep_zoom_still_reaches_a_half_turn() {
+        // The taper must not leave a dead zone: one long drag still turns right
+        // around at the deepest zoom the camera allows.
+        let mut v = View3::new([0.0, 0.0, 0.0], 0.0, 0.0, 1e5);
+        v.orbit_px(3000.0, 0.0);
+        assert!(v.yaw > std::f64::consts::PI, "yaw {}", v.yaw);
+    }
+
+    #[test]
+    fn orbit_px_still_clamps_pitch() {
+        let mut v = View3::new([0.0, 0.0, 0.0], 0.0, 0.0, 1e5);
+        v.orbit_px(0.0, 1e6);
+        assert_eq!(v.pitch, PITCH_LIMIT);
+        v.orbit_px(0.0, -2e6);
+        assert_eq!(v.pitch, -PITCH_LIMIT);
     }
 }

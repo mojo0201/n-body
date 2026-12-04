@@ -257,6 +257,7 @@ pub(super) fn help_window(ctx: &egui::Context, st: &mut UiState) {
                     (".", "advance one step"),
                     ("R", "new system (next seed)"),
                     ("drag", "pan the view"),
+                    ("right-drag", "turn the view (finer when zoomed in)"),
                     ("wheel, + / −", "zoom toward the cursor"),
                     ("W A S D, arrows", "pan"),
                     ("click", "select a body (click empty space to deselect)"),
