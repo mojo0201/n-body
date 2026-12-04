@@ -55,7 +55,7 @@ fn k_hw_formulas_match_published_values() {
 /// inner system (not just the binary barycentre). Both would produce
 /// false negatives if not excluded.
 #[test]
-#[ignore = "1 200 spawns of 60 bodies; ~40 s, and saturates the rayon pool. Run with -- --ignored"]
+#[ignore = "1 200 spawns of 60 bodies; ~50 s, and saturates the rayon pool. Run with -- --ignored"]
 fn k_binary_ic_respects_stability_limits() {
     let au = au_in_gm();
     let (mut stars, mut bins, mut n_s, mut n_p) = (0, 0, 0, 0);
@@ -171,8 +171,14 @@ fn k_binary_ic_respects_stability_limits() {
                 } else {
                     1
                 };
+                let o = 1 - h;
                 let c = (b.x[h], b.y[h], b.z[h], b.vx[h], b.vy[h], b.vz[h], b.m[h]);
+                let c_o = (b.x[o], b.y[o], b.z[o], b.vx[o], b.vy[o], b.vz[o], b.m[o]);
                 let lim = HW_MARGIN_S * bi.a_crit_au * au;
+                // The companion is a system of its own, with the same limit and
+                // the roles swapped: what the pair looks like from its side.
+                let lim_o =
+                    HW_MARGIN_S * hw_critical_s(bi.a_au, bi.ecc, b.m[h] / (b.m[0] + b.m[1])) * au;
                 for i in 2..b.len() {
                     if b.origin[i] != BodyOrigin::Spawned
                         || !matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet)
@@ -180,14 +186,22 @@ fn k_binary_ic_respects_stability_limits() {
                     {
                         continue;
                     }
-                    let a = osc_a3(&b, i, c);
+                    // A frame's bodies all stay inside its `a_hi < a/2`, so the
+                    // nearer star is the one the planet orbits.
+                    let (centre, lim_i) =
+                        if dist3(&b, i, body_ref3(&b, o)) < dist3(&b, i, body_ref3(&b, h)) {
+                            (c_o, lim_o)
+                        } else {
+                            (c, lim)
+                        };
+                    let a = osc_a3(&b, i, centre);
                     assert!(
-                        a > 0.0 && a <= lim * 1.001,
+                        a > 0.0 && a <= lim_i * 1.001,
                         "seed {} body {} a {} > {}",
                         seed,
                         i,
                         a / au,
-                        lim / au
+                        lim_i / au
                     );
                 }
             }
@@ -2201,7 +2215,7 @@ fn s_body_count_with_moons_never_exceeds_ceiling() {
 /// is a few percent of systems by design; this test guards that it exists and
 /// that its rate stays in a plausible band, using the full 3D separation.
 #[test]
-#[ignore = "500 spawns of 50 bodies; ~19 s, and saturates the rayon pool. Run with -- --ignored"]
+#[ignore = "500 spawns of 50 bodies; ~25 s, and saturates the rayon pool. Run with -- --ignored"]
 fn s_warm_jupiters_exist() {
     let mut n = 0;
     for seed in 0..500u128 {

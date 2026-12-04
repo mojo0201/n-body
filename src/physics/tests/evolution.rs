@@ -765,7 +765,7 @@ fn al_random_systems_keep_ages_on_the_ring() {
 /// Also: a solar system with a fast evolution rate must reach the WD
 /// stage within 3000 steps.
 #[test]
-#[ignore = "40x30-body + solar runs (27 000 advance calls); ~200 s. Run with -- --ignored"]
+#[ignore = "40x30-body + solar runs (27 000 advance calls); ~280 s. Run with -- --ignored"]
 fn smoke_evolution_runs_without_panic() {
     for seed in 0..40u128 {
         let mut b = Bodies::with_capacity(0);
@@ -841,7 +841,7 @@ fn evolve_sun_to_wd_expands_planet_orbit() {
 /// past the model's valid range and the resulting temperature would
 /// be unphysical.
 #[test]
-#[ignore = "500 spawns, each a full early-evolution integration; ~18 s, and saturates the rayon pool. Run with -- --ignored"]
+#[ignore = "500 spawns, each a full early-evolution integration; ~25 s, and saturates the rayon pool. Run with -- --ignored"]
 fn al_spawned_ages_within_universe_age() {
     for seed in 0..500u128 {
         let mut b = Bodies::with_capacity(30);

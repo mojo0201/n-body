@@ -37,6 +37,12 @@ and are never carried by `copy_from`.
 - Exact O(n²) pair sums below `BH_THRESHOLD` (600); Barnes-Hut octree above (θ = 0.5). Serial below `PAR_DIRECT_MIN` (150).
 - A body on rung `r` advances by `DT / 2^r`. `dtl[i]` is the largest safe step for body `i`; keep every `dtl`/`dt_limit` path finite-safe.
 
+## Multiples
+
+- Every component of a multiple is its own system: in an S-type pair each star gets its own `spawn_ms_frame` inside its own Holman-Wiegert zone (the budget is split by mass, and the host keeps at least half), and every outer star of a hierarchy carries a debris ring of its own, bounded by its Hill radius. A frame's bodies must stay inside `a_hi < a/2` of their star — that is what makes "nearest star" a correct attribution for belt bodies, orbit lines and the spawn tests.
+- `spawn_ms_frame` and `spawn_belt_body` take a **2D** centre `(x, y, vx, vy, m)`. Anything placed about a star on a tilted orbit (the tertiary of a hierarchy) must use the 3D helpers (`push_circular_about`, `kepler_state_incl`) instead; the 2D form drops z and would leave the bodies in the reference plane while their star is hundreds of AU above it.
+- Extra systems, rings and belts draw from a private stream keyed on the pair or the star (`XorShift::new(tilt_key(&[...]) ^ salt)`); they must never take a draw from the main spawn stream.
+
 ## Parent cache
 
 - `parent_cache` maps each body to its host/moon parent. Set `parent_cache_valid = false` after any edit, spawn, or evolution event that changes relationships; it is rebuilt by `advance_begin` at most every 100 steps or via `refresh_parent_cache`.
@@ -49,6 +55,6 @@ and are never carried by `copy_from`.
 
 ## Tests
 
-- One module per area under `src/physics/tests/` (744 tests; 14 `#[ignore]`d and slow).
+- One module per area under `src/physics/tests/` (746 tests; 14 `#[ignore]`d and slow).
 - The physical/accelerated switch is process-global: flip it in a test only through the `SimMode` guard (`src/physics/tests/shared.rs`), which serialises and restores it on drop.
 - Add regression tests next to the code they pin (forces, orbits, spawn, presets, save); the fuzz smoke test is the canonical place for broad no-panic checks.

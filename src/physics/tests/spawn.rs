@@ -63,7 +63,7 @@ fn g_ic_random_architecture_sane() {
 /// one of the three `sample_primary` branches (stellar / BD draw) or the
 /// `remnant_of` conversion has stopped firing.
 #[test]
-#[ignore = "1 500 draws, each a full early-evolution integration; ~42 s, and saturates the rayon pool. Run with -- --ignored"]
+#[ignore = "1 500 draws, each a full early-evolution integration; ~58 s, and saturates the rayon pool. Run with -- --ignored"]
 fn g_ic_primary_diversity() {
     let mut seen = [false; 5];
     for seed in 0..1500u128 {
@@ -250,7 +250,7 @@ fn g_ic_primary_mix_realistic() {
 /// degenerating to a uniform draw. A median outside [0.2, 0.6] points to a
 /// wrong endpoint or exponent.
 #[test]
-#[ignore = "1 000 spawns, each a full early-evolution integration; ~28 s, and saturates the rayon pool. Run with -- --ignored"]
+#[ignore = "1 000 spawns, each a full early-evolution integration; ~33 s, and saturates the rayon pool. Run with -- --ignored"]
 fn g_ic_imf_median_mass() {
     let mut ms: Vec<f64> = Vec::new();
     for seed in 0..1000u128 {
@@ -275,7 +275,7 @@ fn g_ic_imf_median_mass() {
 /// Jupiters — too few to tell a 1 % rate from zero. 4000 doubles the host
 /// count for about a minute more.
 #[test]
-#[ignore = "4 000 draws, each a full early-evolution integration; ~140 s. Run with -- --ignored"]
+#[ignore = "4 000 draws, each a full early-evolution integration; ~174 s. Run with -- --ignored"]
 fn g_ic_hot_jupiter_rate() {
     let au = au_in_gm();
     let (mut hosts, mut hj) = (0u32, 0u32);
@@ -1186,7 +1186,7 @@ fn spawn_packed_giants_are_young_only() {
 /// safe bound given ~46 % of FGK stars are binary and the triple/quad
 /// probabilities stack on top.
 #[test]
-#[ignore = "4 000 draws, each a full early-evolution integration; ~136 s. Run with -- --ignored"]
+#[ignore = "4 000 draws, each a full early-evolution integration; ~170 s. Run with -- --ignored"]
 fn spawn_triples_and_quadruples_exist() {
     let (mut hosts, mut triples, mut quads) = (0u32, 0u32, 0u32);
     for seed in 0..4000u128 {
@@ -1220,7 +1220,7 @@ fn spawn_triples_and_quadruples_exist() {
 /// the Mardling–Aarseth stability check with a healthy safety margin;
 /// a failure means `plan_outer_star` is producing unstable hierarchies.
 #[test]
-#[ignore = "3 000 draws, each a full early-evolution integration; ~90 s. Run with -- --ignored"]
+#[ignore = "3 000 draws, each a full early-evolution integration; ~107 s. Run with -- --ignored"]
 fn hierarchical_stars_respect_stability_limit() {
     for seed in 0..3000u128 {
         let mut b = Bodies::with_capacity(20);
@@ -1246,9 +1246,123 @@ fn hierarchical_stars_respect_stability_limit() {
     }
 }
 
-/// An interstellar object spawns at 0.9 × CULL_DIST, inbound, unbound, and
-/// logs an "entered" event. All three properties must hold together; a
-/// failure means `setup_inbound`'s geometry or the log call is broken.
+/// Every component of a wide pair keeps its own disc, so both stars must carry
+/// bodies of their own: the companion's planets and debris sit inside its own
+/// stability zone instead of the S-type host's. A failure means the pair
+/// collapsed back to one system with a bare companion.
+///
+/// Attribution is by nearest star, which is unambiguous inside a pair: a
+/// frame's bodies all stay within its `a_hi < a/2` (see `hw_critical_s`), so no
+/// body is ever nearer the other star. Every spawned planet is checked against
+/// the zone of the star it belongs to — the companion is as constrained by the
+/// pair as the host is.
+#[test]
+fn spawn_wide_binaries_populate_both_stars() {
+    let (mut wide, mut wide_populated) = (0usize, 0usize);
+    let mut close_populated = (0usize, 0usize);
+    let mut companion_planets = 0usize;
+    for seed in 0..300u128 {
+        let mut b = Bodies::with_capacity(60);
+        let info = spawn_system_opts(&mut b, 60, seed, 0.0);
+        let Some(bi) = info.binary else { continue };
+        if bi.arch == BinaryArch::PType {
+            continue; // planets orbit the pair's barycentre, not one star
+        }
+        let host = if bi.arch == BinaryArch::STypePrimary {
+            0
+        } else {
+            1
+        };
+        let other = 1 - host;
+        let (ref_host, ref_other) = (body_ref3(&b, host), body_ref3(&b, other));
+        // The zone the pair leaves the companion, the mirror image of `s_ok`.
+        let a_hi_other =
+            HW_MARGIN_S * hw_critical_s(bi.a_au, bi.ecc, b.m[host] / (b.m[0] + b.m[1]));
+        let mut around_other = 0usize;
+        for i in 0..b.len() {
+            // The two stars, a tertiary, a brown-dwarf companion and every
+            // other star are components of the multiple, not bodies of a frame.
+            if i == host || i == other || is_host_kind(b.kind[i]) {
+                continue;
+            }
+            let d_other = dist3(&b, i, ref_other);
+            if d_other >= dist3(&b, i, ref_host) {
+                continue;
+            }
+            around_other += 1;
+            if b.origin[i] != BodyOrigin::Spawned
+                || !matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet)
+                || is_moon(&b, i)
+            {
+                continue;
+            }
+            companion_planets += 1;
+            assert!(
+                orbit_info(&b, i, other).bound,
+                "seed {seed}: companion planet {i} unbound from star {other}"
+            );
+            let a = osc_a3(&b, i, ref_other) / au_in_gm();
+            assert!(
+                a > 0.0 && a <= a_hi_other * 1.001,
+                "seed {seed}: companion planet {i} at {a:.2} AU outside its {a_hi_other:.2} AU zone"
+            );
+        }
+        if bi.a_au >= 20.0 {
+            wide += 1;
+            wide_populated += (around_other > 0) as usize;
+        } else if bi.a_au <= 5.0 {
+            close_populated.0 += 1;
+            close_populated.1 += (around_other > 0) as usize;
+        }
+    }
+    eprintln!(
+        "wide pairs {wide}: {wide_populated} have bodies on both stars \
+         ({companion_planets} companion planets, all bound and inside their zone); \
+         close pairs {}: {} populated (suppressed by `occ_scale`)",
+        close_populated.0, close_populated.1
+    );
+    assert!(wide >= 20, "only {wide} wide pairs in 300 seeds");
+    assert!(
+        wide_populated * 10 >= wide * 9,
+        "second star had no bodies in {}/{wide} wide pairs",
+        wide - wide_populated
+    );
+}
+
+/// A tertiary or quaternary star is a component of the multiple too, so it gets
+/// a debris ring of its own — before this it was a bare star hundreds of AU
+/// out. The ring must also stay inside the star's Hill sphere, or it would be
+/// picked up by the inner system rather than orbiting its own star.
+#[test]
+fn spawn_hierarchy_outer_stars_get_a_ring() {
+    let (mut outers, mut ringed) = (0usize, 0usize);
+    for seed in 0..600u128 {
+        let mut b = Bodies::with_capacity(60);
+        let _ = spawn_system_opts(&mut b, 60, seed, 0.0);
+        let stars: Vec<usize> = (0..b.len()).filter(|&i| is_host_kind(b.kind[i])).collect();
+        for &s in stars.iter().skip(2) {
+            outers += 1;
+            let ref_s = body_ref3(&b, s);
+            let n = (0..b.len())
+                .filter(|&i| !is_host_kind(b.kind[i]))
+                .filter(|&i| {
+                    // In the ring window, and nearer this star than any other.
+                    dist3(&b, i, ref_s) / au_in_gm() <= 56.5
+                        && stars.iter().all(|&k| {
+                            k == s || dist3(&b, i, ref_s) <= dist3(&b, i, body_ref3(&b, k))
+                        })
+                })
+                .count();
+            ringed += (n >= 2) as usize;
+        }
+    }
+    eprintln!("outer stars {outers}, with a ring of their own {ringed}");
+    assert!(outers >= 10, "only {outers} outer stars in 600 seeds");
+    assert!(
+        ringed * 10 >= outers * 9,
+        "outer star rings: {ringed}/{outers}"
+    );
+}
 #[test]
 fn spawn_interstellar_object_is_inbound_and_logged() {
     let mut b = Bodies::with_capacity(2);
@@ -2280,5 +2394,9 @@ fn census_matches_literature() {
         "circumbinary share {p_type}/{} ",
         binaries
     );
-    assert!((0.35..=0.70).contains(&f(n_belt)), "belt fraction");
+    // The `debris_belt_occurrence_fraction` model is the ceiling here (~0.78
+    // of old stars, ~0.90 of young ones); the rest is systems whose stable
+    // window is too narrow for any belt even after `fit_truncated_belt`, plus
+    // the occurrence misses themselves. Measured 0.63.
+    assert!((0.35..=0.80).contains(&f(n_belt)), "belt fraction");
 }

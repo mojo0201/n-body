@@ -153,6 +153,16 @@ every later draw.
   boosted 10^(2[Fe/H]) for metal-rich hosts; and a planetesimal belt survives
   around ~80 % of old stars and ~90 % of young ones. Chains space neighbours by
   a 1.4–2.2 period ratio, floored at 8 mutual Hill radii.
+- Every component of a multiple is its own system. In an S-type pair each star
+  gets its own planetary system and belt inside its own Holman–Wiegert zone,
+  with the body budget split by mass (the host keeps at least half), so a wide
+  pair shows two populated systems rather than one star with planets and a bare
+  companion. A tertiary or quaternary star of a hierarchy carries a cold debris
+  ring of its own, bounded by its Hill radius. All of it draws from private
+  streams seeded from the pair or the star, so no seed is renumbered. In the
+  200-seed census every star of a multiple carries bodies in 70 % of them, and
+  a pair that once held 1.74 planets/system now holds 2.02.
+  `spawn_census` reports the fraction of multiples where every star has bodies.
 
 **Inclinations**
 - Every orbit is 3D. Each planetary system draws its own flatness (Rayleigh
@@ -382,10 +392,10 @@ body count while building it, so its cap holds for whatever the preset contains
 
 ```
 cargo run --release --bin nbody-rust       # the app
-cargo test --lib                           # 744 headless physics tests
+cargo test --lib                           # 746 headless physics tests
 cargo clippy --all-targets -- -D warnings  # what CI enforces
 scripts/ci.sh                              # the whole gate
-scripts/ci-slow.sh                         # the 14 ignored tests, ~23 min
+scripts/ci-slow.sh                         # the 14 ignored tests, ~27 min
 ```
 
 - The tests live in `src/physics/tests/`, one module per area: forces and the

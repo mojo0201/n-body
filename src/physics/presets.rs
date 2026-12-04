@@ -221,7 +221,41 @@ pub(super) fn belt_spec_for(
     }
 
     sculpt_belt_with_planets(&mut spec, &arch, snow_line_au, planets, rng);
+    fit_truncated_belt(&mut spec, &window);
     spec
+}
+
+/// A stable window narrow enough to reject every archetype's preferred radius —
+/// a companion's S-type zone, a circumbinary disk — still has its debris.
+/// Rather than leaving the star with no belt at all, place a cold belt in what
+/// window is left, reusing the mass the archetype already scaled so a belt-poor
+/// architecture stays belt-poor.
+///
+/// A single star is untouched: its window has no upper edge, so every
+/// archetype's preferred annulus fits and this never runs.
+fn fit_truncated_belt(spec: &mut BeltSpec, win: &RadialWindow) {
+    if spec.inner.is_some() || spec.outer.is_some() {
+        return;
+    }
+    // Outside the snow line (that is what a debris belt is made of), inside the
+    // stability limit. 40 snow lines is the outer edge `classical_kuiper_belt`
+    // uses, and it keeps a window with no upper edge from yielding an infinite
+    // semi-major axis.
+    let lo = win.snow_line_au.max(win.lo_au);
+    let hi = win.hi_au.min(win.snow_line_au * 40.0);
+    if !(hi > 1.2 * lo) {
+        return;
+    }
+    let mass = if spec.outer_mass > 0.0 {
+        spec.outer_mass
+    } else {
+        spec.total_mass * 0.1
+    };
+    if !(mass > 0.0) {
+        return;
+    }
+    spec.outer = single_cold_belt(lo, hi, 0.08, MASS_KUIPER_MIN, MASS_KUIPER_MAX);
+    spec.outer_mass = mass;
 }
 
 /// Carve the inner belt with the planets that actually exist.

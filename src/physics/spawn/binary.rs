@@ -284,12 +284,16 @@ pub(in crate::physics) fn plan_outer_star(
 /// Add the planned outer star on its orbit about the centre of mass of every
 /// body already in `b`. The inner system is translated as a rigid unit about
 /// the new common COM, so its internal relative orbits are unchanged.
+///
+/// Returns the new star's index and the unit normal of its orbit about the
+/// inner system, so the caller can put that star's own debris ring in the
+/// plane the star orbits in.
 pub(in crate::physics) fn place_outer_star(
     b: &mut Bodies,
     s: &OuterStar,
     age_gyr: f64,
     rng: &mut XorShift,
-) {
+) -> (usize, [f64; 3]) {
     let au = au_in_gm();
     let n0 = b.len();
     let m_in: f64 = b.m[..n0].iter().sum();
@@ -362,10 +366,112 @@ pub(in crate::physics) fn place_outer_star(
     );
     b.age_gyr[star] = age_gyr;
     b.set_mass(star, s.m);
+
+    // Normal of the star's orbit about the inner system (r × v of the relative
+    // state), the plane its own disc is drawn in.
+    let h = [
+        ry * rvz - rz * rvy,
+        rz * rvx - rx * rvz,
+        rx * rvy - ry * rvx,
+    ];
+    let hm = (h[0] * h[0] + h[1] * h[1] + h[2] * h[2]).sqrt();
+    let normal = if hm > 0.0 {
+        [h[0] / hm, h[1] / hm, h[2] / hm]
+    } else {
+        [0.0, 0.0, 1.0]
+    };
+    (star, normal)
+}
+
+/// A cold debris ring about an outer star of a hierarchy, `budget` bodies —
+/// Kuiper-like, at 5–56 AU where the star's Hill radius allows it.
+///
+/// Every other component of a multiple keeps its own proto-planetary material,
+/// so the tertiary and quaternary stars get a ring of their own instead of
+/// being point masses with nothing around them.
+///
+/// `spawn_belt_body` cannot place this: it assumes a centre in the reference
+/// plane, and an outer star's orbit is tilted (`place_outer_star` spans z with
+/// `kepler_state_incl`). `push_circular_about` takes the full 3D state instead,
+/// and `normal` — the star's own orbital plane — orients the ring. The orbits
+/// are circular: a tracer ring this far out barely needs eccentricity, and an
+/// eccentric version would have to keep each apoapsis clear of the inner
+/// system, which the ring has no `a_hi` to bound.
+pub(in crate::physics) fn spawn_outer_star_debris(
+    b: &mut Bodies,
+    star: usize,
+    normal: [f64; 3],
+    budget: usize,
+    rng: &mut XorShift,
+) {
+    if budget == 0 || b.dead[star] {
+        return;
+    }
+    // Hill radius about everything inside the star's orbit. The star is placed
+    // before anything outside it, so this is exactly the mass interior to its
+    // orbit; a ring wider than the Hill sphere would be picked up by the inner
+    // system instead of orbiting its own star.
+    let (mut m_in, mut cx, mut cy, mut cz) = (0.0, 0.0, 0.0, 0.0);
+    for i in 0..b.len() {
+        if i == star || b.dead[i] {
+            continue;
+        }
+        let mi = b.m[i];
+        m_in += mi;
+        cx += mi * b.x[i];
+        cy += mi * b.y[i];
+        cz += mi * b.z[i];
+    }
+    let r_hill = if m_in > 0.0 {
+        let d = (b.x[star] - cx / m_in)
+            .hypot(b.y[star] - cy / m_in)
+            .hypot(b.z[star] - cz / m_in);
+        d * (b.m[star] / (3.0 * m_in)).cbrt()
+    } else {
+        0.0
+    };
+    // A tight hierarchy gets a closer ring rather than one reaching the inner
+    // system; half the Hill radius still leaves every orbit comfortably bound.
+    let a_lo_au = 5.0f64.min(0.15 * r_hill);
+    let a_hi_au = 56.0f64.min(0.5 * r_hill);
+    if !(a_hi_au > a_lo_au) {
+        return;
+    }
+    let au = au_in_gm();
+    // The star's own snow line sets what the ring is made of.
+    let snow_line_au = (2.7 * luminosity_of(b, star).max(1e-6).sqrt()).max(1.0);
+    for _ in 0..budget {
+        let a_au = a_lo_au + (a_hi_au - a_lo_au) * rng.next_f64();
+        let m = sample_mass_power_law(rng, 1e-6, 1e-4, 1.8);
+        let phi = rng.next_f64() * std::f64::consts::TAU;
+        // A cold belt: the population's own 2° inclination spread (see
+        // `population_sigma_deg`) about the star's orbital plane.
+        let key = tilt_key(&[a_au, phi, b.m[star]]);
+        let tilt = tilt_rayleigh(key, 2.0);
+        let i = push_circular_about(
+            b,
+            star,
+            normal,
+            tilt,
+            a_au * au,
+            phi,
+            m,
+            classify_small_body(m),
+        );
+        b.origin[i] = BodyOrigin::KuiperCold;
+        b.class[i] = class_for(BodyOrigin::KuiperCold, a_au, snow_line_au);
+        b.bulk_density[i] = draw_density(rng, b.class[i]);
+        b.r[i] = b.radius_now(i);
+    }
 }
 
 /// Choose S-type or P-type, then build the planetary system inside the
 /// Holman-Wiegert stability limits.
+///
+/// A wide S-type pair hosts **two** systems: each component keeps its own
+/// protoplanetary disc, so the companion gets planets and debris of its own
+/// inside its own stability zone. Close pairs keep one (the material there is
+/// circumbinary, which is what the P-type branch models).
 pub(in crate::physics) fn spawn_binary_planets(
     b: &mut Bodies,
     prim: usize,
@@ -474,6 +580,58 @@ pub(in crate::physics) fn spawn_binary_planets(
             m_star: b.m[host],
             age_gyr: b.age_gyr[host],
         };
-        spawn_ms_frame(b, &fr, remaining, rng);
+
+        // ---- The other star's own system ----
+        // Each component of an S-type pair keeps its own disc, so the companion
+        // is a system in its own right, inside its own stability zone — the
+        // pair as seen from its side. A zone too small to hold a compact chain
+        // gets none: that is the regime where the material really is
+        // circumbinary, which the P-type branch models. Everything here draws
+        // from a private stream keyed on the pair, so the host's stream — and
+        // every system seeded after this one — is untouched.
+        let mut comp_rng =
+            XorShift::new(tilt_key(&[bi.a_au, bi.ecc, b.m[other]]) as u128 ^ 0x5345_434F_4E44);
+        let p0_other = compact_period_p0(&mut comp_rng);
+        // Same limit as the host's, with the roles swapped: what the pair looks
+        // like from the companion.
+        let a_hi_2 =
+            (HW_MARGIN_S * hw_critical_s(bi.a_au, bi.ecc, b.m[host] / mt)).min(a_outer_limit_au);
+        let r_other_au = (b.r[other] / au).max(1e-5);
+        let inner_2 = inner_edge_au(p0_other, b.m[other], r_other_au);
+        // Its share of the pair's mass, capped at half so the host keeps the
+        // larger half of the budget at any body count.
+        let comp_share = ((remaining as f64) * b.m[other] / mt) as usize;
+        let comp_budget = comp_share.min(remaining / 2);
+        // Same room rule as the host's `s_ok`: a compact system needs three
+        // inner edges inside its zone. Eccentric pairs shrink both zones
+        // (`hw_critical_s` folds in `e`), which is correct — a 0.2 AU zone
+        // still holds an M dwarf's whole chain.
+        let comp_ok = a_hi_2 >= 3.0 * inner_2 && comp_budget >= BIN_MIN_BODIES;
+
+        spawn_ms_frame(
+            b,
+            &fr,
+            remaining - if comp_ok { comp_budget } else { 0 },
+            rng,
+        );
+        if comp_ok {
+            let fr2 = Frame {
+                centre: (b.x[other], b.y[other], b.vx[other], b.vy[other], b.m[other]),
+                m_class_sun: b.m[other] / M_SUN_ME,
+                // Symmetric to the host's frame: each star's own light, plus
+                // half of the other's for the outer-HZ estimate.
+                lum: (luminosity_of(b, other) + 0.5 * luminosity_of(b, host)).max(1e-6),
+                inner_au: inner_2,
+                a_lo_au: inner_2,
+                a_hi_au: a_hi_2,
+                hj_floor_au: (2.5 * r_other_au).max(0.005),
+                // The pair suppresses planet formation for both components
+                // equally, so the companion inherits the host's factor.
+                occ_scale: BIN_OCC_S * (bi.a_au / 200.0).clamp(0.1, 1.0),
+                m_star: b.m[other],
+                age_gyr: b.age_gyr[other],
+            };
+            spawn_ms_frame(b, &fr2, comp_budget, &mut comp_rng);
+        }
     }
 }

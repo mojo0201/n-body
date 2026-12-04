@@ -12,10 +12,12 @@
 # carry the preset's belts, comets and rings, and the dev profile is already
 # opt-level 2, so a release build does not make them cheaper.
 #
-# Total ~1381 s (~23 min) for all fourteen, measured end to end on a 12-core
+# Total ~1600 s (~27 min) for all fourteen, measured end to end on a 12-core
 # box with --test-threads=1; the per-test values in the table below are
-# single-test runs, so they sum to ~1388 s, the difference being process
-# startup and teardown.
+# single-test runs, so they sum to ~1598 s, the difference being process
+# startup and teardown. The spawn tests grew by ~200 s in total when each star
+# of an S-type pair got its own system: the early-evolution sandbox then holds
+# two planetary systems instead of one.
 #
 # Each test now runs in its own process and is timed, so a regression shows up
 # as a row in the table ("this one doubled") rather than as a 23-minute run
@@ -38,18 +40,18 @@ cd "$(dirname "$0")/.."
 
 # name:recorded-seconds, in the order the old header listed them.
 TESTS=(
-    "physics::tests::spawn::g_ic_primary_diversity:42"
-    "physics::tests::spawn::g_ic_hot_jupiter_rate:140"
-    "physics::tests::spawn::hierarchical_stars_respect_stability_limit:90"
-    "physics::tests::spawn::spawn_triples_and_quadruples_exist:136"
-    "physics::tests::spawn::g_ic_imf_median_mass:28"
+    "physics::tests::spawn::g_ic_primary_diversity:58"
+    "physics::tests::spawn::g_ic_hot_jupiter_rate:174"
+    "physics::tests::spawn::hierarchical_stars_respect_stability_limit:107"
+    "physics::tests::spawn::spawn_triples_and_quadruples_exist:170"
+    "physics::tests::spawn::g_ic_imf_median_mass:33"
     "physics::tests::presets::moon_stays_bound_and_parented:544"
     "physics::tests::presets::every_preset_spawns_and_runs:40"
-    "physics::tests::evolution::smoke_evolution_runs_without_panic:200"
-    "physics::tests::evolution::al_spawned_ages_within_universe_age:18"
-    "physics::tests::orbits::k_binary_ic_respects_stability_limits:40"
+    "physics::tests::evolution::smoke_evolution_runs_without_panic:282"
+    "physics::tests::evolution::al_spawned_ages_within_universe_age:25"
+    "physics::tests::orbits::k_binary_ic_respects_stability_limits:50"
     "physics::tests::orbits::q_energy_drift_small_on_solar:30"
-    "physics::tests::orbits::s_warm_jupiters_exist:19"
+    "physics::tests::orbits::s_warm_jupiters_exist:25"
     "physics::tests::kepler::ai_solar_energy_drift_tight:30"
     "physics::tests::fuzz::ak_fuzz_solar_conservation:30"
 )

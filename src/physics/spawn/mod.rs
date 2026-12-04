@@ -1135,13 +1135,31 @@ pub(in crate::physics) fn spawn_system_opts(
     let a_outer_limit_au = outer_stars
         .first()
         .map_or(f64::INFINITY, |s| s.a_au * (1.0 - s.ecc) / 3.5);
+    // A debris ring for each outer star: every component of a multiple keeps
+    // its own proto-planetary material, so a tertiary is not a bare point mass.
+    // Reserved here, before the inner architecture spends the budget, and taken
+    // from the spare above `MAX_PLANETS` so the primary's system keeps every
+    // planet slot it would have had.
+    let ring_budget = if outer_stars.is_empty() {
+        0
+    } else {
+        let per = (remaining.saturating_sub(MAX_PLANETS) / (10 * outer_stars.len())).min(40);
+        if per >= 2 { per } else { 0 }
+    };
+    remaining -= ring_budget * outer_stars.len();
     match binary.as_mut() {
         Some(bi) => spawn_binary_planets(b, prim, bi, remaining, a_outer_limit_au, &mut rng),
         None => spawn_architecture(b, prim, remaining, &mut rng),
     }
     let prim_age_now = b.age_gyr[prim];
     for s in &outer_stars {
-        place_outer_star(b, s, prim_age_now, &mut rng);
+        let (star, normal) = place_outer_star(b, s, prim_age_now, &mut rng);
+        if ring_budget > 0 {
+            // The ring's own stream, seeded from the star it belongs to: the
+            // main spawn stream is untouched, so no later system is renumbered.
+            let mut ring_rng = XorShift::new(tilt_key(&[s.a_au, s.ecc, s.m]) as u128 ^ 0x5249_4E47);
+            spawn_outer_star_debris(b, star, normal, ring_budget, &mut ring_rng);
+        }
     }
 
     // ---- Scattered small bodies (Centaurs, near-Earth objects) ----

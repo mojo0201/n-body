@@ -87,6 +87,8 @@ struct Census {
     belt_bodies: usize,
     n_comets: usize,
     n_bodies: Vec<usize>,
+    n_multi: usize,
+    n_multi_populated: usize,
 }
 
 impl Census {
@@ -181,6 +183,33 @@ impl Census {
         if (1..b.len()).any(|i| b.origin[i].is_belt()) {
             self.n_belt_systems += 1;
         }
+        // Every component of a multiple keeps its own disc, so each star should
+        // have bodies of its own. Attribution by nearest star, which is
+        // unambiguous inside a system (a frame's bodies stay within its
+        // stability zone, well inside the halfway point between the stars).
+        let hosts: Vec<usize> = (0..b.len()).filter(|&i| is_host_kind(b.kind[i])).collect();
+        if hosts.len() > 1 {
+            self.n_multi += 1;
+            let mut count = vec![0usize; hosts.len()];
+            for i in 0..b.len() {
+                if is_host_kind(b.kind[i]) {
+                    continue;
+                }
+                let mut nearest = 0usize;
+                let mut best = f64::INFINITY;
+                for (k, &h) in hosts.iter().enumerate() {
+                    let d = (b.x[i] - b.x[h]).powi(2)
+                        + (b.y[i] - b.y[h]).powi(2)
+                        + (b.z[i] - b.z[h]).powi(2);
+                    if d < best {
+                        best = d;
+                        nearest = k;
+                    }
+                }
+                count[nearest] += 1;
+            }
+            self.n_multi_populated += count.iter().all(|&c| c > 0) as usize;
+        }
     }
 }
 
@@ -247,6 +276,12 @@ fn main() {
         pct(c.n_bin, n),
         c.n_s,
         c.n_p
+    );
+    println!(
+        "multiple  every star carries bodies in {:.0}% of them ({}/{})   (each component keeps its own disc)",
+        pct(c.n_multi_populated, c.n_multi),
+        c.n_multi_populated,
+        c.n_multi
     );
     println!(
         "planets   {:.2}/system  hosts with >=1: {:.1}%   terrestrial {:.2}  neptune {:.2}  giant {:.2}",
