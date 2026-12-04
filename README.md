@@ -53,7 +53,7 @@ src/physics/
                        (architecture, moons), belts.rs, binary.rs, cluster.rs
   presets.rs, save.rs  real systems (JSON in assets/presets) and save files
   tests/               headless unit tests, one module per area
-examples/              ~44 ad-hoc diagnostics (check_moon, crash_scan, ...)
+examples/              ~45 ad-hoc diagnostics (check_moon, crash_scan, ...)
 scripts/ci.sh, sweep.sh  the CI gate and the throughput sweep
 ```
 
@@ -412,7 +412,7 @@ scripts/ci-slow.sh                         # the 14 ignored tests, ~23 min
   touching the spawner, the early-evolution integrator, or the moon code.
 - `src/bin/headless.rs` is the throughput/energy harness (`--json`, `--quiet`);
   `scripts/sweep.sh` wraps it over n × seeds.
-- `examples/` holds ~44 throwaway diagnostics (`check_moon`, `crash_scan`,
+- `examples/` holds ~45 throwaway diagnostics (`check_moon`, `crash_scan`,
   `stability_sweep`, `check_save_roundtrip`, ...). They are not shipped, but CI
   compiles them because they are the first thing to rot.
 - `.cargo/config.toml` builds with `-C target-cpu=native`, so a binary is tied to

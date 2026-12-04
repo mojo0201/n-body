@@ -13,7 +13,7 @@ Build and run:
 
 - `cargo run --release --bin nbody-rust` — the app (only path that exercises the renderer).
 - `cargo build --release --bin headless` — throughput/energy harness (`--json`, `--quiet`, `--solar`, `--min-ratio`).
-- `cargo build --examples` — the ~44 diagnostic examples. They are the first thing to rot when a signature changes and must always compile.
+- `cargo build --examples` — the ~45 diagnostic examples. They are the first thing to rot when a signature changes and must always compile.
 
 Test:
 
