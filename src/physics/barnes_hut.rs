@@ -101,7 +101,15 @@ impl Tree {
         let cz = (zmin + zmax) * 0.5;
         let size = (xmax - xmin).max(ymax - ymin).max(zmax - zmin).max(1.0) * 0.5 + 1.0;
         let mut idx: Vec<u32> = (0..n as u32).collect();
-        let nodes = build_subtree(b, &mut idx, cx, cy, cz, size, 0);
+        // Flat arena: the root is index 0 and every internal node's children
+        // are appended in octant order immediately after it (depth first). One
+        // allocation per build (a binary-octree over n bodies has at most
+        // 2n - 1 nodes; a chain of single-child cells grows it, which `Vec`
+        // handles), no per-octant `Vec`, and no index-fixup pass — a child's
+        // slot is reserved before it is filled, so its index is known up front.
+        let mut nodes: Vec<Node> = Vec::with_capacity(2 * n - 1);
+        nodes.push(Node::empty());
+        fill_subtree(b, &mut idx, cx, cy, cz, size, 0, &mut nodes);
         Tree { nodes }
     }
 
@@ -221,72 +229,80 @@ impl Tree {
     }
 }
 
-/// Recursively build one subtree. Child indices are initially local to the
-/// returned vector; the caller fixes them up when concatenating.
+/// Fill `nodes[slot]` with the subtree over `indices`, appending descendants to
+/// the arena. The slot itself is reserved by the caller before this runs, so a
+/// parent can store its children's indices without a fix-up pass.
 ///
-/// Moments are computed bottom-up from the child roots, so each body
-/// contributes to the reduction only once per level it passes through.
-pub(super) fn build_subtree(
+/// Moments are aggregated bottom-up from the child roots in octant order — the
+/// same reduction order the previous per-octant `Vec<Node>` build used — so the
+/// resulting `com_*`, and every force derived from them, are bit-identical.
+fn fill_subtree(
     b: &Bodies,
     indices: &mut [u32],
     cx: f64,
     cy: f64,
     cz: f64,
     size: f64,
-    depth: usize,
-) -> Vec<Node> {
+    slot: usize,
+    nodes: &mut Vec<Node>,
+) {
     let n_here = indices.len();
-
-    // Empty octant: no node. The parent keeps its child slot at -1.
-    if n_here == 0 {
-        return Vec::new();
-    }
+    debug_assert!(n_here > 0, "empty octants are never given a slot");
     // Single body: leaf.
     if n_here == 1 {
-        return vec![single_body_leaf(b, indices[0] as usize, cx, cy, cz, size)];
+        nodes[slot] = single_body_leaf(b, indices[0] as usize, cx, cy, cz, size);
+        return;
     }
     // Coincident bodies below the resolution limit: collapse into one
     // leaf carrying the group's aggregate mass and center of mass.
     if size < MIN_NODE_SIZE {
-        return vec![collapsed_leaf(b, indices, cx, cy, cz, size)];
+        nodes[slot] = collapsed_leaf(b, indices, cx, cy, cz, size);
+        return;
     }
 
-    let slices = split_into_octants(b, indices, cx, cy, cz);
     let h = size * 0.5;
-    let centre = |q: usize| {
-        (
-            if q & 1 == 0 { cx - h } else { cx + h },
-            if q & 2 == 0 { cy - h } else { cy + h },
-            if q & 4 == 0 { cz - h } else { cz + h },
-        )
-    };
+    let mut children = [-1i32; 8];
+    for (q, sl) in split_into_octants(b, indices, cx, cy, cz)
+        .into_iter()
+        .enumerate()
+    {
+        // Empty octant: no node. The parent keeps its child slot at -1.
+        if sl.is_empty() {
+            continue;
+        }
+        let child = nodes.len();
+        // Reserve the slot *before* recursing: `child` is what the parent
+        // stores, and it stays valid however much the arena grows below.
+        nodes.push(Node::empty());
+        children[q] = child as i32;
+        let qx = if q & 1 == 0 { cx - h } else { cx + h };
+        let qy = if q & 2 == 0 { cy - h } else { cy + h };
+        let qz = if q & 4 == 0 { cz - h } else { cz + h };
+        fill_subtree(b, sl, qx, qy, qz, h, child, nodes);
+    }
 
-    // Parallelise only the top levels: below that, the dispatch cost
-    // exceeds the work in any one octant.
-    let par = depth < 3 && n_here >= 512;
-    let trees: Vec<Vec<Node>> = if par {
-        use rayon::prelude::*;
-        slices
-            .into_par_iter()
-            .enumerate()
-            .map(|(q, sl)| {
-                let (qx, qy, qz) = centre(q);
-                build_subtree(b, sl, qx, qy, qz, h, depth + 1)
-            })
-            .collect()
+    // Cell moments from the child roots, in octant order.
+    let mut total_m = 0.0;
+    let mut com_x = 0.0;
+    let mut com_y = 0.0;
+    let mut com_z = 0.0;
+    for c in children {
+        if c < 0 {
+            continue;
+        }
+        let child = &nodes[c as usize];
+        total_m += child.m;
+        com_x += child.m * child.com_x;
+        com_y += child.m * child.com_y;
+        com_z += child.m * child.com_z;
+    }
+    let (com_x, com_y, com_z) = if total_m > 0.0 {
+        (com_x / total_m, com_y / total_m, com_z / total_m)
     } else {
-        slices
-            .into_iter()
-            .enumerate()
-            .map(|(q, sl)| {
-                let (qx, qy, qz) = centre(q);
-                build_subtree(b, sl, qx, qy, qz, h, depth + 1)
-            })
-            .collect()
+        // A massless cell falls back to its own centre.
+        (cx, cy, cz)
     };
-
-    let (total_m, com_x, com_y, com_z) = aggregate_moments(&trees, (cx, cy, cz));
-    let parent = Node {
+    nodes[slot] = Node {
         cx,
         cy,
         cz,
@@ -296,9 +312,8 @@ pub(super) fn build_subtree(
         com_y,
         com_z,
         body: -1,
-        children: [-1; 8],
+        children,
     };
-    concatenate_subtrees(parent, trees)
 }
 
 /// A leaf holding exactly one body (centre of the cell if it is massless).
@@ -356,72 +371,41 @@ fn collapsed_leaf(b: &Bodies, indices: &[u32], cx: f64, cy: f64, cz: f64, size: 
 }
 
 /// Split the slice into eight octants by partitioning z, then y within each
-/// half, then x within each quarter. O(n_here) per level. Octant order is
-/// `x | y << 1 | z << 2`.
+/// half, then x within each quarter. O(n_here) per level, allocation-free.
+/// Octant order is `x | y << 1 | z << 2`.
 fn split_into_octants<'a>(
     b: &Bodies,
     indices: &'a mut [u32],
     cx: f64,
     cy: f64,
     cz: f64,
-) -> Vec<&'a mut [u32]> {
+) -> [&'a mut [u32]; 8] {
     let nz = partition_in_place(indices, |i| b.z[i as usize] < cz);
     let (zlo, zhi) = indices.split_at_mut(nz);
-    let mut slices: Vec<&mut [u32]> = Vec::with_capacity(8);
-    for half in [zlo, zhi] {
-        let ny = partition_in_place(half, |i| b.y[i as usize] < cy);
-        let (ylo, yhi) = half.split_at_mut(ny);
-        for quarter in [ylo, yhi] {
-            let nx = partition_in_place(quarter, |i| b.x[i as usize] < cx);
-            let (xlo, xhi) = quarter.split_at_mut(nx);
-            slices.push(xlo);
-            slices.push(xhi);
-        }
-    }
-    slices
+    let [a0, a1, a2, a3] = split_into_quadrants(b, zlo, cx, cy);
+    let [b0, b1, b2, b3] = split_into_quadrants(b, zhi, cx, cy);
+    [a0, a1, a2, a3, b0, b1, b2, b3]
 }
 
-/// Total mass and centre of mass of a cell, from its child subtree roots.
-/// A massless cell falls back to `centre`.
-fn aggregate_moments(trees: &[Vec<Node>], centre: (f64, f64, f64)) -> (f64, f64, f64, f64) {
-    let mut total_m = 0.0;
-    let mut com_x = 0.0;
-    let mut com_y = 0.0;
-    let mut com_z = 0.0;
-    for root in trees.iter().filter_map(|t| t.first()) {
-        total_m += root.m;
-        com_x += root.m * root.com_x;
-        com_y += root.m * root.com_y;
-        com_z += root.m * root.com_z;
-    }
-    if total_m > 0.0 {
-        (total_m, com_x / total_m, com_y / total_m, com_z / total_m)
-    } else {
-        (total_m, centre.0, centre.1, centre.2)
-    }
+/// Split one full-z facing into four quadrants: y first, then x.
+fn split_into_quadrants<'a>(
+    b: &Bodies,
+    indices: &'a mut [u32],
+    cx: f64,
+    cy: f64,
+) -> [&'a mut [u32]; 4] {
+    let ny = partition_in_place(indices, |i| b.y[i as usize] < cy);
+    let (ylo, yhi) = indices.split_at_mut(ny);
+    let [p0, p1] = split_into_pairs(b, ylo, cx);
+    let [p2, p3] = split_into_pairs(b, yhi, cx);
+    [p0, p1, p2, p3]
 }
 
-/// Concatenate: parent first, then each child subtree in octant order with
-/// its internal indices shifted by the running offset.
-fn concatenate_subtrees(parent: Node, trees: Vec<Vec<Node>>) -> Vec<Node> {
-    let mut out = Vec::with_capacity(1 + trees.iter().map(|t| t.len()).sum::<usize>());
-    out.push(parent);
-    for (q, mut sub) in trees.into_iter().enumerate() {
-        if sub.is_empty() {
-            continue;
-        }
-        let offset = out.len() as i32;
-        out[0].children[q] = offset;
-        for node in sub.iter_mut() {
-            for c in node.children.iter_mut() {
-                if *c >= 0 {
-                    *c += offset;
-                }
-            }
-        }
-        out.append(&mut sub);
-    }
-    out
+/// Split one edge into its two octants along x.
+fn split_into_pairs<'a>(b: &Bodies, indices: &'a mut [u32], cx: f64) -> [&'a mut [u32]; 2] {
+    let nx = partition_in_place(indices, |i| b.x[i as usize] < cx);
+    let (xlo, xhi) = indices.split_at_mut(nx);
+    [xlo, xhi]
 }
 
 /// Combine the largest `1/t_dyn²/G` and `v²/d²` seen into a step limit.

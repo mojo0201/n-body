@@ -235,6 +235,94 @@ fn am_range_partition_matches_direct() {
 }
 
 // ===========================================================================
+// am — force_direct_range: scalar reference vs AVX2 kernel
+// ===========================================================================
+
+/// The vector kernel must produce the same physics as the scalar one.
+///
+/// Per-pair `s`/`w` use the identical expression tree in both kernels, so
+/// `s_max`, `w_max` and therefore `dt_limit` are **bit-identical**; only the
+/// `sx/sy/sz` summation order differs (lane-partial vs strict ascending). The
+/// bound below is rigorous: two summation orders of the same terms differ by
+/// at most ~n·ε·Σ|term|, and Σ|term| is recomputed here per slab.
+#[test]
+fn am_vector_kernel_matches_scalar_kernel() {
+    let b = solar_disc(300, 17);
+    let n = b.len();
+    let i = 149usize;
+    // Whole population (empty head), mid-slab (both sides non-empty), and
+    // lengths straddling the 4-lane boundary and its scalar tail.
+    let ranges = [
+        0..0usize,
+        0..1,
+        0..3,
+        0..4,
+        0..5,
+        0..7,
+        0..n,
+        150..n,
+        296..n,
+    ];
+    for r in ranges {
+        let v = force_direct_range(&b, i, r.clone());
+        let s = force_direct_range_scalar(&b, i, r.clone());
+        let (mut ax, mut ay, mut az) = (0.0, 0.0, 0.0);
+        for k in r.clone() {
+            let dx = b.x[k] - b.x[i];
+            let dy = b.y[k] - b.y[i];
+            let dz = b.z[k] - b.z[i];
+            let d2 = dx * dx + dy * dy + dz * dz + SOFT2;
+            let d = d2.sqrt();
+            let f = G * b.m[k] * (1.0 / (d2 * d));
+            ax += (f * dx).abs();
+            ay += (f * dy).abs();
+            az += (f * dz).abs();
+        }
+        let slack = 1e-14 * (1.0 + r.len() as f64);
+        for (got, want, scale, name) in [
+            (v.0, s.0, ax, "sx"),
+            (v.1, s.1, ay, "sy"),
+            (v.2, s.2, az, "sz"),
+        ] {
+            assert!(
+                (got - want).abs() <= slack * scale,
+                "{r:?} {name}: {got:.18e} vs {want:.18e} (scale {scale:.3e})"
+            );
+        }
+        assert_eq!(v.3.to_bits(), s.3.to_bits(), "{r:?}: s_max must be exact");
+        assert_eq!(v.4.to_bits(), s.4.to_bits(), "{r:?}: w_max must be exact");
+        assert_eq!(
+            dt_limit(v.3, v.4).to_bits(),
+            dt_limit(s.3, s.4).to_bits(),
+            "{r:?}: dtl must be bit-identical"
+        );
+    }
+}
+
+/// The dispatcher must actually *select* the vector kernel when the CPU has
+/// AVX2. A results-only test would also pass on a machine stuck in the scalar
+/// fallback, which is exactly the regression this guards against.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn am_vector_kernel_is_dispatched() {
+    use std::sync::atomic::Ordering;
+    let b = solar_disc(64, 5);
+    let before = AVX2_KERNEL_CALLS.load(Ordering::Relaxed);
+    let _ = force_direct_range(&b, 10, 0..64);
+    let after = AVX2_KERNEL_CALLS.load(Ordering::Relaxed);
+    if direct_kernel_is_vectorised() {
+        // Other tests bump the counter concurrently, so only the direction is
+        // asserted: this call must have gone through the vector kernel.
+        assert!(
+            after > before,
+            "AVX2 is available but the vector kernel did not run"
+        );
+    } else {
+        assert_eq!(after, before, "scalar fallback touched the AVX2 kernel");
+    }
+}
+
+// ===========================================================================
 // am — compute_accel_direct_sym: cross-check
 // ===========================================================================
 

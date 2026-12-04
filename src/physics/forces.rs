@@ -68,13 +68,41 @@ fn direct_bounds(i: usize, n: usize) -> impl Iterator<Item = (usize, usize)> {
 
 /// One contiguous slab of the j-loop, for `force_direct_on_parallel`.
 ///
-/// Returns the raw `(sx, sy, s_max, w_max)` rather than a finished dt,
+/// Returns the raw `(sx, sy, sz, s_max, w_max)` rather than a finished dt,
 /// so the caller can fold several slabs' partial maxima before applying
-/// `dt_limit` once. The arithmetic inside is line-for-line identical to
-/// `force_direct_on`'s loop body, which is what makes the chunked result
-/// match the serial one.
+/// `dt_limit` once.
+///
+/// Two kernels implement this: a 4-wide AVX2 one (selected at runtime on
+/// x86-64) and the scalar reference. They compute **bit-identical per-pair
+/// values** — same expression tree for `d²`, `1/(d²·d)` and `(Δv²·inv)·d`,
+/// and Rust does not enable fp-contraction, so neither path fuses to FMA —
+/// hence `s_max`, `w_max` and `dtl` are the same whichever runs. Only the
+/// summation of `sx/sy/sz` differs: the vector kernel adds four interleaved
+/// lanes and reduces them pairwise at the end, an association that still
+/// depends only on body indices. That is the same contract the scalar
+/// ascending-order sum has (thread-count independent), just a different
+/// canonical order.
 #[inline]
 pub(super) fn force_direct_range(
+    b: &Bodies,
+    i: usize,
+    range: std::ops::Range<usize>,
+) -> (f64, f64, f64, f64, f64) {
+    #[cfg(target_arch = "x86_64")]
+    if avx2_available() {
+        // SAFETY: `avx2_available()` confirms the CPU implements AVX2.
+        return unsafe { force_direct_range_avx2(b, i, range) };
+    }
+    force_direct_range_scalar(b, i, range)
+}
+
+/// Scalar reference kernel for one contiguous slab of the j-loop.
+///
+/// Its arithmetic is line-for-line identical to `force_direct_on`'s loop
+/// body, which is what makes the chunked result match the serial one, and
+/// it is the definition the AVX2 kernel must reproduce value-for-value.
+#[inline]
+pub(super) fn force_direct_range_scalar(
     b: &Bodies,
     i: usize,
     range: std::ops::Range<usize>,
@@ -93,15 +121,16 @@ pub(super) fn force_direct_range(
     let (mut sx, mut sy, mut sz) = (0.0, 0.0, 0.0);
     let mut s_max = 0.0f64;
     let mut w_max = 0.0f64;
-    for k in 0..xs
-        .len()
-        .min(ys.len())
-        .min(zs.len())
-        .min(ms.len())
-        .min(vxs.len())
-        .min(vys.len())
-        .min(vzs.len())
-    {
+    // All seven columns are body-parallel, so each covers `range`; the length
+    // of any one of them is the loop bound. (This used to be a 7-way `.min()`
+    // chain recomputing a constant; it is the `&(*slice)[self]` 2.5 % bucket in
+    // the callgrind profile of a Solar System step.)
+    let len = xs.len();
+    debug_assert!(
+        [ys, zs, ms, vxs, vys, vzs].iter().all(|c| c.len() >= len),
+        "force_direct_range: body columns have different lengths"
+    );
+    for k in 0..len {
         let mj = ms[k];
         let dx = xs[k] - xi;
         let dy = ys[k] - yi;
@@ -122,6 +151,187 @@ pub(super) fn force_direct_range(
         w_max = w_max.max(w);
     }
     (sx, sy, sz, s_max, w_max)
+}
+
+/// True when the CPU implements AVX2. Cached: the probe reads CPUID, and the
+/// dispatcher consults it once per slab (about 30 000 times per Solar System
+/// step, far below one CPUID's cost).
+#[cfg(target_arch = "x86_64")]
+#[inline]
+fn avx2_available() -> bool {
+    use std::sync::OnceLock;
+    static AVAILABLE: OnceLock<bool> = OnceLock::new();
+    *AVAILABLE.get_or_init(|| std::arch::is_x86_feature_detected!("avx2"))
+}
+
+/// `true` when `force_direct_range` dispatches to the vector kernel on this
+/// machine. Used by `am_vector_kernel_is_dispatched`.
+pub(super) fn direct_kernel_is_vectorised() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        avx2_available()
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        false
+    }
+}
+
+/// How many times the AVX2 kernel has run. Dispatch tests only.
+#[cfg(all(test, target_arch = "x86_64"))]
+pub(super) static AVX2_KERNEL_CALLS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+/// Sum the four lanes of `v` as `(v0 + v2) + (v1 + v3)`.
+#[cfg(target_arch = "x86_64")]
+#[inline]
+#[target_feature(enable = "avx2")]
+fn hsum4(v: std::arch::x86_64::__m256d) -> f64 {
+    use std::arch::x86_64::*;
+    let lo = _mm256_castpd256_pd128(v);
+    let hi = _mm256_extractf128_pd(v, 1);
+    let pair = _mm_add_pd(lo, hi);
+    let top = _mm_unpackhi_pd(pair, pair);
+    _mm_cvtsd_f64(_mm_add_sd(pair, top))
+}
+
+/// Largest of the four lanes of `v` (all finite).
+#[cfg(target_arch = "x86_64")]
+#[inline]
+#[target_feature(enable = "avx2")]
+fn hmax4(v: std::arch::x86_64::__m256d) -> f64 {
+    use std::arch::x86_64::*;
+    let lo = _mm256_castpd256_pd128(v);
+    let hi = _mm256_extractf128_pd(v, 1);
+    let pair = _mm_max_pd(lo, hi);
+    let top = _mm_unpackhi_pd(pair, pair);
+    _mm_cvtsd_f64(_mm_max_sd(pair, top))
+}
+
+/// Four-lane AVX2 version of `force_direct_range_scalar`.
+///
+/// Per pair it evaluates exactly the scalar expression tree, so `s` and `w` —
+/// and therefore `s_max`, `w_max` and `dtl` — are bit-identical to the scalar
+/// kernel's. Only the `sx/sy/sz` accumulation is restructured: four interleaved
+/// lanes, reduced pairwise at the end, plus the `< 4`-element tail in ascending
+/// order. Four independent pairs are in flight, which is what hides the
+/// `sqrt`/`div` latency that makes the scalar loop the profile's top cost.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn force_direct_range_avx2(
+    b: &Bodies,
+    i: usize,
+    range: std::ops::Range<usize>,
+) -> (f64, f64, f64, f64, f64) {
+    use std::arch::x86_64::*;
+    #[cfg(test)]
+    AVX2_KERNEL_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+
+    let (xi, yi, zi, mi) = (b.x[i], b.y[i], b.z[i], b.m[i]);
+    let (vxi, vyi, vzi) = (b.vx[i], b.vy[i], b.vz[i]);
+    let xs = &b.x[range.clone()];
+    let ys = &b.y[range.clone()];
+    let zs = &b.z[range.clone()];
+    let ms = &b.m[range.clone()];
+    let vxs = &b.vx[range.clone()];
+    let vys = &b.vy[range.clone()];
+    let vzs = &b.vz[range];
+    let len = xs.len();
+    debug_assert!(
+        [ys, zs, ms, vxs, vys, vzs].iter().all(|c| c.len() >= len),
+        "force_direct_range_avx2: body columns have different lengths"
+    );
+
+    unsafe {
+        let zero = _mm256_setzero_pd();
+        let (mut sx, mut sy, mut sz) = (zero, zero, zero);
+        let mut s_max = zero;
+        let mut w_max = zero;
+
+        let xi_v = _mm256_set1_pd(xi);
+        let yi_v = _mm256_set1_pd(yi);
+        let zi_v = _mm256_set1_pd(zi);
+        let mi_v = _mm256_set1_pd(mi);
+        let vxi_v = _mm256_set1_pd(vxi);
+        let vyi_v = _mm256_set1_pd(vyi);
+        let vzi_v = _mm256_set1_pd(vzi);
+        let soft2_v = _mm256_set1_pd(SOFT2);
+        let g_v = _mm256_set1_pd(G);
+        let one_v = _mm256_set1_pd(1.0);
+
+        let mut k = 0usize;
+        while k + 4 <= len {
+            let px = _mm256_loadu_pd(xs.as_ptr().add(k));
+            let py = _mm256_loadu_pd(ys.as_ptr().add(k));
+            let pz = _mm256_loadu_pd(zs.as_ptr().add(k));
+            let m = _mm256_loadu_pd(ms.as_ptr().add(k));
+            let vx = _mm256_loadu_pd(vxs.as_ptr().add(k));
+            let vy = _mm256_loadu_pd(vys.as_ptr().add(k));
+            let vz = _mm256_loadu_pd(vzs.as_ptr().add(k));
+
+            let dx = _mm256_sub_pd(px, xi_v);
+            let dy = _mm256_sub_pd(py, yi_v);
+            let dz = _mm256_sub_pd(pz, zi_v);
+            // ((dx² + dy²) + dz²) + SOFT2 — the scalar association verbatim.
+            let d2 = _mm256_add_pd(
+                _mm256_add_pd(
+                    _mm256_add_pd(_mm256_mul_pd(dx, dx), _mm256_mul_pd(dy, dy)),
+                    _mm256_mul_pd(dz, dz),
+                ),
+                soft2_v,
+            );
+            let d = _mm256_sqrt_pd(d2);
+            let inv = _mm256_div_pd(one_v, _mm256_mul_pd(d2, d));
+            let f = _mm256_mul_pd(_mm256_mul_pd(g_v, m), inv);
+            sx = _mm256_add_pd(sx, _mm256_mul_pd(f, dx));
+            sy = _mm256_add_pd(sy, _mm256_mul_pd(f, dy));
+            sz = _mm256_add_pd(sz, _mm256_mul_pd(f, dz));
+
+            let s = _mm256_mul_pd(_mm256_add_pd(mi_v, m), inv);
+            let dvx = _mm256_sub_pd(vx, vxi_v);
+            let dvy = _mm256_sub_pd(vy, vyi_v);
+            let dvz = _mm256_sub_pd(vz, vzi_v);
+            // ((dvx² + dvy²) + dvz²) · inv · d
+            let dv2 = _mm256_add_pd(
+                _mm256_add_pd(_mm256_mul_pd(dvx, dvx), _mm256_mul_pd(dvy, dvy)),
+                _mm256_mul_pd(dvz, dvz),
+            );
+            let w = _mm256_mul_pd(_mm256_mul_pd(dv2, inv), d);
+            // Every operand is finite (d² >= SOFT2), so these are exact maxima.
+            s_max = _mm256_max_pd(s_max, s);
+            w_max = _mm256_max_pd(w_max, w);
+            k += 4;
+        }
+
+        let mut sx_t = hsum4(sx);
+        let mut sy_t = hsum4(sy);
+        let mut sz_t = hsum4(sz);
+        let mut s_max_t = hmax4(s_max);
+        let mut w_max_t = hmax4(w_max);
+
+        while k < len {
+            let mj = *ms.get_unchecked(k);
+            let dx = *xs.get_unchecked(k) - xi;
+            let dy = *ys.get_unchecked(k) - yi;
+            let dz = *zs.get_unchecked(k) - zi;
+            let d2 = dx * dx + dy * dy + dz * dz + SOFT2;
+            let d = d2.sqrt();
+            let inv = 1.0 / (d2 * d);
+            let f = G * mj * inv;
+            sx_t += f * dx;
+            sy_t += f * dy;
+            sz_t += f * dz;
+            let s = (mi + mj) * inv;
+            let dvx = *vxs.get_unchecked(k) - vxi;
+            let dvy = *vys.get_unchecked(k) - vyi;
+            let dvz = *vzs.get_unchecked(k) - vzi;
+            let w = (dvx * dvx + dvy * dvy + dvz * dvz) * inv * d;
+            s_max_t = s_max_t.max(s);
+            w_max_t = w_max_t.max(w);
+            k += 1;
+        }
+        (sx_t, sy_t, sz_t, s_max_t, w_max_t)
+    }
 }
 
 /// Parallel-within-body variant of `force_direct_on`.
