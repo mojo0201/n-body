@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use nbody_rust::Preset;
 use nbody_rust::history::{self, History};
 use nbody_rust::physics::{self, Bodies, BodyKind, BodyOrigin};
-use nbody_rust::render::{self, OrbitReq, OrbitVertex, Renderer};
+use nbody_rust::render::{self, CometVertex, OrbitReq, OrbitVertex, Renderer};
 use nbody_rust::ui::{self, Actions, Edit, TimelineAct, TimelineInfo, UiState, ViewInfo};
 use nbody_rust::view::{self, View3};
 use winit::application::ApplicationHandler;
@@ -228,7 +228,7 @@ struct FrameData {
     n_bodies: usize,
     new_title: Option<String>,
     trail_snapshot: Vec<TrailSample>,
-    comet_tail_verts: Vec<OrbitVertex>,
+    comet_tail_verts: Vec<CometVertex>,
     /// Orbit vertices from the physics thread, applied after the lock drops.
     orbit_out: Option<(u64, Vec<OrbitVertex>)>,
     /// The recorded frame shown this redraw, if any.
@@ -353,7 +353,7 @@ impl GfxState {
         orbit_lines: Option<&[OrbitVertex]>,
         cam_view: &view::View3,
         vp: [f32; 2],
-        comet_tails: &[OrbitVertex],
+        comet_tails: &[CometVertex],
         trails: Option<&[OrbitVertex]>,
     ) {
         if let Some(verts) = orbit_lines {

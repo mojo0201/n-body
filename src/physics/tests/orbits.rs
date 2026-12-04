@@ -858,6 +858,109 @@ fn o_host_distance_stale_cache_falls_back_to_origin() {
     assert!((host_distance(&b, 1) - 5.0).abs() < 1e-9);
 }
 
+// ---------------------------------------------------------------------------
+// 5b. Accretion disk plane
+// ---------------------------------------------------------------------------
+
+/// A hole with one planet in a prograde orbit in the z = 0 plane has a disk
+/// normal of +z; tilting the whole system tilts the normal with it. This is
+/// what keeps a hole's disk attached to its system instead of to the camera.
+#[test]
+fn o_disk_normal_follows_the_orbital_plane() {
+    let m_bh = 10.0 * M_SUN_ME;
+    let r = 5.0 * au_in_gm();
+
+    let mut b = Bodies::with_capacity(2);
+    b.push(0.0, 0.0, 0.0, 0.0, m_bh, BodyKind::BlackHole);
+    let v = (G * (m_bh + 1.0) / r).sqrt();
+    b.push(r, 0.0, 0.0, v, 1.0, BodyKind::Planet);
+    let n = disk_normal(&b, 0);
+    assert!(n[0].abs() < 1e-12 && n[1].abs() < 1e-12, "n = {n:?}");
+    assert!((n[2] - 1.0).abs() < 1e-12, "n = {n:?}");
+
+    // Rotate the system 30 deg about +x: the orbit plane tips, and the
+    // normal must tip the same way (0, -sin, cos).
+    let (s, c) = 30f64.to_radians().sin_cos();
+    let mut t = Bodies::with_capacity(2);
+    t.push(0.0, 0.0, 0.0, 0.0, m_bh, BodyKind::BlackHole);
+    let i = t.push(r, 0.0, 0.0, c * v, 1.0, BodyKind::Planet);
+    t.vz[i] = s * v;
+    let n = disk_normal(&t, 0);
+    assert!(n[0].abs() < 1e-12, "n = {n:?}");
+    assert!((n[1] + s).abs() < 1e-12, "n = {n:?}, expected {s}");
+    assert!((n[2] - c).abs() < 1e-12, "n = {n:?}, expected {c}");
+    let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+    assert!((l - 1.0).abs() < 1e-12, "normal must be unit: {l}");
+}
+
+/// Nothing to average (an isolated hole) or an out-of-range index → the +z
+/// fallback, never NaN.
+#[test]
+fn o_disk_normal_isolated_hole_is_plus_z() {
+    let mut b = Bodies::with_capacity(1);
+    b.push(0.0, 0.0, 0.0, 0.0, 10.0 * M_SUN_ME, BodyKind::BlackHole);
+    assert_eq!(disk_normal(&b, 0), [0.0, 0.0, 1.0]);
+    assert_eq!(disk_normal(&b, 7), [0.0, 0.0, 1.0]);
+
+    // A hole whose only companion is dead: still nothing to average.
+    let mut d = Bodies::with_capacity(2);
+    d.push(0.0, 0.0, 0.0, 0.0, 10.0 * M_SUN_ME, BodyKind::BlackHole);
+    let i = d.push(5.0 * au_in_gm(), 0.0, 0.0, 1.0, 1.0, BodyKind::Planet);
+    d.dead[i] = true;
+    assert_eq!(disk_normal(&d, 0), [0.0, 0.0, 1.0]);
+}
+
+/// Purely radial infall has no angular momentum to align with: the vector sum
+/// cancels and the fallback keeps the disk in a defined plane.
+#[test]
+fn o_disk_normal_radial_infall_is_degenerate() {
+    let mut b = Bodies::with_capacity(2);
+    b.push(0.0, 0.0, 0.0, 0.0, 10.0 * M_SUN_ME, BodyKind::BlackHole);
+    b.push(5.0 * au_in_gm(), 0.0, -1.0, 0.0, 1.0, BodyKind::Planet);
+    assert_eq!(disk_normal(&b, 0), [0.0, 0.0, 1.0]);
+}
+
+/// The plane is mass weighted: a star in an inclined orbit outvotes a swarm
+/// of light belt tracers in the z = 0 plane. This is the case that made the
+/// plain (unweighted) sum unusable — the tracers outnumber the star 200:1.
+#[test]
+fn o_disk_normal_is_mass_weighted() {
+    let m_bh = 10.0 * M_SUN_ME;
+    let r = 5.0 * au_in_gm();
+    let v = (G * (m_bh + M_SUN_ME) / r).sqrt();
+    let (s, c) = 30f64.to_radians().sin_cos();
+
+    let mut b = Bodies::with_capacity(202);
+    b.push(0.0, 0.0, 0.0, 0.0, m_bh, BodyKind::BlackHole);
+    // The star: inclined 30 deg about +x, so its plane normal is (0, -s, c).
+    let i = b.push(r, 0.0, 0.0, c * v, M_SUN_ME, BodyKind::Star);
+    b.vz[i] = s * v;
+    // 200 tracers in the z = 0 plane (their normal is +z), far lighter.
+    let r2 = 2.0 * r;
+    let v2 = (G * m_bh / r2).sqrt();
+    for k in 0..200 {
+        let a = std::f64::consts::TAU * k as f64 / 200.0;
+        let j = b.push(
+            r2 * a.cos(),
+            r2 * a.sin(),
+            -v2 * a.sin(),
+            v2 * a.cos(),
+            1e-9 * M_SUN_ME,
+            BodyKind::Planet,
+        );
+        b.origin[j] = BodyOrigin::AsteroidBelt;
+    }
+    let n = disk_normal(&b, 0);
+    assert!(
+        (n[1] + s).abs() < 1e-6,
+        "the star must set the plane: n = {n:?}"
+    );
+    assert!(
+        (n[2] - c).abs() < 1e-6,
+        "the star must set the plane: n = {n:?}"
+    );
+}
+
 // ===========================================================================
 // 6. Escape culling
 // ===========================================================================

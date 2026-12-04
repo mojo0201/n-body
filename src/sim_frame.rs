@@ -94,7 +94,7 @@ impl SimState {
         b: &Bodies,
         gfx: &mut GfxState,
         vp: [f32; 2],
-    ) -> Vec<OrbitVertex> {
+    ) -> Vec<CometVertex> {
         let t_inst0 = Instant::now();
         let override_body = self
             .follow_smooth

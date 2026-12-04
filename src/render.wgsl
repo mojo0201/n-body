@@ -4,6 +4,7 @@
 //   CameraUniform  <-> struct Camera
 //   BodyInstance   <-> struct Instance
 //   OrbitVertex    <-> struct OrbitIn
+//   CometVertex    <-> struct CometIn
 //   FlashInstance  <-> struct FlashIn
 //   DustVertex     <-> struct DustIn
 //   GlowInstance   <-> struct GlowIn
@@ -142,6 +143,56 @@ fn fs_orbit(in: OrbitOut) -> @location(0) vec4<f32> {
     return in.color;
 }
  
+// -------- Comet tails (feathered ribbons, triangle list, additive) --------
+//
+// One vertex per ribbon corner. `along` runs 0 at the nucleus to 1 at the tip
+// and `side` runs -1..1 across the ribbon, so the fragment shader can soften
+// both edges analytically: without it a tail is a hard-edged cone.
+//
+// `pos` is in world coordinates: the comet pipeline draws with the world
+// camera, like orbit lines.
+
+struct CometIn {
+    @location(0) pos: vec3<f32>,
+    @location(1) along: f32,
+    @location(2) side: f32,
+    @location(3) color: vec4<f32>,
+};
+
+struct CometOut {
+    @builtin(position) clip_pos: vec4<f32>,
+    @location(0) along: f32,
+    @location(1) side: f32,
+    @location(2) color: vec4<f32>,
+};
+
+@vertex
+fn vs_comet(v: CometIn) -> CometOut {
+    var out: CometOut;
+    out.clip_pos = view_clip(to_view(v.pos));
+    out.along = v.along;
+    out.side = v.side;
+    out.color = v.color;
+    return out;
+}
+
+@fragment
+fn fs_comet(in: CometOut) -> @location(0) vec4<f32> {
+    // Gaussian cross-section: a tail is brightest on its axis and fades to
+    // nothing at the edges, which is what makes it read as gas rather than
+    // as a triangle.
+    let across = exp(-3.0 * in.side * in.side);
+    // Exponential dimming along the tail, with a small dead zone right at the
+    // nucleus so the base does not end in a hard line.
+    let along = smoothstep(0.0, 0.10, in.along) * exp(-1.6 * in.along);
+    let a = across * along * in.color.a;
+    if a < 0.004 {
+        discard;
+    }
+    // Additive blending (SrcAlpha / One): the result is colour * a + dst.
+    return vec4<f32>(in.color.rgb, a);
+}
+
 // -------- Flash rings (instanced quads) --------
  
 struct FlashIn {
@@ -311,40 +362,52 @@ fn fs_glow(in: GlowOut) -> @location(0) vec4<f32> {
 // Rays with b < 3*sqrt(3)/2 = 2.598 Rs fall in: that is the black shadow.
 //
 // The disk is a Novikov-Thorne style thin disk from the innermost stable
-// orbit (3 Rs) outward. Its temperature follows T^4 ~ r^-3 (1 - sqrt(r_in/r)).
-// Brightness and colour use the Doppler shift of the orbiting gas and the
-// gravitational redshift. Tilt, outer radius and peak temperature are
-// artistic choices: see the constants.
+// orbit (3 Rs) outward, in the plane of the angular momentum of the gas that
+// feeds it (`physics::disk_normal` on the CPU, passed per instance). Its
+// temperature follows T^4 ~ r^-3 (1 - sqrt(r_in/r)). Brightness and colour
+// use the Doppler shift of the orbiting gas and the gravitational redshift.
+// The disk has a finite (if small) vertical extent, an azimuthal pattern that
+// turns with simulated time, and a peak temperature set by the hole's mass.
 //
 // The picture shows: the shadow, the near side of the disk in front of it,
-// the far side bent over the top and under the bottom, and the thin photon
-// ring that comes from rays which circle the hole.
+// the far side bent over the top and under the bottom, and the photon ring
+// that comes from rays which circle the hole — several times, for the rays
+// just outside the critical impact parameter.
 
-// Half-size of the quad, in Rs. Must be larger than BH_R_OUT.
-const BH_QUAD: f32 = 10.0;
+// Half-size of the quad, in Rs. Must be larger than BH_R_OUT: the far side of
+// the disk folds over the shadow, so light from the outer disk lands outside
+// its true radius.
+const BH_QUAD: f32 = 19.0;
 const BH_R_ISCO: f32 = 3.0;
-const BH_R_OUT: f32 = 8.0;
+const BH_R_OUT: f32 = 14.0;
 const BH_B_CRIT: f32 = 2.598076;
-// Disk tilt from face-on. 78 deg: nearly edge-on. A disk in the sim plane
-// would be face-on (0 deg) for this top-down camera.
-const BH_COS_I: f32 = 0.2079117;
-const BH_SIN_I: f32 = 0.9781476;
-// Colour temperature at the brightest part of the disk, in K.
-const BH_T_PEAK: f32 = 5600.0;
-const BH_STEPS: i32 = 170;
+// Integration budget. An ordinary ray only needs its first two disk crossings
+// (a turn and a half of phi). Rays within a hair of the critical impact
+// parameter wind several times around the hole and pile their images up into
+// the photon ring, so those get a finer step and three turns. The band is a
+// thin annulus, so only a few thousand pixels pay for it.
+const BH_STEPS: i32 = 130;
 const BH_DPHI: f32 = 0.075;
+const BH_STEPS_RING: i32 = 640;
+const BH_DPHI_RING: f32 = 0.03;
 const PI: f32 = 3.14159265;
 
 struct BlackHoleIn {
     @location(0) pos: vec3<f32>,
     @location(1) radius: f32,   // event-horizon radius (Rs), world units
-    @location(2) accretion: f32, // 0..1: how strongly the disk is fed; 0 hides it
+    @location(2) accretion: f32, // 0..1: how strongly the disk is fed
+    @location(3) normal: vec3<f32>, // disk-plane normal, world axes
+    @location(4) t_peak: f32,   // disk colour temperature at its brightest, K
+    @location(5) phase: f32,    // radians: azimuth of the disk pattern
 };
 
 struct BlackHoleOut {
     @builtin(position) clip_pos: vec4<f32>,
     @location(0) local: vec2<f32>,  // position in Rs, centred on the hole
     @location(1) @interpolate(flat) accretion: f32,
+    @location(2) @interpolate(flat) normal: vec3<f32>, // view space
+    @location(3) @interpolate(flat) t_peak: f32,
+    @location(4) @interpolate(flat) phase: f32,
 };
 
 @vertex
@@ -360,7 +423,27 @@ fn vs_blackhole(@builtin(vertex_index) vi: u32, inst: BlackHoleIn) -> BlackHoleO
     out.clip_pos = view_clip(v);
     out.local = corner * BH_QUAD;
     out.accretion = inst.accretion;
+    // The disk plane is a world direction, so it turns with the camera
+    // instead of keeping one fixed pose in view space.
+    out.normal = rot_dir(inst.normal);
+    out.t_peak = inst.t_peak;
+    out.phase = inst.phase;
     return out;
+}
+
+/// Basis of the disk plane: columns `e1`, `e2` span the disk and `e1 x e2 = n`.
+///
+/// `e1` is picked to keep the azimuth origin the fixed-tilt version used (x to
+/// the right for a camera-facing disk), so the direction the gas appears to
+/// circulate does not flip when the disk normal happens to point the other way.
+fn bh_disk_basis(n: vec3<f32>) -> mat3x3<f32> {
+    var seed = vec3<f32>(0.0, 0.0, 1.0);
+    if abs(n.z) > 0.9 {
+        seed = vec3<f32>(1.0, 0.0, 0.0);
+    }
+    let e1 = normalize(cross(n, seed));
+    let e2 = cross(n, e1);
+    return mat3x3<f32>(e1, e2, n);
 }
 
 fn bh_accel(u: f32) -> f32 {
@@ -392,47 +475,96 @@ fn bb_rgb(t_kelvin: f32) -> vec3<f32> {
 
 // Light from the disk at radius `r` (Rs) as seen by the camera.
 // Returns (premultiplied colour, opacity).
-//   pos_dir : unit vector from the hole to the emission point (3D, camera on +z)
-//   k       : unit direction of the photon, in the local static frame
-fn bh_disk_emission(r: f32, pos_dir: vec3<f32>, k: vec3<f32>) -> vec4<f32> {
+//   rhat   : unit vector from the hole to the emission point (3D)
+//   k      : unit direction of the photon, in the local static frame
+//   basis  : the disk frame (`bh_disk_basis`), columns e1, e2, n
+//   path   : length of the ray's traverse through the disk, in scale heights
+//   phase  : azimuth of the disk pattern, radians
+//   t_peak : colour temperature of the brightest annulus, K
+//   r_out  : outer edge of the disk, Rs (a fed hole's disk is larger)
+fn bh_disk_emission(
+    r: f32,
+    rhat: vec3<f32>,
+    k: vec3<f32>,
+    basis: mat3x3<f32>,
+    path: f32,
+    phase: f32,
+    t_peak: f32,
+    r_out: f32,
+) -> vec4<f32> {
     // Orbit velocity as measured by a static observer: sqrt(M / (r - 2M)),
     // with M = Rs / 2.
     let beta = sqrt(0.5 / max(r - 1.0, 0.05));
     let gamma = 1.0 / sqrt(max(1.0 - beta * beta, 1e-4));
-    // Gas orbits counter-clockwise about the disk normal n = (0, sin i, cos i).
-    // For the point (x_d, y_d) in the disk, v_hat = (-y_d, x_d cos i, -x_d sin i) / r.
-    let xd = pos_dir.x;
-    let yd = pos_dir.y * BH_COS_I - pos_dir.z * BH_SIN_I;
-    let vhat = vec3<f32>(-yd, xd * BH_COS_I, -xd * BH_SIN_I);
+    // Coordinates of the emission point inside the disk, and the direction the
+    // gas there is moving (counter-clockwise about the disk normal).
+    let dlocal = basis * rhat;
+    let xd = dlocal.x;
+    let yd = dlocal.y;
+    let vhat = basis * vec3<f32>(-yd, xd, 0.0);
     let doppler = 1.0 / (gamma * (1.0 - beta * dot(vhat, k)));
     let g = sqrt(max(1.0 - 1.0 / r, 0.0)) * doppler;
 
     // Disk flux, normalised to 1 at its peak (r = 49/36 r_in).
     let x = r / BH_R_ISCO;
     let flux = pow(x, -3.0) * (1.0 - inverseSqrt(x)) / 0.05665;
-    // Taper the outer edge so the disk fades out instead of ending abruptly.
-    let taper = smoothstep(BH_R_OUT, BH_R_OUT - 1.5, r);
-    let t_emit = BH_T_PEAK * pow(max(flux, 0.0), 0.25);
 
-    // Bolometric intensity goes as g^4.
-    let intensity = pow(g, 4.0) * flux * taper;
-    let emitted = bb_rgb(g * t_emit) * (1.0 - exp(-3.0 * intensity));
-    let alpha = 1.0 - exp(-12.0 * intensity);
+    // Azimuthal structure. The shear is baked into a static trailing spiral
+    // (the real pattern winds up as the inner gas outruns the outer), and the
+    // whole pattern turns with `phase`. Two octaves of a sine give clumps that
+    // read as turbulent gas rather than as a smooth washer.
+    let az = atan2(yd, xd);
+    let pat = az + 2.5 * pow(r, -1.5) - phase;
+    let lr = log(max(r, 1.0));
+    let n1 = 0.5 + 0.5 * sin(3.0 * pat + 4.0 * lr);
+    let n2 = 0.5 + 0.5 * sin(7.0 * pat - 2.0 * lr + 1.7);
+    let turb = mix(0.70, 1.30, 0.6 * n1 + 0.4 * n2);
+
+    // Taper the outer edge so the disk fades out instead of ending abruptly.
+    let taper = smoothstep(r_out, r_out - 2.0, r);
+    let t_emit = t_peak * pow(max(flux, 0.0), 0.25);
+
+    // Optical depth grows with the path through the disk. The disk is thin but
+    // not infinitely so: a grazing ray crosses more gas than a perpendicular
+    // one, which is what gives the near edge its bright rim and the shadow its
+    // soft border.
+    let tau = flux * turb * taper * path;
+    // Bolometric intensity goes as g^4 (relativistic beaming).
+    let beamed = pow(g, 4.0);
+    let emitted = bb_rgb(g * t_emit) * (1.0 - exp(-2.5 * tau * beamed));
+    let alpha = 1.0 - exp(-9.0 * tau);
     return vec4<f32>(emitted, alpha);
 }
 
 // Trace one ray. `p` is the position in the image plane in Rs (x right,
 // y up). Returns the light and opacity collected from the disk.
 // Premultiplied colour in .rgb, opacity in .a.
-fn bh_trace(p: vec2<f32>) -> vec4<f32> {
+fn bh_trace(
+    p: vec2<f32>,
+    basis: mat3x3<f32>,
+    n: vec3<f32>,
+    phase: f32,
+    t_peak: f32,
+    r_out: f32,
+) -> vec4<f32> {
     let b = length(p);
     if b < 1e-3 {
         return vec4<f32>(0.0);
     }
     let ph = p / b;
 
-    // The ray meets the disk plane at phi_c + k*pi along its orbital plane.
-    let phi_c = atan2(BH_COS_I, -ph.y * BH_SIN_I);
+    // The ray meets the disk plane where rhat(phi) . n = 0, i.e.
+    // sin(phi) (ph . n_xy) + cos(phi) n_z = 0, at phi_c + k*pi along its
+    // orbital plane.
+    let phi_c = atan2(n.z, -(ph.x * n.x + ph.y * n.y));
+
+    // Rays near the critical impact parameter wind several times around the
+    // hole: their successive images of the disk pile up into the photon ring.
+    // They get a finer step and three turns; everything else stops after a
+    // turn and a half, where there are no more crossings to find.
+    let near_ring = abs(b - BH_B_CRIT) < 0.8;
+    let h = select(BH_DPHI, BH_DPHI_RING, near_ring);
+    let steps = select(BH_STEPS, BH_STEPS_RING, near_ring);
 
     var u = 0.0;
     var du = 1.0 / b;
@@ -441,9 +573,8 @@ fn bh_trace(p: vec2<f32>) -> vec4<f32> {
     var acc = vec3<f32>(0.0);   // premultiplied light collected so far
     var acc_a = 0.0;            // opacity collected so far
 
-    for (var s = 0; s < BH_STEPS; s++) {
+    for (var s = 0; s < steps; s++) {
         // One RK4 step in phi.
-        let h = BH_DPHI;
         let k1u = du;
         let k1d = bh_accel(u);
         let k2u = du + 0.5 * h * k1d;
@@ -465,7 +596,7 @@ fn bh_trace(p: vec2<f32>) -> vec4<f32> {
             let du_x = mix(du, du_new, t);
             if u_x > 1e-3 {
                 let r = 1.0 / u_x;
-                if r >= BH_R_ISCO && r <= BH_R_OUT {
+                if r >= BH_R_ISCO && r <= r_out {
                     let sphi = sin(phi_k);
                     let cphi = cos(phi_k);
                     // Radial and tangential unit vectors of the ray plane.
@@ -479,7 +610,12 @@ fn bh_trace(p: vec2<f32>) -> vec4<f32> {
                     // outward when u is falling in that direction.
                     let radial_sign = select(-1.0, 1.0, du_x > 0.0);
                     let k = radial_sign * cos_psi * rhat + sin_psi * that;
-                    let e = bh_disk_emission(r, rhat, k);
+                    // How much disk the ray crosses: a grazing crossing is
+                    // longer than a perpendicular one. The floor keeps the
+                    // result finite for a ray travelling inside the plane.
+                    let mu = abs(dot(k, n));
+                    let path = clamp(1.0 / max(mu, 0.08), 1.0, 6.0);
+                    let e = bh_disk_emission(r, rhat, k, basis, path, phase, t_peak, r_out);
                     acc += (1.0 - acc_a) * e.rgb;
                     acc_a += (1.0 - acc_a) * e.a;
                     if acc_a > 0.995 {
@@ -496,11 +632,35 @@ fn bh_trace(p: vec2<f32>) -> vec4<f32> {
             break; // fell in, or escaped
         }
         // Moving outward and already past the disk edge: no more crossings.
-        if du < 0.0 && u < 1.0 / BH_R_OUT {
+        if du < 0.0 && u < 1.0 / r_out {
             break;
         }
     }
     return vec4<f32>(acc, acc_a);
+}
+
+/// One image-plane sample, with the near-ring supersampling folded in.
+///
+/// The disk images next to the photon ring are thinner than a pixel and would
+/// sparkle; four rotated rays there average them out.
+fn bh_sample(
+    p: vec2<f32>,
+    basis: mat3x3<f32>,
+    n: vec3<f32>,
+    phase: f32,
+    t_peak: f32,
+    r_out: f32,
+) -> vec4<f32> {
+    let px = max(fwidth(p.x), 1e-4);
+    let b = length(p);
+    var c = bh_trace(p, basis, n, phase, t_peak, r_out);
+    if b > BH_B_CRIT - 2.0 * px && b < BH_B_CRIT + 0.5 {
+        c = 0.25 * (bh_trace(p + px * vec2<f32>(0.125, 0.375), basis, n, phase, t_peak, r_out)
+                  + bh_trace(p + px * vec2<f32>(0.375, -0.125), basis, n, phase, t_peak, r_out)
+                  + bh_trace(p + px * vec2<f32>(-0.125, -0.375), basis, n, phase, t_peak, r_out)
+                  + bh_trace(p + px * vec2<f32>(-0.375, 0.125), basis, n, phase, t_peak, r_out));
+    }
+    return c;
 }
 
 @fragment
@@ -512,33 +672,31 @@ fn fs_blackhole(in: BlackHoleOut) -> @location(0) vec4<f32> {
     let p = vec2<f32>(in.local.x, -in.local.y);
     let b = length(p);
 
-    var c = bh_trace(p);
-
-    // Near the photon ring the disk images are thinner than a pixel and
-    // would sparkle. Average 4 rays in a rotated grid there.
-    if b > BH_B_CRIT - 2.0 * px && b < BH_B_CRIT + 0.5 {
-        c = 0.25 * (bh_trace(p + px * vec2<f32>(0.125, 0.375))
-                  + bh_trace(p + px * vec2<f32>(0.375, -0.125))
-                  + bh_trace(p + px * vec2<f32>(-0.125, -0.375))
-                  + bh_trace(p + px * vec2<f32>(-0.375, 0.125)));
+    var nv = in.normal;
+    if length(nv) < 1e-6 {
+        nv = vec3<f32>(0.0, 0.0, 1.0);
     }
+    let n = normalize(nv);
+    let basis = bh_disk_basis(n);
 
-    // A hole with nothing falling in has no luminous disk: fade it by the
-    // accretion rate (the shadow and lensing stay).
-    c = c * clamp(in.accretion, 0.0, 1.0);
+    // A fed hole grows a bigger, brighter disk; an unfed one keeps a small,
+    // faint inner flow. Scaling the *whole* quad's opacity instead (what this
+    // used to do) turned an unfed hole into a huge translucent fog, and
+    // without an HDR stage a large disk is just that: the luminance range
+    // collapses into grey. So the feed rate sets the extent, not a film of
+    // alpha over the quad, and the disk stays compact enough to read as a
+    // ring of hot gas.
+    let fill = clamp(in.accretion, 0.0, 1.0);
+    let r_out = mix(7.0, BH_R_OUT, fill * fill);
+    var c = bh_sample(p, basis, n, in.phase, in.t_peak, r_out);
+    c = c * mix(0.55, 1.0, fill);
 
     // Shadow: whatever the disk does not hide is black inside b_crit
     // and clear outside it.
     let shadow = 1.0 - smoothstep(BH_B_CRIT - px, BH_B_CRIT + px, b);
     let a = c.a + (1.0 - c.a) * shadow;
-
-    // White outline on the shadow edge, about 1.5 px wide at any zoom, drawn
-    // over everything else so a hole stays visible against bright backgrounds.
-    let ring = 1.0 - smoothstep(0.6 * px, 1.4 * px, abs(b - BH_B_CRIT));
-    let a2 = a + (1.0 - a) * ring;
-    if a2 < 1e-4 {
+    if a < 1e-3 {
         discard;
     }
-    let rgb = c.rgb * (1.0 - ring) + vec3<f32>(1.0) * ring;
-    return vec4<f32>(rgb / a2, a2);
+    return vec4<f32>(c.rgb / max(a, 1e-3), a);
 }

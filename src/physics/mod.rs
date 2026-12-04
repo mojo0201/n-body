@@ -2013,6 +2013,59 @@ pub fn accretion_level(b: &Bodies, i: usize) -> f64 {
     level
 }
 
+/// Direction of the total angular momentum of the matter around black hole
+/// `i`, in world axes: the plane an accretion disk would settle into.
+///
+/// A disk forms from the gas that falls in, so its plane is perpendicular to
+/// the summed `m (r - r_i) x (v - v_i)` of the surrounding matter. Mass
+/// weighting makes it follow the orbiting stars and planets rather than the
+/// (much lighter, far more numerous) belt tracers, and because the result is
+/// a *world* vector the renderer can let the disk turn with the camera
+/// instead of fixing it to the screen.
+///
+/// Only matter within `1000 AU` counts: the belt of a host half a light-day
+/// away has no business deciding the orientation of a hole in the middle of
+/// the system.
+///
+/// Returns `[0, 0, 1]` when there is nothing to average over (an isolated
+/// hole) or when the sum is degenerate (purely radial infall, where the
+/// angular momentum cancels exactly).
+pub fn disk_normal(b: &Bodies, i: usize) -> [f64; 3] {
+    let fallback = [0.0, 0.0, 1.0];
+    if i >= b.len() {
+        return fallback;
+    }
+    let r_max = 1000.0 * au_in_gm();
+    let (mut lx, mut ly, mut lz) = (0.0, 0.0, 0.0);
+    // Sum of the magnitudes, to notice when the vector sum cancels.
+    let mut scale = 0.0;
+    for k in 0..b.len() {
+        if k == i || b.dead[k] || !(b.m[k] > 0.0) {
+            continue;
+        }
+        let dx = b.x[k] - b.x[i];
+        let dy = b.y[k] - b.y[i];
+        let dz = b.z[k] - b.z[i];
+        let d2 = dx * dx + dy * dy + dz * dz;
+        if d2 > r_max * r_max || !(d2 > 0.0) || !d2.is_finite() {
+            continue;
+        }
+        let dvx = b.vx[k] - b.vx[i];
+        let dvy = b.vy[k] - b.vy[i];
+        let dvz = b.vz[k] - b.vz[i];
+        let m = b.m[k];
+        lx += m * (dy * dvz - dz * dvy);
+        ly += m * (dz * dvx - dx * dvz);
+        lz += m * (dx * dvy - dy * dvx);
+        scale += m * d2.sqrt() * (dvx * dvx + dvy * dvy + dvz * dvz).sqrt();
+    }
+    let l = (lx * lx + ly * ly + lz * lz).sqrt();
+    if !l.is_finite() || !(l > 1e-9 * scale) || !(l > 0.0) {
+        return fallback;
+    }
+    [lx / l, ly / l, lz / l]
+}
+
 /// Hill radius of body `i` around host `h`, in simulation units.
 #[inline]
 pub fn hill_radius(b: &Bodies, i: usize, h: usize) -> f64 {

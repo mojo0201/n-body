@@ -312,12 +312,26 @@ every later draw.
 - Planet colours follow equilibrium temperature: giants by Sudarsky class, rocky
   worlds from frozen to lava.
 - Stars are limb-darkened (I = 1 − u(1 − μ), u from colour: red stars darken more than blue ones).
-- Active comets (inside ~4 AU) show a blue ion tail pointing away from the host and a shorter, curved,
-  yellowish dust tail (`render::build_comet_tails`).
-- Black holes have a thin white outline on their shadow edge.
-- Black-hole accretion disks are drawn only while the hole is fed (a donor
-  overflowing its Roche lobe, or a very luminous star close by); otherwise only the
-  shadow shows.
+- Active comets show a feathered blue ion tail pointing away from the host and a
+  shorter, curved, brighter dust tail that lags the nucleus, plus a coma at the
+  nucleus (`render::build_comet_tails`, `comet_activity_from_au`). Activity
+  switches on inside ~4 AU and then falls as 1/r²; a tail too short to span two
+  pixels is dropped in favour of the coma, so a distant comet is a point with a
+  smudge rather than a lampshade on a sub-pixel nucleus.
+- Black holes are ray-traced through Schwarzschild spacetime: the shadow, the near
+  side of the disk in front of it, the far side bent over the top and under the
+  bottom, and the photon ring from rays that circle the hole (rays near the
+  critical impact parameter are integrated three turns deep, the rest stop after
+  one and a half).
+- The disk lies in the plane of the angular momentum of the matter around the
+  hole (`physics::disk_normal`), so it turns with the camera instead of keeping
+  one fixed pose in view space, and its peak temperature follows the hole's mass
+  (white-hot for a stellar-mass hole, deep orange for a supermassive one). A hole
+  with nothing falling in keeps a compact, fainter inner flow rather than going
+  completely dark; feeding it (a donor overflowing its Roche lobe, or a very
+  luminous star within 100 AU) grows and brightens the disk. Bodies farther than
+  the hole are painted before its shadow and bodies in front of it after, so the
+  shadow occludes what is behind it without swallowing what is in front.
 
 ## Boosts and physical mode
 

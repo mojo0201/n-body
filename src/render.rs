@@ -21,8 +21,8 @@
 //!     luminous body (stars, brown/white dwarfs, neutron stars).
 //!   * `blackhole_pipeline` - instanced triangle strip, one quad per black
 //!     hole; the fragment shader traces rays through Schwarzschild spacetime.
-//!   * `comet_pipeline` - additive triangle list for comet tails. Reserved:
-//!     `main.rs` currently uploads no tail vertices, so it never draws.
+//!   * `comet_pipeline` - additive triangle list, a feathered ribbon per comet
+//!     tail (ion and dust); the coma rides the glow pipeline.
 //!
 //! Cameras
 //! -------
@@ -141,13 +141,43 @@ pub struct GlowInstance {
 }
 
 /// One black hole. `pos` is camera-relative. `radius` is the event horizon.
+///
+/// Offsets: pos 0, radius 12, accretion 16, normal 20, t_peak 32, phase 36;
+/// stride 40.
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable)]
 pub struct BlackHoleInstance {
     pub pos: [f32; 3],
     pub radius: f32,
-    /// 0..1 strength of the accretion disk; 0 draws only the shadow.
+    /// 0..1 how strongly the disk is fed; the shader adds a faint floor so a
+    /// lone hole still shows a thin inner flow instead of nothing.
     pub accretion: f32,
+    /// Unit normal of the disk plane, world axes. The gas settles into the
+    /// plane of its own angular momentum (`physics::disk_normal`), so the
+    /// disk turns with the camera instead of being welded to the screen.
+    pub normal: [f32; 3],
+    /// Colour temperature of the brightest part of the disk, in kelvin.
+    pub t_peak: f32,
+    /// Angle of the disk's azimuthal pattern, radians. Advances with the
+    /// simulation so the spiral shears as the gas orbits; wrapped on the CPU
+    /// in f64, so it never loses f32 precision however old the system is.
+    pub phase: f32,
+}
+
+/// One vertex of a comet tail ribbon. `pos` is world space (the comet
+/// pipeline uses the world camera, like orbit lines).
+///
+/// `along` runs 0 at the nucleus to 1 at the tip and `side` runs -1..1 across
+/// the ribbon, so the fragment shader can feather both edges analytically
+/// instead of relying on vertex colour interpolation alone. Tint and base
+/// alpha ride in `color`. Stride 24.
+#[repr(C)]
+#[derive(Copy, Clone, Pod, Zeroable)]
+pub struct CometVertex {
+    pub pos: [f32; 3],
+    pub along: f32,
+    pub side: f32,
+    pub color: [u8; 4],
 }
 
 // ---------------------------------------------------------------------------
@@ -267,7 +297,8 @@ const GLOW_ATTRIBUTES: &[wgpu::VertexAttribute] = &[
     },
 ];
 
-/// `BlackHoleInstance`: pos, horizon radius, accretion strength.
+/// `BlackHoleInstance`: pos, horizon radius, accretion, disk normal, peak
+/// temperature, pattern phase.
 const BLACKHOLE_ATTRIBUTES: &[wgpu::VertexAttribute] = &[
     wgpu::VertexAttribute {
         format: wgpu::VertexFormat::Float32x3,
@@ -284,12 +315,62 @@ const BLACKHOLE_ATTRIBUTES: &[wgpu::VertexAttribute] = &[
         offset: 16,
         shader_location: 2,
     },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x3,
+        offset: 20,
+        shader_location: 3,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32,
+        offset: 32,
+        shader_location: 4,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32,
+        offset: 36,
+        shader_location: 5,
+    },
+];
+
+/// `CometVertex`: pos, along, side, `Unorm8x4` colour.
+const COMET_ATTRIBUTES: &[wgpu::VertexAttribute] = &[
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x3,
+        offset: 0,
+        shader_location: 0,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32,
+        offset: 12,
+        shader_location: 1,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32,
+        offset: 16,
+        shader_location: 2,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Unorm8x4,
+        offset: 20,
+        shader_location: 3,
+    },
 ];
 
 /// Radius of the black shadow in horizon radii: 3·sqrt(3)/2. A distant
 /// observer sees this disc, not the horizon itself, because light bends.
 /// The shader traces rays and uses the same number (`BH_B_CRIT`).
 const BH_SHADOW_IN_RS: f64 = 2.598_076;
+
+/// How fast the accretion disk's azimuthal pattern turns, in radians per
+/// simulation time unit.
+///
+/// The real inner disk orbits in milliseconds around a stellar-mass hole and
+/// in hours around a supermassive one; at any watchable frame rate both are a
+/// strobe. This is an artistic rate — roughly one turn per 25 s at the Solar
+/// preset's ~10 steps/s. Tying it to simulated time rather than wall time
+/// keeps the pattern frozen while the simulation is paused, like everything
+/// else in the scene.
+const BH_PATTERN_RATE: f64 = 12.0;
 
 /// Glow strength factor from luminosity `l` in L☉. A log scale: 1 at the
 /// Sun, about 0.6 at 0.01 L☉, about 1.4 at 100 L☉. Clamped so a very dim
@@ -392,6 +473,56 @@ fn planet_color_for_temp(t: f64, m: f64, class: BodyClass) -> Option<[f32; 3]> {
     None
 }
 
+/// How active a comet is at heliocentric distance `r_au`, as a fraction of its
+/// peak (which is normalised to 1 at 1 AU, near perihelion for a typical
+/// Jupiter-family comet).
+///
+/// Water-ice sublimation turns on inside ~3–4 AU, so `onset` is a smooth
+/// step over that band; past it the production rate falls as the inverse
+/// square of the distance, the way the sublimation rate follows the incident
+/// flux. The old curve (`smoothstep` over 1.5–4 AU) stayed bright out to 3 AU
+/// and then died abruptly, which made distant comets grow tails they should
+/// not have had.
+pub(crate) fn comet_activity_from_au(r_au: f64) -> f64 {
+    if !r_au.is_finite() || !(r_au > 0.0) {
+        return 0.0;
+    }
+    let onset = ((4.0 - r_au) / 1.5).clamp(0.0, 1.0);
+    let onset = onset * onset * (3.0 - 2.0 * onset);
+    onset * (1.0 / (r_au * r_au)).min(1.0)
+}
+
+/// `comet_activity_from_au` for body `i`, using the distance to its host
+/// star (the same distance `body_color` shades by).
+pub(crate) fn comet_activity(b: &Bodies, i: usize) -> f64 {
+    comet_activity_from_au(physics::host_distance(b, i) / physics::au_in_gm())
+}
+
+/// Colour temperature at the brightest part of an accretion disk, in kelvin.
+///
+/// A thin disk at a fixed Eddington ratio peaks at `T ∝ M^(-1/4)`: a 10 M☉
+/// remnant radiates in the X-rays, a supermassive hole in the optical. The
+/// shader cannot show 10^7 K (everything past 40,000 K is the same blue), and
+/// a blue-white disk reads as grey haze at partial opacity, so the mapping is
+/// anchored at 9000 K for a 10 M☉ hole — white-hot, with a blue cast — and
+/// falls to deep orange for a billion-solar-mass one.
+fn bh_peak_temp(m_sun: f64) -> f64 {
+    if !m_sun.is_finite() || !(m_sun > 0.0) {
+        return 6000.0;
+    }
+    (9_000.0 * (m_sun / 10.0).powf(-0.25)).clamp(3000.0, 20_000.0)
+}
+
+/// Brightness of the disk for a given feed level (`physics::accretion_level`).
+///
+/// Even a hole with nothing falling in keeps a faint inner flow: the ISCO of
+/// a gas-rich galaxy is never perfectly empty, and, more to the point, a shadow
+/// with no light around it is invisible. The floor is what lets the white
+/// outline that used to draw attention to a hole be deleted.
+fn bh_disk_fill(level: f64) -> f64 {
+    0.35 + 0.65 * level.clamp(0.0, 1.0)
+}
+
 /// Color for a body, by kind + subclass. Stars use spectral class (giants are
 /// red), brown dwarfs their temperature class, remnants fixed colours.
 /// Planets are tinted by distance from their host (blue near, warm far);
@@ -450,10 +581,10 @@ pub fn body_color(b: &Bodies, i: usize) -> [f32; 3] {
             // surface of a real comet nucleus.
             if b.origin[i] == BodyOrigin::Comet {
                 // Smooth blend: dark, tar-like nucleus far out, bright
-                // point (coma core) when active. No hard switch.
-                let d_au = physics::host_distance(b, i) / physics::au_in_gm();
-                let t = (((4.0 - d_au) / 2.5).clamp(0.0, 1.0)) as f32;
-                let t = t * t * (3.0 - 2.0 * t);
+                // point (coma core) when active. The square root of the
+                // production rate, because the visible brightness of a coma
+                // grows far more slowly than the gas output.
+                let t = comet_activity(b, i).sqrt() as f32;
                 let (dark, lit) = ([0.30f32, 0.31, 0.34], [0.95f32, 0.97, 1.00]);
                 return [
                     dark[0] + (lit[0] - dark[0]) * t,
@@ -507,21 +638,131 @@ pub fn body_color(b: &Bodies, i: usize) -> [f32; 3] {
 // Body instance construction
 // ---------------------------------------------------------------------------
 
-/// Comet tails: for each active comet (inside ~4 AU of its host, fading in as
-/// in `body_color`) a blue ion tail pointing straight away from the host and a
-/// shorter, curved, yellowish dust tail bent back along the orbit. Triangles in
-/// world coordinates for the additive comet pipeline; alpha fades to zero at
-/// the tip. Tail length is at least 12 px so a comet stays readable when the
-/// view is zoomed out.
-pub fn build_comet_tails(b: &Bodies, view: &View3) -> Vec<OrbitVertex> {
+/// One tail of a comet, in the shape `comet_ribbon` needs.
+struct TailSpec {
+    /// Unit direction of the tail (anti-sunward for both tails).
+    dir: [f64; 3],
+    /// Unit direction the tail curls away from as it lengthens: the
+    /// direction the nucleus is moving, so the dust is left behind.
+    lag: [f64; 3],
+    /// How far the tip is pulled back, as a fraction of the length.
+    bend: f64,
+    /// Length in world units.
+    len: f64,
+    /// Half-width at the nucleus and at the tip, in world units.
+    w0: f64,
+    w1: f64,
+    tint: [u8; 3],
+    /// Base opacity at the nucleus, before the shader's falloff.
+    alpha: f64,
+}
+
+/// Append one feathered ribbon to `out`: ten segments from `centre` along
+/// `spec.dir`, curling `spec.bend` of its length toward `-spec.lag` and
+/// widening from `w0` to `w1`.
+///
+/// The cross-section runs along `dir x view_dir`, i.e. across the line of
+/// sight, so the ribbon always faces the camera. A tail pointing straight at
+/// the camera has no such direction: the fallback is any axis across the view,
+/// which makes a head-on tail a small round blob instead of a sliver at a
+/// random screen angle (what the old single-triangle builder produced).
+fn comet_ribbon(out: &mut Vec<CometVertex>, centre: [f64; 3], spec: &TailSpec, vd: [f64; 3]) {
+    const COMET_SEGMENTS: usize = 10;
+    let cross = |a: [f64; 3], c: [f64; 3]| {
+        [
+            a[1] * c[2] - a[2] * c[1],
+            a[2] * c[0] - a[0] * c[2],
+            a[0] * c[1] - a[1] * c[0],
+        ]
+    };
+    let norm = |v: [f64; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    let mut n = cross(spec.dir, vd);
+    let mut nl = norm(n);
+    if !(nl > 1e-9) {
+        let up = if vd[2].abs() < 0.9 {
+            [0.0, 0.0, 1.0]
+        } else {
+            [1.0, 0.0, 0.0]
+        };
+        n = cross(vd, up);
+        nl = norm(n);
+    }
+    if !(nl > 1e-9) || !nl.is_finite() {
+        return; // view_dir is degenerate; nothing sensible to draw
+    }
+    n = [n[0] / nl, n[1] / nl, n[2] / nl];
+
+    let base = [
+        spec.tint[0],
+        spec.tint[1],
+        spec.tint[2],
+        (spec.alpha * 255.0).clamp(0.0, 255.0) as u8,
+    ];
+    // Point at fraction `s` along the tail.
+    let at = |s: f64| -> [f64; 3] {
+        let b = spec.bend * spec.len * s * s;
+        [
+            centre[0] + spec.dir[0] * spec.len * s - spec.lag[0] * b,
+            centre[1] + spec.dir[1] * spec.len * s - spec.lag[1] * b,
+            centre[2] + spec.dir[2] * spec.len * s - spec.lag[2] * b,
+        ]
+    };
+    let mut prev = at(0.0);
+    let mut prev_w = spec.w0;
+    for seg in 0..COMET_SEGMENTS {
+        let s0 = seg as f64 / COMET_SEGMENTS as f64;
+        let s = (seg + 1) as f64 / COMET_SEGMENTS as f64;
+        let cur = at(s);
+        let cur_w = spec.w0 + (spec.w1 - spec.w0) * s;
+        let edge = |p: [f64; 3], w: f64, k: f64| -> [f64; 3] {
+            [
+                p[0] + n[0] * w * k,
+                p[1] + n[1] * w * k,
+                p[2] + n[2] * w * k,
+            ]
+        };
+        let a = edge(prev, prev_w, -1.0);
+        let b = edge(prev, prev_w, 1.0);
+        let c = edge(cur, cur_w, 1.0);
+        let d = edge(cur, cur_w, -1.0);
+        let push = |out: &mut Vec<CometVertex>, p: [f64; 3], along: f64, side: f64| {
+            out.push(CometVertex {
+                pos: [p[0] as f32, p[1] as f32, p[2] as f32],
+                along: along as f32,
+                side: side as f32,
+                color: base,
+            });
+        };
+        // Two triangles per segment, wound independently.
+        push(out, a, s0, -1.0);
+        push(out, b, s0, 1.0);
+        push(out, c, s, 1.0);
+        push(out, a, s0, -1.0);
+        push(out, c, s, 1.0);
+        push(out, d, s, -1.0);
+        prev = cur;
+        prev_w = cur_w;
+    }
+}
+
+/// Comet tails: for each active comet a blue ion tail pointing straight away
+/// from the host and a shorter, curved, yellowish dust tail bent back along
+/// the orbit.
+///
+/// Both are feathered ribbons in world coordinates for the additive comet
+/// pipeline (`comet_ribbon`): `along` and `side` ride on the vertices so the
+/// fragment shader softens the cross-section and the tip analytically. Length
+/// follows the production rate (`comet_activity_from_au`), and a tail shorter
+/// than a couple of pixels is dropped entirely — the coma (a glow sprite, see
+/// `build_glow_instances`) keeps the comet visible at wide zoom, instead of
+/// the old 12-pixel minimum length that turned distant comets into lamps.
+pub fn build_comet_tails(b: &Bodies, view: &View3) -> Vec<CometVertex> {
     let mut out = Vec::new();
     if !b.parent_cache_valid {
         return out;
     }
     let au = physics::au_in_gm();
     let z = view.zoom.max(1e-6);
-    // Tails are flat ribbons that face the viewer: their width runs along
-    // `tail × view_dir`.
     let vd = view.view_dir();
     for i in 0..b.len() {
         if b.dead[i] || b.origin[i] != BodyOrigin::Comet {
@@ -537,75 +778,63 @@ pub fn build_comet_tails(b: &Bodies, view: &View3) -> Vec<OrbitVertex> {
         let dy = b.y[i] - b.y[h];
         let dz = b.z[i] - b.z[h];
         let d = dx.hypot(dy).hypot(dz);
-        if !(d > 0.0) {
+        if !(d > 0.0) || !d.is_finite() {
             continue;
         }
-        let t = ((4.0 - d / au) / 2.5).clamp(0.0, 1.0);
-        let act = t * t * (3.0 - 2.0 * t);
+        let act = comet_activity_from_au(d / au);
         if act < 0.02 {
             continue;
         }
+        let len = 0.6 * au * act.sqrt();
+        if len * z < 2.0 {
+            continue; // sub-pixel: the coma carries it
+        }
+        let centre = [b.x[i], b.y[i], b.z[i]];
         let (ux, uy, uz) = (dx / d, dy / d, dz / d); // away from the host
-        let len = (0.5 * au).max(12.0 / z) * act;
         // Velocity direction relative to the host, for the curved dust tail.
         let (vx, vy, vz) = (b.vx[i] - b.vx[h], b.vy[i] - b.vy[h], b.vz[i] - b.vz[h]);
-        let v = vx.hypot(vy).hypot(vz).max(1e-30);
-        let (mut tx, mut ty, mut tz) = (ux - 0.4 * vx / v, uy - 0.4 * vy / v, uz - 0.4 * vz / v);
-        let tn = tx.hypot(ty).hypot(tz).max(1e-30);
-        tx /= tn;
-        ty /= tn;
-        tz /= tn;
-        let mut tri = |dir: [f64; 3], l: f64, w: f64, col: [u8; 3], a: f64| {
-            // Width direction: perpendicular to the tail and to the line of sight.
-            let mut n = [
-                dir[1] * vd[2] - dir[2] * vd[1],
-                dir[2] * vd[0] - dir[0] * vd[2],
-                dir[0] * vd[1] - dir[1] * vd[0],
-            ];
-            let nl = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-            if nl > 1e-9 {
-                n = [n[0] / nl, n[1] / nl, n[2] / nl];
-            } else {
-                n = [-dir[1], dir[0], 0.0]; // tail along the line of sight
-            }
-            let (cx, cy, cz) = (b.x[i], b.y[i], b.z[i]);
-            let alpha = (a * act * 255.0).clamp(0.0, 255.0) as u8;
-            let base = [col[0], col[1], col[2], alpha];
-            let tip = [col[0], col[1], col[2], 0];
-            let p = |s: f64, k: [f64; 3]| -> [f32; 3] {
-                [
-                    (cx + k[0] * s) as f32,
-                    (cy + k[1] * s) as f32,
-                    (cz + k[2] * s) as f32,
-                ]
-            };
-            out.push(OrbitVertex {
-                pos: p(w, n),
-                color: base,
-            });
-            out.push(OrbitVertex {
-                pos: p(-w, n),
-                color: base,
-            });
-            out.push(OrbitVertex {
-                pos: p(l, dir),
-                color: tip,
-            });
+        let v = vx.hypot(vy).hypot(vz);
+        let lag = if v > 0.0 {
+            [vx / v, vy / v, vz / v]
+        } else {
+            [0.0; 3]
         };
-        let w_min = 1.0 / z;
-        tri(
-            [ux, uy, uz],
-            len,
-            (0.03 * len).max(w_min),
-            [120, 170, 255],
-            0.45,
+        // One pixel of width in world units, so a tail never collapses into a
+        // hairline however far the camera is.
+        let w_px = 1.2 / z;
+        // Ion tail: straight, narrow, nearly parallel-sided. The gas is swept
+        // out along the field lines, so it does not lag.
+        comet_ribbon(
+            &mut out,
+            centre,
+            &TailSpec {
+                dir: [ux, uy, uz],
+                lag: [0.0; 3],
+                bend: 0.0,
+                len,
+                w0: (0.03 * len).max(w_px),
+                w1: (0.05 * len).max(w_px),
+                tint: [120, 170, 255],
+                alpha: 0.55 * act,
+            },
+            vd,
         );
-        tri(
-            [tx, ty, tz],
-            0.65 * len,
-            (0.10 * len).max(1.5 * w_min),
-            [255, 238, 200],
-            0.30,
+        // Dust tail: shorter and brighter, a curved fan. Grains of different
+        // beta lag by different amounts, which is what fans it out.
+        comet_ribbon(
+            &mut out,
+            centre,
+            &TailSpec {
+                dir: [ux, uy, uz],
+                lag,
+                bend: 0.5,
+                len: 0.8 * len,
+                w0: (0.04 * len).max(1.2 * w_px),
+                w1: (0.16 * len).max(1.2 * w_px),
+                tint: [255, 242, 215],
+                alpha: 0.50 * act,
+            },
+            vd,
         );
     }
     out
@@ -721,6 +950,13 @@ pub struct Renderer {
     instance_capacity: u64,
     body_count: u32,
     instance_scratch: Vec<BodyInstance>,
+    /// View-space depth of each instance in `instance_scratch`, descending
+    /// (far to near). `body_split` uses it to slot the black-hole shadow into
+    /// the painter's order.
+    body_depth: Vec<f64>,
+    /// How many body instances sit farther than the (single) black hole.
+    /// Instances `0..body_split` draw before the hole, the rest after it.
+    body_split: u32,
     // Per-frame light sources (x, y, luminosity in L☉) and per-body
     // luminosity. Kept between frames to avoid new allocations.
     light_scratch: Vec<(f64, f64, f64, f64)>,
@@ -1101,7 +1337,16 @@ fn create_dust_resources(
     (dust_pipeline, dust_fields_buf, dust_fields_bg)
 }
 
-/// Comet tails (orbit vertex format, additive triangles).
+/// Vertex layout of the comet-tail ribbons.
+fn comet_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
+    wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<CometVertex>() as u64,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: COMET_ATTRIBUTES,
+    }
+}
+
+/// Comet tails (feathered ribbons, additive triangles).
 fn create_comet_pipeline(ctx: &PipelineContext) -> wgpu::RenderPipeline {
     let device = ctx.device;
     let shader = &ctx.shader;
@@ -1109,20 +1354,20 @@ fn create_comet_pipeline(ctx: &PipelineContext) -> wgpu::RenderPipeline {
     let msaa_state = ctx.msaa;
     let format = ctx.format;
     let additive = additive_blend();
-    // ---- Comet pipeline: orbit vertex format, triangles, additive ----
+    // ---- Comet pipeline: own vertex layout, triangles, additive ----
 
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("comet-pipeline"),
         layout: Some(pipeline_layout),
         vertex: wgpu::VertexState {
             module: shader,
-            entry_point: Some("vs_orbit"),
-            buffers: &[Some(orbit_vertex_layout())],
+            entry_point: Some("vs_comet"),
+            buffers: &[Some(comet_vertex_layout())],
             compilation_options: Default::default(),
         },
         fragment: Some(wgpu::FragmentState {
             module: shader,
-            entry_point: Some("fs_orbit"),
+            entry_point: Some("fs_comet"),
             targets: &[Some(wgpu::ColorTargetState {
                 format,
                 blend: Some(additive),
@@ -1316,6 +1561,8 @@ impl Renderer {
             instance_capacity,
             body_count: 0,
             instance_scratch: Vec::new(),
+            body_depth: Vec::new(),
+            body_split: 0,
             light_scratch: Vec::new(),
             lum_scratch: Vec::new(),
             color_scratch: Vec::new(),
@@ -1492,14 +1739,18 @@ impl Renderer {
             self.instance_scratch.push(inst);
         }
         // Painter's order: far bodies first. A stable sort leaves a top-down
-        // (all depths equal) scene in its old index order.
-        if !view.is_top_down() || depth.iter().any(|&d| d != 0.0) {
+        // (all depths equal) scene in its old index order. The sorted depths
+        // are kept so a black hole can be slotted into the same order.
+        self.body_depth = if !view.is_top_down() || depth.iter().any(|&d| d != 0.0) {
             let mut order: Vec<usize> = (0..self.instance_scratch.len()).collect();
             order.sort_by(|&a, &c| depth[c].total_cmp(&depth[a]));
             let sorted: Vec<BodyInstance> =
                 order.iter().map(|&k| self.instance_scratch[k]).collect();
             self.instance_scratch = sorted;
-        }
+            order.iter().map(|&k| depth[k]).collect()
+        } else {
+            depth
+        };
         self.body_count = self.instance_scratch.len() as u32;
     }
 
@@ -1532,8 +1783,9 @@ impl Renderer {
 
     /// One halo per luminous body. Radius and intensity are per-kind: stars
     /// get a big soft halo, brown dwarfs a modest one, white dwarfs a tight
-    /// cool halo, neutron stars a pinprick of intense blue-white. Black holes
-    /// are skipped (they would read as a spurious emission ring).
+    /// cool halo, neutron stars a pinprick of intense blue-white. Active
+    /// comets get their coma from here. Black holes are skipped (they would
+    /// read as a spurious emission ring).
     fn build_glow_instances(
         &mut self,
         b: &Bodies,
@@ -1545,6 +1797,33 @@ impl Renderer {
         let n = b.len();
         self.glow_scratch.clear();
         for i in 0..n {
+            // A comet gets a coma rather than a blackbody halo: the gas cloud
+            // around the nucleus, which is what makes a comet visible at all
+            // once its tail is too short to draw (see `build_comet_tails`).
+            // It is far larger than the (sub-pixel) nucleus and brightens with
+            // the production rate.
+            if b.origin[i] == BodyOrigin::Comet
+                && matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet)
+            {
+                let act = comet_activity(b, i);
+                if act < 0.02 {
+                    continue;
+                }
+                let (cx, cy, cz) = position_of(b, i, override_body);
+                let coma_px = 1.5 + 5.0 * act.sqrt();
+                self.glow_scratch.push(GlowInstance {
+                    pos: [
+                        (cx - cam[0]) as f32,
+                        (cy - cam[1]) as f32,
+                        (cz - cam[2]) as f32,
+                    ],
+                    radius: (coma_px / zoom.max(1e-6) as f64) as f32,
+                    intensity: (0.20 + 0.45 * act.sqrt()) as f32,
+                    color: self.color_scratch[i],
+                    _pad: 0.0,
+                });
+                continue;
+            }
             // Stars, brown dwarfs and white dwarfs glow in proportion to their
             // luminosity. A neutron star keeps a fixed pinprick: most of its
             // light is X-rays.
@@ -1593,6 +1872,9 @@ impl Renderer {
         let cam = view.cam;
         let n = b.len();
         self.blackhole_scratch.clear();
+        // View depth of the single hole, for `body_split`. `None` when there is
+        // no hole, or more than one.
+        let mut bh_depth: Option<f64> = None;
         for i in 0..n {
             if b.kind[i] != BodyKind::BlackHole {
                 continue;
@@ -1603,6 +1885,10 @@ impl Renderer {
             // The floor keeps the shadow at least 4 px in radius, so a hole
             // does not vanish at wide zoom.
             let r_world = b.r[i].max(4.0 / (BH_SHADOW_IN_RS * zoom.max(1e-6) as f64));
+            // The gas settles into the plane of its own angular momentum, so
+            // the disk belongs to this system and turns with the camera
+            // instead of keeping one fixed pose in view space.
+            let nrm = physics::disk_normal(b, i);
             self.blackhole_scratch.push(BlackHoleInstance {
                 pos: [
                     (bx - cam[0]) as f32,
@@ -1610,10 +1896,30 @@ impl Renderer {
                     (bz - cam[2]) as f32,
                 ],
                 radius: r_world as f32,
-                accretion: physics::accretion_level(b, i) as f32,
+                accretion: bh_disk_fill(physics::accretion_level(b, i)) as f32,
+                normal: [nrm[0] as f32, nrm[1] as f32, nrm[2] as f32],
+                t_peak: bh_peak_temp(b.m[i] / physics::M_SUN_ME) as f32,
+                phase: (b.time * BH_PATTERN_RATE).rem_euclid(std::f64::consts::TAU) as f32,
             });
+            bh_depth = Some(view.project([bx, by, bz])[2]);
         }
         self.blackhole_count = self.blackhole_scratch.len() as u32;
+
+        // Painter's order covers the hole and the bodies together: bodies are
+        // sorted far to near, so the shadow has to be painted after the bodies
+        // behind it and before the bodies in front. With a single hole that
+        // split is exact; with several, every body is painted first and the
+        // holes go on top (a hole in front of a hole is a rare enough
+        // configuration not to justify sorting quads against each other).
+        self.body_split = self.body_count;
+        if self.blackhole_count == 1
+            && self.body_depth.len() == self.body_count as usize
+            && let Some(d) = bh_depth
+        {
+            // `body_depth` is descending, so "farther than the hole" is a
+            // prefix of the instance buffer.
+            self.body_split = self.body_depth.partition_point(|&dd| dd > d) as u32;
+        }
     }
 
     /// Choose which dust fields are visible, rebuild their point list when the
@@ -1850,14 +2156,13 @@ impl Renderer {
         self.trail_vert_count = verts.len() as u32;
     }
 
-    /// Upload comet tail and coma vertices. World-space coordinates, same
-    /// vertex format and pipeline as orbits/trails, so alpha blends the
-    /// same way.
+    /// Upload comet tail vertices. World-space coordinates with their own
+    /// vertex layout (`CometVertex`), additive like the dust and glow.
     pub fn set_comet_tail_vertices(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        verts: &[OrbitVertex],
+        verts: &[CometVertex],
     ) {
         if verts.is_empty() {
             self.comet_tail_vert_count = 0;
@@ -1882,9 +2187,18 @@ impl Renderer {
         self.trail_vert_count
     }
 
+    /// Draw a range of body instances (instanced quads, `draw(0..4, range)`).
+    fn draw_bodies(&self, pass: &mut wgpu::RenderPass<'static>, range: std::ops::Range<u32>) {
+        pass.set_pipeline(&self.body_pipeline);
+        pass.set_bind_group(0, &self.camera_bg, &[]);
+        pass.set_vertex_buffer(0, self.instance_buf.slice(..));
+        pass.draw(0..4, range);
+    }
+
     /// Record the draw calls. Order, bottom to top: glow, dust, trails,
-    /// comet tails, orbits, black holes, flashes, bodies. `pass` is `'static`
-    /// because the caller erased the encoder borrow with `forget_lifetime()`.
+    /// comet tails, orbits, the bodies behind a black hole, the hole, the
+    /// bodies in front of it, flashes. `pass` is `'static` because the caller
+    /// erased the encoder borrow with `forget_lifetime()`.
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'static>) {
         // Glow first: halos read as background scatter, so bodies, trails
         // and flashes all draw on top of them. Additive blending means
@@ -1922,23 +2236,27 @@ impl Renderer {
             pass.set_vertex_buffer(0, self.orbit_buf.slice(..));
             pass.draw(0..self.orbit_vert_count, 0..1);
         }
+        // Bodies farther than the hole, the shadow (which hides them), then the
+        // bodies in front of it. Without the split either every body is
+        // swallowed by the shadow or every body paints over it.
+        let split = self.body_split.min(self.body_count);
+        if split > 0 {
+            self.draw_bodies(pass, 0..split);
+        }
         if self.blackhole_count > 0 {
             pass.set_pipeline(&self.blackhole_pipeline);
             pass.set_bind_group(0, &self.camera_bg, &[]);
             pass.set_vertex_buffer(0, self.blackhole_buf.slice(..));
             pass.draw(0..4, 0..self.blackhole_count);
         }
+        if split < self.body_count {
+            self.draw_bodies(pass, split..self.body_count);
+        }
         if self.flash_instance_count > 0 {
             pass.set_pipeline(&self.flash_pipeline);
             pass.set_bind_group(0, &self.camera_bg, &[]);
             pass.set_vertex_buffer(0, self.flash_buf.slice(..));
             pass.draw(0..4, 0..self.flash_instance_count);
-        }
-        if self.body_count > 0 {
-            pass.set_pipeline(&self.body_pipeline);
-            pass.set_bind_group(0, &self.camera_bg, &[]);
-            pass.set_vertex_buffer(0, self.instance_buf.slice(..));
-            pass.draw(0..4, 0..self.body_count);
         }
     }
 }
@@ -2041,6 +2359,18 @@ mod tests {
                 "OrbitIn",
             ),
             (
+                "CometVertex",
+                COMET_ATTRIBUTES,
+                size_of::<CometVertex>(),
+                &[
+                    (offset_of!(CometVertex, pos), size_of::<[f32; 3]>()),
+                    (offset_of!(CometVertex, along), size_of::<f32>()),
+                    (offset_of!(CometVertex, side), size_of::<f32>()),
+                    (offset_of!(CometVertex, color), size_of::<[u8; 4]>()),
+                ],
+                "CometIn",
+            ),
+            (
                 "FlashInstance",
                 FLASH_ATTRIBUTES,
                 size_of::<FlashInstance>(),
@@ -2082,6 +2412,9 @@ mod tests {
                     (offset_of!(BlackHoleInstance, pos), size_of::<[f32; 3]>()),
                     (offset_of!(BlackHoleInstance, radius), size_of::<f32>()),
                     (offset_of!(BlackHoleInstance, accretion), size_of::<f32>()),
+                    (offset_of!(BlackHoleInstance, normal), size_of::<[f32; 3]>()),
+                    (offset_of!(BlackHoleInstance, t_peak), size_of::<f32>()),
+                    (offset_of!(BlackHoleInstance, phase), size_of::<f32>()),
                 ],
                 "BlackHoleIn",
             ),
@@ -2150,5 +2483,164 @@ mod tests {
             n, MAX_DUST_FIELDS,
             "DustFields holds {n} centres but MAX_DUST_FIELDS is {MAX_DUST_FIELDS}"
         );
+    }
+
+    /// A star with one comet `r_au` AU away, moving across the line of sight
+    /// at `v_frac` of its circular speed (so the dust tail has a direction to
+    /// lag behind). `parent_cache` is filled by hand: the tail builder reads
+    /// it rather than searching for a host.
+    fn comet_system(r_au: f64, v_frac: f64) -> (Bodies, usize) {
+        let mut b = Bodies::with_capacity(2);
+        let au = physics::au_in_gm();
+        b.push(0.0, 0.0, 0.0, 0.0, physics::M_SUN_ME, BodyKind::Star);
+        let r = r_au * au;
+        let v = v_frac * (physics::G * physics::M_SUN_ME / r).sqrt();
+        let i = b.push(r, 0.0, 0.0, v, 1e-6, BodyKind::Planet);
+        b.origin[i] = BodyOrigin::Comet;
+        b.parent_cache = vec![None, Some(0)];
+        b.parent_cache_valid = true;
+        (b, i)
+    }
+
+    /// The activity law: 1 at 1 AU, a quarter at 2 AU, nothing past the
+    /// sublimation onset, monotone in between, finite at any distance.
+    #[test]
+    fn comet_activity_falls_off_as_one_over_r_squared() {
+        assert!((comet_activity_from_au(1.0) - 1.0).abs() < 1e-12);
+        assert!((comet_activity_from_au(2.0) - 0.25).abs() < 1e-12);
+        // Inside 1 AU the inverse square is clamped: the peak is the peak.
+        assert_eq!(comet_activity_from_au(0.3), 1.0);
+        // Ice is still frozen at the snow line and beyond.
+        assert_eq!(comet_activity_from_au(4.0), 0.0);
+        assert_eq!(comet_activity_from_au(30.0), 0.0);
+
+        let mut prev = f64::INFINITY;
+        for k in 1..=60 {
+            let r = k as f64 * 0.1;
+            let a = comet_activity_from_au(r);
+            assert!(a >= 0.0 && a <= prev + 1e-15, "activity rose at {r} AU");
+            prev = a;
+        }
+        // Distances that are not distances must not poison the colour or the
+        // tail geometry with a NaN.
+        for r in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(comet_activity_from_au(r), 0.0, "r = {r}");
+        }
+    }
+
+    /// A disk always glows a little, and brighter the more it is fed. The
+    /// floor is what lets a hole be visible without the white outline it used
+    /// to be marked with.
+    #[test]
+    fn bh_disk_fill_has_a_visible_floor() {
+        assert!(bh_disk_fill(0.0) >= 0.25, "{}", bh_disk_fill(0.0));
+        assert!(bh_disk_fill(1.0) <= 1.0);
+        assert!(bh_disk_fill(0.5) > bh_disk_fill(0.0));
+        assert!(bh_disk_fill(1.0) > bh_disk_fill(0.5));
+        // Out-of-range feed levels are clamped, not extrapolated into a
+        // negative alpha or an over-bright disk.
+        assert_eq!(bh_disk_fill(-3.0), bh_disk_fill(0.0));
+        assert_eq!(bh_disk_fill(9.0), bh_disk_fill(1.0));
+    }
+
+    /// Disk temperature falls with mass (T ∝ M^-1/4, compressed into the
+    /// visible band) and always lands in that band.
+    #[test]
+    fn bh_peak_temp_falls_with_mass_and_stays_visible() {
+        assert!((bh_peak_temp(10.0) - 9_000.0).abs() < 1e-9);
+        let mut prev = f64::INFINITY;
+        for m in [3.0, 10.0, 30.0, 1e3, 1e6, 1e9] {
+            let t = bh_peak_temp(m);
+            assert!((3000.0..=20_000.0).contains(&t), "T({m} M_sun) = {t}");
+            assert!(t <= prev, "temperature rose with mass at {m} M_sun");
+            prev = t;
+        }
+        // A supermassive disk is not blue: the clamp lands it at the warm end,
+        // and a blackbody there is visibly redder than a stellar-mass one.
+        let cold = blackbody_to_rgb(bh_peak_temp(1e9));
+        let hot = blackbody_to_rgb(bh_peak_temp(10.0));
+        assert!(cold[2] < hot[2], "cold {cold:?} vs hot {hot:?}");
+        // Degenerate masses fall back to a sane value instead of NaN.
+        for m in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert!(bh_peak_temp(m).is_finite(), "m = {m}");
+        }
+    }
+
+    /// Active comets produce a soft-edged ribbon, not a hard triangle: every
+    /// corner carries a side of -1 or +1 and an `along` in 0..=1, the alpha is
+    /// positive (the falloff is the shader's job) and the geometry is finite.
+    #[test]
+    fn comet_tails_are_feathered_ribbons() {
+        let (b, _) = comet_system(1.0, 0.8);
+        // A zoom at which the 0.6 AU (≈ 90 unit) tail is ~90 px long.
+        let view = View3::new([0.0, 0.0, 0.0], 0.0, 0.0, 1.0);
+        let verts = build_comet_tails(&b, &view);
+        // Two tails, ten segments each, two triangles per segment.
+        assert_eq!(verts.len(), 2 * 10 * 6);
+        let mut max_along = 0.0f32;
+        for v in &verts {
+            assert!(v.pos.iter().all(|c| c.is_finite()), "pos {:?}", v.pos);
+            assert!((0.0..=1.0).contains(&v.along), "along {}", v.along);
+            assert_eq!(v.side.abs(), 1.0, "corners must carry side -1 or +1");
+            assert!(v.color[3] > 0, "vertex alpha {}", v.color[3]);
+            max_along = max_along.max(v.along);
+        }
+        assert!((max_along - 1.0).abs() < 1e-6, "tail must reach its tip");
+        // The two tails are tinted differently (ion blue, dust warm).
+        assert!(
+            verts.iter().any(|v| v.color[2] > v.color[0]),
+            "ion tail must be blue"
+        );
+        assert!(
+            verts.iter().any(|v| v.color[0] > v.color[2]),
+            "dust tail must be warm"
+        );
+    }
+
+    /// A tail shorter than a couple of pixels is dropped: the coma carries the
+    /// comet instead, rather than a 12-pixel lamp on a sub-pixel nucleus.
+    #[test]
+    fn comet_tails_vanish_when_sub_pixel() {
+        let (b, _) = comet_system(1.0, 0.8);
+        let view = View3::new([0.0, 0.0, 0.0], 0.0, 0.0, 1e-3);
+        assert!(build_comet_tails(&b, &view).is_empty());
+    }
+
+    /// Distant comets have no tail: sublimation has not started, which is the
+    /// case the old 4 AU smoothstep got wrong.
+    #[test]
+    fn comet_tails_need_an_active_comet() {
+        let (b, _) = comet_system(6.0, 0.8);
+        let view = View3::new([0.0, 0.0, 0.0], 0.0, 0.0, 1.0);
+        assert!(build_comet_tails(&b, &view).is_empty());
+    }
+
+    /// A tail pointing straight at the camera is the degenerate case for a
+    /// billboard: there is no "across the view" direction. It must still come
+    /// out as a finite ribbon with real width instead of a sliver of NaNs.
+    #[test]
+    fn comet_tail_pointing_at_the_camera_stays_finite() {
+        let mut b = Bodies::with_capacity(2);
+        let au = physics::au_in_gm();
+        b.push(0.0, 0.0, 0.0, 0.0, physics::M_SUN_ME, BodyKind::Star);
+        let i = b.push(0.0, 0.0, 0.0, 0.0, 1e-6, BodyKind::Planet);
+        b.z[i] = au; // 1 AU straight down the view axis of a top-down camera
+        b.origin[i] = BodyOrigin::Comet;
+        b.parent_cache = vec![None, Some(0)];
+        b.parent_cache_valid = true;
+
+        let view = View3::new([0.0, 0.0, 0.0], 0.0, 0.0, 1.0);
+        let verts = build_comet_tails(&b, &view);
+        assert_eq!(verts.len(), 2 * 10 * 6);
+        for v in &verts {
+            assert!(v.pos.iter().all(|c| c.is_finite()), "pos {:?}", v.pos);
+        }
+        // The first two vertices are the base corners of one ribbon: they must
+        // be a real width apart, not coincident.
+        let (p, q) = (verts[0].pos, verts[1].pos);
+        let w = ((p[0] - q[0]) as f64)
+            .hypot((p[1] - q[1]) as f64)
+            .hypot((p[2] - q[2]) as f64);
+        assert!(w > 0.0, "head-on tail has no width");
     }
 }
