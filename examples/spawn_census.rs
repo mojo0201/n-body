@@ -238,7 +238,7 @@ fn main() {
         pct(c.kind[4], n)
     );
     println!(
-        "M*        median {med_m:.2} Msun  <0.5: {:.1}%  >1.0: {:.1}%   (Kroupa: median 0.33, 61% below 0.5)",
+        "M*        median {med_m:.2} Msun  <0.5: {:.1}%  >1.0: {:.1}%   (birth draws: median 0.33, 61% below 0.5; massive hosts are already remnants)",
         pct(below, ms.len()),
         pct(above, ms.len())
     );
