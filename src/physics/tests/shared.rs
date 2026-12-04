@@ -266,12 +266,19 @@ pub(super) fn range_com(b: &Bodies, (s, e): (usize, usize)) -> (f64, f64) {
 /// architecture of `spawn_architecture` (no binary, so the compact-chain
 /// statistics are isolated).
 pub(super) fn solar_mass_system(seed: u128, n: usize) -> Bodies {
+    solar_mass_system_at(seed, n, 4.6)
+}
+
+/// As `solar_mass_system`, with an explicit host age — the spawner's
+/// young-only branches (`P_UNSTABLE_GIANTS`, the young debris disk) need a
+/// host inside `EARLY_MAX_AGE_GYR`.
+pub(super) fn solar_mass_system_at(seed: u128, n: usize, age_gyr: f64) -> Bodies {
     let mut b = Bodies::with_capacity(n);
     b.rng = XorShift::new(seed ^ 0xA5A5_5A5A);
     b.metallicity = 0.0;
     let mut rng = XorShift::new(seed);
     let i = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
-    b.age_gyr[i] = 4.6;
+    b.age_gyr[i] = age_gyr;
     b.set_mass(i, M_SUN_ME);
     spawn_architecture(&mut b, i, n - 1, &mut rng);
     b.refresh_parent_cache();

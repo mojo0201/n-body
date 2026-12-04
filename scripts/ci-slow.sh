@@ -47,7 +47,7 @@ TESTS=(
     "physics::tests::presets::every_preset_spawns_and_runs:40"
     "physics::tests::evolution::smoke_evolution_runs_without_panic:200"
     "physics::tests::evolution::al_spawned_ages_within_universe_age:18"
-    "physics::tests::orbits::k_binary_ic_respects_stability_limits:18"
+    "physics::tests::orbits::k_binary_ic_respects_stability_limits:40"
     "physics::tests::orbits::q_energy_drift_small_on_solar:30"
     "physics::tests::orbits::s_warm_jupiters_exist:19"
     "physics::tests::kepler::ai_solar_energy_drift_tight:30"

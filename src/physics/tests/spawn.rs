@@ -35,12 +35,12 @@ use super::shared::*;
 /// physical occurrence rate.
 #[test]
 fn g_ic_random_architecture_sane() {
-    // `debris_belt_occurrence_fraction` is 0.85 for a Sun-like star, but a
-    // belt is also *depleted* (hot-Jupiter architecture) or dropped entirely
-    // when the body budget runs out, so the realised fraction is lower:
-    // measured 130/200 = 0.65 with the current spawn mix. The 0.60 floor
-    // leaves ~2σ margin over 200 seeds and still catches the belt channel
-    // disappearing.
+    // `debris_belt_occurrence_fraction` is ~0.80 for an old Sun-like star
+    // (0.90 at birth), but a belt is also *depleted* (hot-Jupiter
+    // architecture) or its geometry has no room (a wide outer giant), and the
+    // body budget can cut it, so the realised fraction is lower: measured
+    // 105/200 = 0.52 with the current spawn mix. The 0.40 floor leaves ~2σ
+    // margin over 200 seeds and still catches the belt channel disappearing.
     let mut with_belt = 0;
     for seed in 0..200u128 {
         let mut b = Bodies::with_capacity(100);
@@ -52,7 +52,7 @@ fn g_ic_random_architecture_sane() {
         }
     }
     assert!(
-        with_belt >= 120,
+        with_belt >= 80,
         "only {}/200 seeds produced a belt",
         with_belt
     );
@@ -967,12 +967,20 @@ fn outer_belt_mass_barely_declines_with_age() {
     assert!(old > 0.5 * young, "old {} young {}", old, young);
 }
 
-/// `debris_belt_occurrence_fraction` is an *intrinsic* (formation) rate, not
-/// a detection rate — belts persist even when too faint for IR-excess
-/// surveys. The floor of 0.80 is therefore tighter than any observed rate.
+/// `debris_belt_occurrence_fraction` is an *intrinsic* (formation) rate, not a
+/// detection rate — belts persist even when too faint for IR-excess surveys.
+/// It is age-dependent: a young system is close to universal, a 2-Gyr-old one
+/// settles at ~0.80 for a solar-mass host.
 #[test]
-fn debris_belt_occurrence_is_near_universal() {
-    assert!(debris_belt_occurrence_fraction(1.0, 10.0) >= 0.80);
+fn debris_belt_occurrence_declines_with_age() {
+    let young = debris_belt_occurrence_fraction(1.0, 0.0);
+    let old = debris_belt_occurrence_fraction(1.0, 10.0);
+    assert!(young >= 0.85, "young {young}");
+    assert!((0.75..=0.82).contains(&old), "old {old}");
+    assert!(young > old, "no age trend: young {young} old {old}");
+    // M dwarfs slightly lower, massive stars slightly higher.
+    assert!(debris_belt_occurrence_fraction(0.3, 10.0) < old);
+    assert!(debris_belt_occurrence_fraction(3.0, 10.0) > old);
 }
 
 /// Brown-dwarf hosts get a BD companion in ~20 % of cases; over 500 seeds
@@ -1120,34 +1128,57 @@ fn spawn_compact_chains_include_resonant_systems() {
     );
 }
 
-/// `P_UNSTABLE_GIANTS` packs 2+ giants inside ~2–3.5 mutual Hill radii so
-/// the system will scatter. Stable 1.5–2.2 period spacing gives ≫4.6 Hill
-/// radii, so finding >15/1000 systems below 4.6 confirms the unstable
-/// branch fires.
+/// Whether `b` has a giant pair packed inside 4.6 mutual Hill radii — the
+/// signature of the `P_UNSTABLE_GIANTS` branch (a stable 1.5–2.2 period
+/// spacing gives ≫4.6).
+fn has_packed_giant_pair(b: &Bodies) -> bool {
+    let mut g: Vec<(f64, f64)> = (1..b.len())
+        .filter(|&i| {
+            b.origin[i] == BodyOrigin::Spawned
+                && b.kind[i] == BodyKind::Planet
+                && b.m[i] > 50.0
+                && !is_moon(b, i)
+        })
+        .map(|i| (sma_about_primary(b, i), b.m[i]))
+        .collect();
+    g.sort_by(|x, y| x.0.total_cmp(&y.0));
+    g.windows(2).any(|w| {
+        let rh = ((w[0].1 + w[1].1) / (3.0 * b.m[0])).cbrt() * 0.5 * (w[0].0 + w[1].0);
+        (w[1].0 - w[0].0) / rh < 4.6
+    })
+}
+
+/// `P_UNSTABLE_GIANTS` packs 2+ giants inside ~2–3.5 mutual Hill radii so the
+/// system will scatter. The branch only fires for young hosts, so this uses a
+/// 100-Myr host; finding >15/1000 packed confirms it fires at all.
 #[test]
 fn spawn_unstable_giant_systems_exist() {
-    let mut packed = 0u32;
-    for seed in 0..1000u128 {
-        let b = solar_mass_system(seed, 100);
-        let mut g: Vec<(f64, f64)> = (1..b.len())
-            .filter(|&i| {
-                b.origin[i] == BodyOrigin::Spawned
-                    && b.kind[i] == BodyKind::Planet
-                    && b.m[i] > 50.0
-                    && !is_moon(&b, i)
-            })
-            .map(|i| (sma_about_primary(&b, i), b.m[i]))
-            .collect();
-        g.sort_by(|x, y| x.0.total_cmp(&y.0));
-        let tight = g.windows(2).any(|w| {
-            let rh = ((w[0].1 + w[1].1) / (3.0 * b.m[0])).cbrt() * 0.5 * (w[0].0 + w[1].0);
-            (w[1].0 - w[0].0) / rh < 4.6
-        });
-        if tight {
-            packed += 1;
-        }
-    }
+    let packed = (0..1000u128)
+        .filter(|&seed| has_packed_giant_pair(&solar_mass_system_at(seed, 100, 0.1)))
+        .count();
     assert!(packed > 15, "packed giant systems: {}/1000", packed);
+}
+
+/// The other half of `spawn_unstable_giant_systems_exist`: the unstable branch
+/// is gated on `EARLY_MAX_AGE_GYR`, because the early-evolution pass that
+/// removes the packing only runs on young systems. An old host must therefore
+/// never be spawned with a packed pair (which would survive into the live
+/// simulation as an initial condition no relaxed field system has).
+#[test]
+fn spawn_packed_giants_are_young_only() {
+    let count_at = |age: f64| {
+        (0..1000u128)
+            .filter(|&seed| has_packed_giant_pair(&solar_mass_system_at(seed, 100, age)))
+            .count()
+    };
+    let young = count_at(0.1);
+    let old = count_at(4.6);
+    eprintln!("packed giants: young {young}/1000, old {old}/1000");
+    assert!(young > 15, "young packed giants: {}/1000", young);
+    assert!(
+        old * 5 < young,
+        "old hosts must not take the unstable branch: old {old} young {young}"
+    );
 }
 
 /// Hierarchical multiplicity (`P_TRIPLE_GIVEN_BINARY` × `P_QUAD_GIVEN_TRIPLE`)
@@ -2020,4 +2051,234 @@ fn trojan_cloud_follows_the_giant_orbital_plane() {
         (cos - 0.5).abs() < 0.25,
         "in-plane angle cos = {cos}, expected ~0.5"
     );
+}
+
+// ===========================================================================
+// Planet and satellite channels added by the spawner audit
+// ===========================================================================
+
+/// `sample_imf_mass` must derive its branch weight from the integral over the
+/// endpoints it samples, not carry a literal: with [0.08, 50] the low-mass
+/// piece holds 61.4 % of the draws, which puts the median at 0.33 M☉ and
+/// 15.6 % of draws above 1 M☉. The old hard-coded 0.76 gave a 0.24 M☉ median
+/// and 9.7 % above 1 M☉ — every downstream statistic shifted with it.
+#[test]
+fn sample_imf_split_matches_the_integral() {
+    let mut rng = XorShift::new(0x1F4D);
+    let n = 50_000;
+    let (mut low, mut above_one) = (0u32, 0u32);
+    let mut ms: Vec<f64> = Vec::with_capacity(n);
+    for _ in 0..n {
+        let m = sample_imf_mass(&mut rng);
+        assert!((IMF_M_LO_SUN..=IMF_M_HI_SUN).contains(&m), "mass {m}");
+        low += (m < IMF_M_BREAK_SUN) as u32;
+        above_one += (m > 1.0) as u32;
+        ms.push(m);
+    }
+    // Analytic weights of the two pieces: ∫_{m1}^{m2} m^-α dm.
+    let i_lo = (IMF_M_LO_SUN.powf(-0.3) - IMF_M_BREAK_SUN.powf(-0.3)) / 0.3;
+    let i_hi = (IMF_M_BREAK_SUN.powf(-1.3) - IMF_M_HI_SUN.powf(-1.3)) / 1.3;
+    let i_one = (1.0f64.powf(-1.3) - IMF_M_HI_SUN.powf(-1.3)) / 1.3;
+    let (want, want_one) = (i_lo / (i_lo + i_hi), i_one / (i_lo + i_hi));
+    let (f_low, f_one) = (low as f64 / n as f64, above_one as f64 / n as f64);
+    ms.sort_by(|a, b| a.total_cmp(b));
+    let med = ms[n / 2];
+    assert!((want - 0.614).abs() < 0.003, "analytic split {want}");
+    assert!(
+        (want_one - 0.156).abs() < 0.003,
+        "analytic >1 Msun {want_one}"
+    );
+    assert!((f_low - want).abs() < 0.01, "drawn split {f_low} vs {want}");
+    assert!(
+        (f_one - want_one).abs() < 0.01,
+        ">1 Msun {f_one} vs {want_one}"
+    );
+    assert!((0.32..=0.34).contains(&med), "median mass {med}");
+}
+
+/// Planets of `b` as `(a_au, mass_earth)`, moons excluded.
+fn planets_of(b: &Bodies) -> Vec<(f64, f64)> {
+    let au = au_in_gm();
+    (1..b.len())
+        .filter(|&i| {
+            b.origin[i] == BodyOrigin::Spawned
+                && matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet)
+                && !is_moon(b, i)
+        })
+        .map(|i| (sma_about_primary(b, i) / au, b.m[i]))
+        .collect()
+}
+
+/// Half of hot Jupiters have a distant massive companion (Knutson 2014). The
+/// spawner must place it outside 1 AU and outside 3x the hot-Jupiter orbit, so
+/// it can never destabilise the tidally circularised inner planet.
+#[test]
+fn spawn_hj_systems_get_an_outer_companion() {
+    let (mut hj, mut with, mut lone) = (0u32, 0u32, 0u32);
+    for seed in 0..2000u128 {
+        let b = solar_mass_system_at(seed, 60, 4.6);
+        let planets = planets_of(&b);
+        let Some(&(a_hj, _)) = planets.iter().find(|&&(a, m)| m > 50.0 && a < 0.1) else {
+            continue;
+        };
+        hj += 1;
+        // A hot Jupiter keeps at most itself, one companion and one cold
+        // Neptune: the compact chain and the cold-giant branch are zeroed.
+        assert!(
+            planets.len() <= 3,
+            "seed {seed}: {} planets beside a hot Jupiter",
+            planets.len()
+        );
+        if planets
+            .iter()
+            .any(|&(a, m)| m > 50.0 && a > 1.0 && a > 3.0 * a_hj)
+        {
+            with += 1;
+        } else {
+            lone += 1;
+        }
+    }
+    eprintln!("hot Jupiters {hj}: {with} with a companion, {lone} lone");
+    assert!(hj > 4, "too few hot Jupiters to test ({hj})");
+    let f = with as f64 / hj as f64;
+    assert!((0.25..=0.75).contains(&f), "companion fraction {f}");
+}
+
+/// Circumbinary planets are a minority even around the tightest binaries:
+/// `CBP_OCC_MAX` caps the P-type choice at 20 %, so a 2 AU pair (where both
+/// architectures fit) takes the circumbinary branch far less often than not.
+#[test]
+fn spawn_circumbinary_planets_are_a_minority() {
+    let (mut p, mut total) = (0u32, 0u32);
+    for seed in 0..2000u128 {
+        let mut b = Bodies::with_capacity(30);
+        let s1 = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+        let s2 = b.push(0.0, 0.0, 0.0, 0.0, 0.9 * M_SUN_ME, BodyKind::Star);
+        b.set_mass(s1, M_SUN_ME);
+        b.set_mass(s2, 0.9 * M_SUN_ME);
+        b.age_gyr[s1] = 4.6;
+        // A 2 AU pair: the Holman-Wiegert zones leave room for both an S-type
+        // and a P-type system, so the draw alone decides (unlike a 0.2 AU
+        // pair, where S-type never fits and the P-type fallback always fires).
+        let mut bi = BinaryInfo {
+            companion: s2,
+            period_days: 748.0,
+            a_au: 2.0,
+            ecc: 0.0,
+            mass_ratio: 0.9,
+            arch: BinaryArch::STypePrimary,
+            a_crit_au: 0.0,
+        };
+        let mut rng = XorShift::new(seed);
+        spawn_binary_planets(&mut b, s1, &mut bi, 29, f64::INFINITY, &mut rng);
+        total += 1;
+        p += (bi.arch == BinaryArch::PType) as u32;
+    }
+    let f = p as f64 / total as f64;
+    eprintln!("circumbinary: {p}/{total} = {f:.3}");
+    // The ramp at 2 AU gives ~0.11; the band covers Poisson noise and the
+    // S-type-does-not-fit fallback, which p_prob does not control.
+    assert!(p > 0, "no circumbinary system in {total} draws");
+    assert!((0.03..=0.30).contains(&f), "circumbinary fraction {f}");
+}
+
+/// The hot/warm-Neptune channel fills 0.04–0.15 AU around ~2 % of hosts, keeps
+/// out of the P < 4 d desert, and never shares a system with a hot Jupiter.
+///
+/// A chain of 2+ planets starting at ≤0.15 AU always puts at least two planets
+/// inside 0.5 AU, so requiring a single planet below 0.5 AU selects exactly the
+/// chain-free systems the channel needs — otherwise a 5–20 M⊕ chain member at
+/// 0.03 AU would be indistinguishable from a channel planet.
+#[test]
+fn spawn_close_neptunes_fill_the_warm_band() {
+    let (mut n, mut beside_hj) = (0u32, 0u32);
+    for seed in 0..2000u128 {
+        let b = solar_mass_system_at(seed, 60, 4.6);
+        let planets = planets_of(&b);
+        let has_hj = planets.iter().any(|&(a, m)| m > 50.0 && a < 0.1);
+        let below_half = planets.iter().filter(|&&(a, _)| a < 0.5).count();
+        let close: Vec<(f64, f64)> = planets
+            .iter()
+            .copied()
+            .filter(|&(a, m)| a < 0.2 && (5.0..20.0).contains(&m))
+            .collect();
+        if close.len() != 1 || below_half != 1 {
+            continue;
+        }
+        let (a, _) = close[0];
+        assert!(
+            a >= 0.04,
+            "seed {seed}: close Neptune at {a} AU inside the desert"
+        );
+        n += 1;
+        beside_hj += has_hj as u32;
+    }
+    eprintln!("lone close Neptunes: {n}/2000 ({beside_hj} beside a hot Jupiter)");
+    // P_HOT_NEPTUNE = 0.02 over hosts without a chain, minus the giants and
+    // HJs; ~0.8 % of draws is the expected rate.
+    assert!((5..=60).contains(&n), "close-Neptune systems {n}/2000");
+    assert_eq!(beside_hj, 0, "a hot Jupiter must not keep a close Neptune");
+}
+
+/// Aggregate census: the spawner's population statistics must sit near the
+/// literature values its constants cite. The bands are wide (2–3×) because
+/// these are population statements over 2000 draws, not per-system ones, and
+/// the census runs the *spawner* (`relax_frac = 0`: early evolution skipped,
+/// since that pass deliberately thins planet counts afterwards).
+///
+/// The numbers in the assertion messages are the measured values at the time of
+/// writing; a large drift is the signal that a constant moved.
+#[test]
+fn census_matches_literature() {
+    const N: u128 = 2000;
+    let (mut stars, mut binaries, mut p_type) = (0u32, 0u32, 0u32);
+    let (mut n_planets, mut n_giant, mut n_moon, mut n_belt) = (0u32, 0u32, 0u32, 0u32);
+    let mut masses: Vec<f64> = Vec::new();
+    for seed in 0..N {
+        let mut b = Bodies::with_capacity(60);
+        let info = spawn_system_opts(&mut b, 60, seed, 0.0);
+        b.refresh_parent_cache();
+        if b.kind[0] == BodyKind::Star {
+            stars += 1;
+            masses.push(b.m[0] / M_SUN_ME);
+        }
+        if let Some(bi) = info.binary {
+            binaries += 1;
+            p_type += (bi.arch == BinaryArch::PType) as u32;
+        }
+        let planets = planets_of(&b);
+        n_planets += planets.len() as u32;
+        n_giant += planets.iter().filter(|&&(_, m)| m > 50.0).count() as u32;
+        n_moon += (1..b.len()).filter(|&i| is_moon(&b, i)).count() as u32;
+        n_belt += (1..b.len()).any(|i| b.origin[i].is_belt()) as u32;
+    }
+    masses.sort_by(|a, b| a.total_cmp(b));
+    let med_ms = masses[masses.len() / 2];
+    let f = |n: u32| n as f64 / N as f64;
+    let per_giant = n_moon as f64 / n_giant.max(1) as f64;
+    eprintln!(
+        "census: MS {:.2}  median M* {med_ms:.2}  planets {:.2}/system  giants {:.2}/system  \
+         moons/giant {per_giant:.1}  binaries {:.2} (P {p_type}/{binaries})  belts {:.2}",
+        f(stars),
+        f(n_planets),
+        f(n_giant),
+        f(binaries),
+        f(n_belt)
+    );
+    // Main-sequence survivors, not birth draws: the >1 Msun tail has already
+    // turned into remnants, so this median sits below the IMF's 0.33.
+    assert!((0.24..=0.33).contains(&med_ms), "MS median mass {med_ms}");
+    assert!((1.0..=2.6).contains(&f(n_planets)), "planets/system");
+    assert!((0.03..=0.16).contains(&f(n_giant)), "giants/system");
+    assert!(
+        (1.0..=8.0).contains(&per_giant),
+        "moons per giant {per_giant}"
+    );
+    assert!((0.15..=0.40).contains(&f(binaries)), "binary fraction");
+    assert!(
+        p_type as f64 / binaries.max(1) as f64 <= 0.45,
+        "circumbinary share {p_type}/{} ",
+        binaries
+    );
+    assert!((0.35..=0.70).contains(&f(n_belt)), "belt fraction");
 }

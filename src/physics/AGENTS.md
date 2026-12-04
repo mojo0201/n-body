@@ -49,6 +49,6 @@ and are never carried by `copy_from`.
 
 ## Tests
 
-- One module per area under `src/physics/tests/` (734 tests; 14 `#[ignore]`d and slow).
+- One module per area under `src/physics/tests/` (744 tests; 14 `#[ignore]`d and slow).
 - The physical/accelerated switch is process-global: flip it in a test only through the `SimMode` guard (`src/physics/tests/shared.rs`), which serialises and restores it on drop.
 - Add regression tests next to the code they pin (forces, orbits, spawn, presets, save); the fuzz smoke test is the canonical place for broad no-panic checks.

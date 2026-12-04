@@ -36,7 +36,7 @@ pub fn spawn_moon(b: &mut Bodies, i: usize, rng: &mut XorShift) -> Option<usize>
         .hypot(b.z[i] - b.z[host]);
     let r_hill = d_star * (b.m[i] / (3.0 * b.m[host])).cbrt();
     let a_lo = 5.0 * b.r[i];
-    let a_hi = MOON_HILL_FRAC * r_hill;
+    let a_hi = MOON_SPAWN_HILL_FRAC * r_hill;
     if a_lo >= a_hi {
         return None;
     }
@@ -887,26 +887,34 @@ pub(super) fn push_kepler(
 }
 
 /// Kroupa (2001) IMF, two-piece: dN/dm ∝ m^-1.3 below 0.5 M☉, m^-2.3 above.
+///
+/// The branch weight is the ratio of the two normalised integrals over
+/// `[IMF_M_LO_SUN, IMF_M_BREAK_SUN]` and `[IMF_M_BREAK_SUN, IMF_M_HI_SUN]`, so
+/// it is derived from the same endpoints as the pieces: change an endpoint and
+/// the split follows. With [0.08, 50] the low-mass piece carries 61.4 % of the
+/// draws and the median drawn mass is 0.33 M☉.
 pub(super) fn sample_imf_mass(rng: &mut XorShift) -> f64 {
-    // The four endpoint powers were recomputed on every call via
-    // `powf`; hoist them into a `OnceLock`. The expressions are
-    // unchanged, so the constants are bit-identical to the originals.
-    static IMF: OnceLock<(f64, f64, f64, f64)> = OnceLock::new();
-    let &(a1, c1, a2, c2) = IMF.get_or_init(|| {
-        (
-            0.08_f64.powf(-0.3),
-            0.50_f64.powf(-0.3),
-            0.50_f64.powf(-1.3),
-            50.0_f64.powf(-1.3),
-        )
+    // Endpoint powers and the branch weight, hoisted out of the per-call path.
+    static IMF: OnceLock<(f64, f64, f64, f64, f64)> = OnceLock::new();
+    let &(a1, c1, a2, c2, u_split) = IMF.get_or_init(|| {
+        let (m_lo, m_br, m_hi) = (IMF_M_LO_SUN, IMF_M_BREAK_SUN, IMF_M_HI_SUN);
+        let a1 = m_lo.powf(-0.3);
+        let c1 = m_br.powf(-0.3);
+        let a2 = m_br.powf(-1.3);
+        let c2 = m_hi.powf(-1.3);
+        // ∫ m^-α dm over [m1, m2] = (m1^(1-α) - m2^(1-α)) / (1-α), so the
+        // pieces carry (a1 - c1)/0.3 and (a2 - c2)/1.3 of the total.
+        let i_lo = (a1 - c1) / 0.3;
+        let i_hi = (a2 - c2) / 1.3;
+        (a1, c1, a2, c2, i_lo / (i_lo + i_hi))
     });
 
     let u = rng.next_f64();
-    if u < 0.76 {
-        let u2 = u / 0.76;
+    if u < u_split {
+        let u2 = u / u_split;
         (a1 + u2 * (c1 - a1)).powf(1.0 / -0.3)
     } else {
-        let u2 = (u - 0.76) / 0.24;
+        let u2 = (u - u_split) / (1.0 - u_split);
         (a2 + u2 * (c2 - a2)).powf(1.0 / -1.3)
     }
 }
@@ -914,13 +922,11 @@ pub(super) fn sample_imf_mass(rng: &mut XorShift) -> f64 {
 /// Draw the primary of a random system.
 ///
 /// The 85 / 15 split between stellar-mass and brown-dwarf primaries is a
-/// coarse population-synthesis approximation, not a direct IMF integral.
-/// Kroupa (2001) with a lower cutoff of 0.08 M_sun gives ~76 % of draws
-/// below 0.5 M_sun, most of which are M dwarfs. Doing the IMF integral
-/// properly (integrating the mass function over [0.08, STAR_M_MIN] vs
-/// [STAR_M_MIN, 50]) gives ~86 / 14, close enough that the constant is
-/// retained for clarity. If `sample_imf_mass`'s range ever changes, this
-/// split must be recomputed - it is not automatic.
+/// coarse population-synthesis approximation, not a direct IMF integral:
+/// Kroupa (2001) over [0.08, 50] gives ~86 % stars / 14 % brown dwarfs, close
+/// enough that the constant is retained for clarity. If `IMF_M_LO_SUN` ever
+/// changes, both the split above *and* this branch weight must be recomputed —
+/// `sample_imf_mass` derives its own split automatically, this one is literal.
 ///
 /// Remnants (WD/NS/BH) are not drawn here. `spawn_aged_primary` converts
 /// stars that outlive their lifetime into remnants. Drawing them here too
@@ -1068,9 +1074,12 @@ pub(in crate::physics) fn spawn_system_opts(
     let (m_init, kind0) = sample_primary(&mut rng);
     let prim = spawn_aged_primary(b, m_init, kind0, &mut rng);
     let kind = b.kind[prim];
-    // Older disc stars are on average more metal-poor (weak trend).
+    // Older disc stars are on average more metal-poor. The local thin disc
+    // flattens after ~8 Gyr, so keep the slope shallow (-0.02 dex/Gyr: -0.09
+    // dex at 9 Gyr); the widened clamp lets the old tail reach thick-disc
+    // metallicities instead of stopping at -0.25 dex.
     if kind == BodyKind::Star {
-        b.metallicity += (-0.03 * (b.age_gyr[prim] - 4.0)).clamp(-0.25, 0.05);
+        b.metallicity += (-0.02 * (b.age_gyr[prim] - 4.0)).clamp(-0.35, 0.05);
     }
 
     let mut remaining = body_count.saturating_sub(1);
@@ -1152,10 +1161,12 @@ pub(in crate::physics) fn spawn_system_opts(
     }
 
     recenter_com(b);
-    // Leave a deterministic fraction of systems unrelaxed so their packed
-    // giant pairs scatter in the live simulation instead of being sanded down
-    // at spawn. The choice is hashed from the seed, so it adds no draw to the
-    // main stream.
+    // Leave a deterministic fraction of *young* systems unrelaxed so their
+    // packed giant pairs scatter in the live simulation instead of being
+    // sanded down at spawn. Only systems that qualify as early reach this
+    // point anyway (`is_early_system`: age < 0.5 Gyr), so an old field system
+    // is always relaxed. The choice is hashed from the seed, so it adds no
+    // draw to the main stream.
     let mut live_rng = XorShift::new(seed ^ 0x4C49_5645_4C59);
     let live_scatter = live_rng.next_f64() < 0.12;
     if relax_frac > 0.0 && is_early_system(b) && !live_scatter {

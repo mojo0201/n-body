@@ -147,7 +147,12 @@ pub(in crate::physics) fn spawn_ms_frame(
         n_compact = (2 + poisson(rng, (compact_mean - 1.0).max(0.1))).min(compact_cap);
     }
     let p_second = (0.10 * giant_occ).min(0.5);
-    let unstable_giants = has_giant && rng.next_f64() < P_UNSTABLE_GIANTS;
+    // Packed giants are a young-host configuration: the early-evolution pass
+    // that sands them down only runs on young systems, so an old host must not
+    // be spawned in a state no relaxed field system shows. The draw stays
+    // exactly where it was (consumed iff `has_giant`), so the stream is intact.
+    let unstable_giants =
+        has_giant && rng.next_f64() < P_UNSTABLE_GIANTS && fr.age_gyr < EARLY_MAX_AGE_GYR;
     let mut n_giants = if unstable_giants {
         2 + (rng.next_f64() < 0.4) as usize + (rng.next_f64() < 0.15) as usize
     } else if has_giant {
@@ -196,6 +201,28 @@ pub(in crate::physics) fn spawn_ms_frame(
         n_giants = 0;
     }
 
+    // The distant companion that half of hot Jupiters have (Knutson 2014)
+    // replaces the cold-giant branch the "lone giant" rule removes. Drawn from
+    // a private stream keyed on the host and the hot-Jupiter orbit, so the
+    // main spawn stream is untouched and nothing later is renumbered.
+    let mut hj_rng =
+        XorShift::new(tilt_key(&[a_hj, fr.m_star, snow_line_au]) as u128 ^ 0x484A_434F_504E);
+    let hj_companion = if has_hj {
+        let c_lo = 1.0f64.max(3.0 * a_hj);
+        let c_hi = 20.0f64.min(a_hi);
+        if c_lo < c_hi && hj_rng.next_f64() < P_HJ_COMPANION {
+            let a_c = c_lo * (c_hi / c_lo).powf(hj_rng.next_f64());
+            let m_c =
+                sample_mass_power_law(&mut hj_rng, MASS_GIANT_MIN, MASS_GIANT_MAX, MASS_PLAW_GIANT)
+                    .min(giant_cap);
+            Some((a_c, m_c))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
     // Every planet placed so far, as (index, mass, semi-major axis). Passed
     // to `belt_spec_for` and iterated for moon seeding.
     let mut placed: Vec<(usize, f64, f64)> = Vec::new();
@@ -215,6 +242,8 @@ pub(in crate::physics) fn spawn_ms_frame(
 
     let mut a_au = inner_au.max(a_lo);
     let mut placed_c = 0usize;
+    // Hot-Jupiter outer companions actually placed (budget bookkeeping only).
+    let mut placed_hjc = 0usize;
 
     // ~30 % of chains sit near a 3:2 or 2:1 period ratio, just wide of
     // exact (1–2 %) — matches the Kepler period-ratio peaks and
@@ -245,13 +274,15 @@ pub(in crate::physics) fn spawn_ms_frame(
             let pr = if rng.next_f64() < 0.5 { 1.5 } else { 2.0 };
             (pr * (1.01 + 0.01 * rng.next_f64())).powf(2.0 / 3.0)
         } else {
-            // Non-resonant spacing, 1.4–2.2 in semi-major axis
-            // (Fabrycky 2014, Weiss 2018), floored at ~8 mutual Hill radii
-            // (Chambers 1996; Smith & Lissauer 2009) so M-dwarf chains are stable.
-            let r_draw = 1.4 + rng.next_f64() * 0.8;
+            // Non-resonant spacing: an adjacent *period* ratio uniform in
+            // 1.4–2.2 (Fabrycky 2014 and Weiss 2018 both fit periods), which
+            // is a semi-major-axis ratio of 1.25–1.69 after the ^(2/3) Kepler
+            // conversion, floored at ~8 mutual Hill radii (Chambers 1996;
+            // Smith & Lissauer 2009) so M-dwarf chains are stable.
+            let pr = 1.4 + rng.next_f64() * 0.8;
             let k = (2.0 * m / (3.0 * fr.m_star)).cbrt();
             let x = (8.0 * k).min(1.5);
-            r_draw.max((2.0 + x) / (2.0 - x))
+            pr.powf(2.0 / 3.0).max((2.0 + x) / (2.0 - x))
         };
     }
 
@@ -271,6 +302,25 @@ pub(in crate::physics) fn spawn_ms_frame(
         );
         placed.push((k, m, a_hj));
         a_au = a_au.max(a_hj * 1.5);
+        // The distant companion half of hot Jupiters keep, placed from the
+        // private stream decided above: outside 1 AU (or 3× the hot-Jupiter
+        // orbit), so it cannot destabilise the tidally circularised inner one.
+        if let Some((a_c, m_c)) = hj_companion {
+            let e = sample_rayleigh(&mut hj_rng, 0.15).min(0.7);
+            let k = spawn_planet(
+                b,
+                fr.centre,
+                a_c * au,
+                e,
+                m_c,
+                BodyKind::Planet,
+                snow_line_au,
+                &mut hj_rng,
+            );
+            placed.push((k, m_c, a_c));
+            placed_hjc += 1;
+            a_au = a_au.max(a_c * 1.2);
+        }
     }
 
     // ---- Warm Jupiter (~10 % of giant hosts, never with a hot Jupiter) ----
@@ -358,7 +408,7 @@ pub(in crate::physics) fn spawn_ms_frame(
     // mass range sits between the compact chain (< 30 Me, close in) and the
     // giants (>= 50 Me). The rate has no metallicity trend.
     let mut placed_n = 0usize;
-    let n_so_far = placed_c + placed_g + placed_w + has_hj as usize;
+    let n_so_far = placed_c + placed_g + placed_w + has_hj as usize + placed_hjc;
     if rng.next_f64() < 0.30 * fr.occ_scale && n_so_far < max_planets_here {
         // 1 to 12 snow lines, log-uniform.
         let a_n = snow_line_au * 10f64.powf(1.08 * rng.next_f64());
@@ -382,6 +432,42 @@ pub(in crate::physics) fn spawn_ms_frame(
             placed_n += 1;
         }
     }
+
+    // ---- Hot / warm Neptunes (5-20 M⊕ inside 0.15 AU) ----
+    // A distinct architecture rather than a chain member: one close Neptune
+    // around ~2 % of hosts, never beside a hot Jupiter and never with a
+    // compact chain (Mazeh 2016; Bean 2021). Drawn entirely from a private
+    // stream keyed on the host, so no existing draw moves.
+    let mut placed_hn = 0usize;
+    let mut hn_rng =
+        XorShift::new(tilt_key(&[fr.m_star, inner_au, snow_line_au]) as u128 ^ 0x4E45_5054_554E);
+    if n_compact == 0
+        && !has_hj
+        && placed.len() < max_planets_here
+        && hn_rng.next_f64() < P_HOT_NEPTUNE
+    {
+        // Inside 0.15 AU but outside the P < 4 d desert and the host's
+        // physical edge.
+        let a_lo_n = (inner_au * 1.2).max(0.04);
+        let a_hi_n = 0.15f64.min(a_hi);
+        if a_lo_n < a_hi_n {
+            let a_n = a_lo_n * (a_hi_n / a_lo_n).powf(hn_rng.next_f64());
+            let m = 5.0 * 4f64.powf(hn_rng.next_f64()); // 5-20 M⊕, log-uniform
+            let e = sample_rayleigh(&mut hn_rng, 0.08).min(0.3);
+            let k = spawn_planet(
+                b,
+                fr.centre,
+                a_n * au,
+                e,
+                m,
+                BodyKind::Planet,
+                snow_line_au,
+                &mut hn_rng,
+            );
+            placed.push((k, m, a_n));
+            placed_hn += 1;
+        }
+    }
     // ---- Moons around giant planets ----
     // Gas giants host moons in ~70 % of systems (1–4 moons, mass ratio
     // 3e-5 to 3e-4 of the planet). Moons draw from the background budget,
@@ -389,8 +475,12 @@ pub(in crate::physics) fn spawn_ms_frame(
     //
     // `base_placed` and `moon_budget_limit` are invariant across the moon
     // loop; hoist them so `base_placed` is also reusable for the belt budget.
-    let base_placed = placed_c + placed_g + placed_w + placed_n + has_hj as usize;
-    let moon_budget_limit = remaining.saturating_sub(base_placed) / 10;
+    let base_placed =
+        placed_c + placed_g + placed_w + placed_n + placed_hn + has_hj as usize + placed_hjc;
+    // A quarter of the leftover budget, not a tenth: at a 100-body slider the
+    // old /10 capped a two-giant system at ~9 moons, well under the 4-6
+    // regular satellites each real giant keeps.
+    let moon_budget_limit = remaining.saturating_sub(base_placed) / 4;
     let mut moons_spawned = 0usize;
     // Iterate `placed` directly (skipping non-giants *before* the RNG roll,
     // matching the original filter order so the RNG stream is unchanged).
@@ -415,7 +505,7 @@ pub(in crate::physics) fn spawn_ms_frame(
         // 5 giant radii and a fraction of the Hill radius.
         let r_hill = d_star * (m_p / (3.0 * fr.m_star)).cbrt();
         let a_lo_m = 5.0 * r_giant_gm;
-        let a_hi_m = (MOON_HILL_FRAC * r_hill).min(40.0 * r_giant_gm);
+        let a_hi_m = (MOON_SPAWN_HILL_FRAC * r_hill).min(40.0 * r_giant_gm);
         if a_lo_m >= a_hi_m {
             continue;
         }
@@ -508,7 +598,7 @@ pub(in crate::physics) fn spawn_ms_frame(
         let d_star = (b.x[pi] - fr.centre.0).hypot(b.y[pi] - fr.centre.1);
         let r_hill = d_star * (pm / (3.0 * fr.m_star)).cbrt();
         let a_lo_m = 10.0 * b.r[pi];
-        let a_hi_m = (MOON_HILL_FRAC * r_hill).min(45.0 * b.r[pi]);
+        let a_hi_m = (MOON_SPAWN_HILL_FRAC * r_hill).min(45.0 * b.r[pi]);
         if a_lo_m >= a_hi_m {
             continue;
         }

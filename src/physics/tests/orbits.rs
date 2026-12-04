@@ -41,21 +41,25 @@ fn k_hw_formulas_match_published_values() {
     assert!(hw_critical_p(1.0, 0.5, 0.5) > p);
 }
 
-/// 600 seeded systems: every spawned binary respects HW stability limits
+/// 1200 seeded systems: every spawned binary respects HW stability limits
 /// (period, semi-major, periapsis clearance, circumbinary exclusion),
 /// and the population shows a realistic MS binary fraction with both
 /// S- and P-type architectures.
+///
+/// 1200, not 600: after `CBP_OCC_MAX` the P-type share is a few percent of
+/// binaries, so 600 seeds leave only ~4 circumbinary systems — too few for the
+/// `n_p > 0` coverage check to be reliable.
 ///
 /// Two intentional skips: moons orbit a planet (their `osc_a` about the
 /// star is not a stability quantity), and third stars orbit the whole
 /// inner system (not just the binary barycentre). Both would produce
 /// false negatives if not excluded.
 #[test]
-#[ignore = "600 spawns of 60 bodies; ~18 s, and saturates the rayon pool. Run with -- --ignored"]
+#[ignore = "1 200 spawns of 60 bodies; ~40 s, and saturates the rayon pool. Run with -- --ignored"]
 fn k_binary_ic_respects_stability_limits() {
     let au = au_in_gm();
     let (mut stars, mut bins, mut n_s, mut n_p) = (0, 0, 0, 0);
-    for seed in 0..600u128 {
+    for seed in 0..1200u128 {
         let mut b = Bodies::with_capacity(60);
         let info = spawn_system_with_info(&mut b, 60, seed);
         assert!(b.len() <= 60, "seed {}: {} bodies", seed, b.len());
@@ -116,13 +120,20 @@ fn k_binary_ic_respects_stability_limits() {
         // 0.1 %, not fp-exact: the companion is placed by a Kepler solve about
         // the primary, body by body, so the recovered osculating `a` matches
         // the requested value to ~1e-4 rather than to the last bit.
-        assert!(
-            (a_rel / bi.a_au - 1.0).abs() < 1e-3,
-            "seed {} {} vs {}",
-            seed,
-            a_rel,
-            bi.a_au
-        );
+        //
+        // Only for systems the early-evolution pass left alone: on a young
+        // system that pass integrates the whole system, so a wide pair has
+        // already been perturbed by its planets and any tertiary and the
+        // recovered `a` no longer describes the placement.
+        if !is_early_system(&b) {
+            assert!(
+                (a_rel / bi.a_au - 1.0).abs() < 1e-3,
+                "seed {} {} vs {}",
+                seed,
+                a_rel,
+                bi.a_au
+            );
+        }
 
         let is_moon = |bb: &Bodies, i: usize| -> bool {
             matches!(

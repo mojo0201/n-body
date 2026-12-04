@@ -107,10 +107,17 @@ pub(in crate::physics) fn spawn_companion(
         return None;
     }
     // Mass-ratio distribution (Moe & Di Stefano 2017; Burgasser 2007):
-    // density ~ q^alpha on [q_lo, 1]. Flat for stellar primaries and strongly
-    // peaked at q ~ 1 for brown-dwarf pairs. Primaries above 0.5 M☉ also have a
-    // "twin" excess at q > 0.95 (10 % here; tune this value).
-    let alpha = if is_bd { 4.0 } else { 0.0 };
+    // density ~ q^alpha on [q_lo, 1]. Solar-type and massive primaries are
+    // consistent with flat, M-dwarf pairs prefer equal masses (alpha ~ 1), and
+    // brown-dwarf pairs are strongly peaked at q ~ 1. Primaries above 0.5 M☉
+    // also have a "twin" excess at q > 0.95 (10 % here; tune this value).
+    let alpha = if is_bd {
+        4.0
+    } else if m1 < 0.5 * M_SUN_ME {
+        1.0
+    } else {
+        0.0
+    };
     let twin = !is_bd && m1 > 0.5 * M_SUN_ME && q_lo < 0.95 && rng.next_f64() < 0.10;
     let q = if twin {
         0.95 + 0.05 * rng.next_f64()
@@ -386,25 +393,33 @@ pub(in crate::physics) fn spawn_binary_planets(
     let r_host_au = (b.r[host] / au).max(1e-5);
     let inner_s = inner_edge_au(p0, b.m[host], r_host_au);
 
-    // P-type probability ramps linearly in log(a): close binaries always get
-    // circumbinary planets, wide ones never do.
+    // P-type probability: circumbinary planets are a minority even around the
+    // tightest binaries (`CBP_OCC_MAX`, a few to ~20 % of close EBs), ramping
+    // linearly in log(a) to zero for wide pairs, where the stable zone is far
+    // outside the disk that formed them.
     let p_prob = if bi.a_au <= BIN_P_TYPE_BELOW_AU {
-        1.0
+        CBP_OCC_MAX
     } else if bi.a_au >= BIN_S_TYPE_ABOVE_AU {
         0.0
     } else {
-        1.0 - (bi.a_au / BIN_P_TYPE_BELOW_AU).ln()
-            / (BIN_S_TYPE_ABOVE_AU / BIN_P_TYPE_BELOW_AU).ln()
+        CBP_OCC_MAX
+            * (1.0
+                - (bi.a_au / BIN_P_TYPE_BELOW_AU).ln()
+                    / (BIN_S_TYPE_ABOVE_AU / BIN_P_TYPE_BELOW_AU).ln())
     };
     // S-type needs enough room between the host's inner edge and the
     // Holman-Wiegert limit to fit a compact planetary system.
     let s_ok = a_hi_s.min(a_outer_limit_au) >= 3.0 * inner_s;
     // P-type also needs its stable zone to start inside the outer limit.
     let p_ok = HW_MARGIN_P * hw_critical_p(bi.a_au, bi.ecc, m2 / mt) < a_outer_limit_au;
+    // If only one architecture fits, its zone still hosts planets at the same
+    // low rate: a tight pair has a circumbinary zone, but `CBP_OCC_MAX` is the
+    // occurrence, not a certainty. (A pair with no room for either zone gets
+    // no planets.) The draw is taken on both one-zone branches so the stream
+    // stays consistent with the two-zone case.
     let use_p = match (s_ok, p_ok) {
-        (true, true) => rng.next_f64() < p_prob,
-        (true, false) => false,
-        (false, _) => true,
+        (true, true) | (false, true) => rng.next_f64() < p_prob,
+        (true, false) | (false, false) => false,
     };
 
     if use_p {

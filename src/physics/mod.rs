@@ -490,6 +490,16 @@ pub const MT_NEAR_RADII: f64 = 25.0;
 
 pub const MAX_PLANETS: usize = 15;
 
+/// Kroupa (2001) IMF: lower endpoint, the two-piece break, and the top of the
+/// sampled range, in solar masses. `spawn::sample_imf_mass` derives both
+/// pieces *and* the low-mass branch weight from these three, so the weight can
+/// never drift from the mass range (it was hard-coded at 0.76 while the
+/// integral over [0.08, 50] gives 0.614, which biased every draw toward
+/// low-mass stars).
+const IMF_M_LO_SUN: f64 = 0.08;
+const IMF_M_BREAK_SUN: f64 = 0.50;
+const IMF_M_HI_SUN: f64 = 50.0;
+
 /// Fraction of main-sequence stars that host a compact chain of planets.
 const P_COMPACT_CHAIN: f64 = 0.40;
 
@@ -497,7 +507,24 @@ const P_COMPACT_CHAIN: f64 = 0.40;
 /// dynamically unstable (2–4 giants within ~2–3.5 mutual Hill radii). The
 /// N-body integrator then scatters, ejects or merges them: a "young unstable
 /// system". The other hosts keep the stable 1.5–2.2 period spacing.
+///
+/// Only young hosts take this branch (`EARLY_MAX_AGE_GYR`): the early-evolution
+/// relaxation that removes the packing only runs on systems that young, so an
+/// old host spawned packed would keep an initial condition that no relaxed
+/// field system can have.
 const P_UNSTABLE_GIANTS: f64 = 0.20;
+
+/// Fraction of hot-Jupiter hosts with a distant giant companion. Roughly half
+/// of hot Jupiters have a massive outer companion (Knutson et al. 2014); the
+/// companion itself may be a star or brown dwarf, and this places the
+/// planet-mass subset of them, beyond 1 AU so the inner orbit is untouched.
+const P_HJ_COMPANION: f64 = 0.50;
+
+/// Fraction of main-sequence hosts with a hot or warm Neptune (5–20 M⊕ at
+/// 0.04–0.15 AU) and no compact chain or hot Jupiter. Close Neptunes are a
+/// distinct architecture occurring around a couple of percent of stars, with
+/// the P < 4 d desert left empty (Bean et al. 2021).
+const P_HOT_NEPTUNE: f64 = 0.02;
 
 /// Chance that a binary has a third star in a hierarchical orbit. About 70 %
 /// of these fit the stability limit, so ~10 % of Sun-like stars end up in a
@@ -615,6 +642,12 @@ pub const CIRCUMBINARY_FACTOR: f64 = 3.0;
 pub const BIN_OCC_S: f64 = 0.8;
 
 pub const BIN_OCC_P: f64 = 0.6;
+
+/// Probability that a close binary (separation below `BIN_P_TYPE_BELOW_AU`)
+/// hosts a circumbinary planet at all, before the ramp to zero for wide pairs.
+/// Kepler finds circumbinary planets around a few to ~20 % of the tightest
+/// eclipsing binaries (Zorotovic & Schreiber 2023), not around all of them.
+const CBP_OCC_MAX: f64 = 0.20;
 
 // ---- Culling ---------------------------------------------------------------
 
@@ -840,7 +873,18 @@ pub const ROCHE_RHO_RIGID: f64 = 4.0;
 pub const EARTH_RHO_GCC: f64 = 5.51;
 
 /// Moon-forming impacts produce debris inside this fraction of the Hill radius.
+/// This is also the **classification** threshold: `find_parent` only calls a
+/// body a moon when it lies within `MOON_HILL_FRAC` of its planet's Hill
+/// radius.
 pub const MOON_HILL_FRAC: f64 = 0.5;
+
+/// Outermost orbit the spawner gives a moon, as a fraction of the Hill radius:
+/// half the classification threshold, so the early-evolution migration (which
+/// shrinks the Hill radius as the planet moves inward) cannot push a moon
+/// outside `MOON_HILL_FRAC` and re-parent it to the star — where it would be
+/// drawn, counted and integrated as a planet. Real regular satellites sit at
+/// ≲0.05 r_Hill (Callisto), so this is still generous.
+pub const MOON_SPAWN_HILL_FRAC: f64 = 0.25;
 
 // ---- Dust ------------------------------------------------------------------
 //

@@ -138,7 +138,21 @@ every later draw.
   the mass class alone.
 - Gas giants in ~70 % of systems carry 2–6 regular moons (the first pair in a
   2:1 commensurability), and ~10 % of those get a captured, retrograde
-  irregular at a few Hill radii.
+  irregular at a few Hill radii. Spawned moons stay inside 0.25 Hill radii
+  (`MOON_SPAWN_HILL_FRAC`, half the radius `find_parent` uses to *classify* a
+  moon), so the inward migration of the early-evolution pass cannot push one
+  outside its planet's Hill reach and silently re-parent it to the star.
+- Spawn statistics, measured with `cargo run --release --example spawn_census`
+  (200 seeds at 600 bodies, early evolution off): primaries follow a Kroupa
+  (2001) IMF over [0.08, 50] M☉ with the two-piece branch weight taken from the
+  integral itself (61.4 % below 0.5 M☉, median 0.33 M☉); ~25 % of systems have a
+  stellar companion, a few percent of those circumbinary (`CBP_OCC_MAX`);
+  ~1 % of FGK hosts get a hot Jupiter and half of those keep a distant giant
+  beyond 1 AU (Knutson 2014); ~2 % of chain-free hosts get a 5–20 M⊕ Neptune at
+  0.04–0.15 AU, clear of the P < 4 d desert; ~6 % of systems host a giant,
+  boosted 10^(2[Fe/H]) for metal-rich hosts; and a planetesimal belt survives
+  around ~80 % of old stars and ~90 % of young ones. Chains space neighbours by
+  a 1.4–2.2 period ratio, floored at 8 mutual Hill radii.
 
 **Inclinations**
 - Every orbit is 3D. Each planetary system draws its own flatness (Rayleigh
@@ -220,7 +234,9 @@ every later draw.
   never pin, so every seed keeps its exact layout. The Solar System's own budget
   is 1400, which puts it at 1533 bodies and ~10 steps/s; the belt is shared
   300 main belt / 1020 Kuiper / 50 Trojan / 30 Hilda.
-- A system carries a Poisson handful of evolved comets (mean 2.5, capped at 8).
+- A system carries a Poisson handful of evolved comets (mean 2.5, capped at 8)
+  with semi-major axes of 20–500 AU — the ecliptic and Halley-type populations.
+  The Oort cloud proper is not modelled: it lies beyond the culling radius.
 - The two populations *between* the belts and the planets are Centaurs (icy
   escaped KBOs, log-uniform 5–30 AU, e ≤ 0.7) and near-Earth objects (rocky,
   0.6–1.3 AU, e ≤ 0.6 — the population Yarkovsky is measured on, and the only
@@ -366,7 +382,7 @@ body count while building it, so its cap holds for whatever the preset contains
 
 ```
 cargo run --release --bin nbody-rust       # the app
-cargo test --lib                           # 734 headless physics tests
+cargo test --lib                           # 744 headless physics tests
 cargo clippy --all-targets -- -D warnings  # what CI enforces
 scripts/ci.sh                              # the whole gate
 scripts/ci-slow.sh                         # the 14 ignored tests, ~23 min

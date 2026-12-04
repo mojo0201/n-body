@@ -33,25 +33,33 @@ pub(in crate::physics) const BELT_MIN_TRACER_MASS: f64 = 1e-6;
 pub(in crate::physics) const BELT_MAX_TRACER_MASS: f64 = 0.1;
 
 /// Hilda mass as a fraction of `spec.total_mass`. Real Hildas total
-/// ~10⁻⁶ M⊕ — ~0.2% of the asteroid belt — so 0.05% is on the low side
-/// but leaves room for the dominant body to be a
-/// realistic ~150 km object.
-pub(in crate::physics) const HILDA_MASS_FRAC: f64 = 0.0005;
+/// ~10⁻⁶ M⊕ — ~0.2 % of the asteroid belt — so 0.2 % is the observed share;
+/// the tracers still stay well below body-scale.
+pub(in crate::physics) const HILDA_MASS_FRAC: f64 = 0.002;
 
-/// Intrinsic probability that a star of mass `m_sun` hosts a leftover
-/// planetesimal belt. This is an occurrence rate, not a detection rate:
-/// belts form generically and persist even when too faint for IR-excess
-/// surveys (whose 2–15 % rates are a different quantity). `age_gyr` is
-/// accepted for signature symmetry; the rate is age-independent.
+/// Intrinsic probability that a star of mass `m_sun` of age `age_gyr` hosts a
+/// leftover planetesimal belt.
+///
+/// This is an occurrence rate, not a detection rate: belts form generically
+/// and persist even when too faint for IR-excess or millimetre surveys (whose
+/// 2–25 % rates are a different quantity, so this is a modelling assumption,
+/// not a measured number). Most field stars are assumed to form and retain a
+/// planetesimal belt — ~80 % at 2 Gyr, the Solar System keeps two — with the
+/// remainder either never forming one or having it cleared early. The rate
+/// rises toward the youngest systems, where the birth disk has not yet been
+/// cleared: ~0.90 at 0 Gyr, flat after 2 Gyr. Massive stars are slightly more
+/// likely to show debris, M dwarfs slightly less.
 pub(in crate::physics) fn debris_belt_occurrence_fraction(m_sun: f64, age_gyr: f64) -> f64 {
-    let _ = age_gyr;
-    if m_sun < 0.5 {
-        0.80
-    } else if m_sun < 2.5 {
+    let mass_factor = if m_sun < 0.5 {
         0.85
+    } else if m_sun < 2.5 {
+        1.0
     } else {
-        0.90
-    }
+        1.05
+    };
+    // Clearing e-folding of 0.5 Gyr: a 100-Myr system is still 82 % "born with".
+    let young = 0.10 * (-age_gyr.max(0.0) / 0.5).exp();
+    ((0.78 + young) * mass_factor).min(0.95)
 }
 
 /// Median inner (asteroid-like) belt mass in Earth masses, with a
