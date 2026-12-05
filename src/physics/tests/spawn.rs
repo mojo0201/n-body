@@ -693,6 +693,69 @@ fn outer_star_hill_excludes_the_star_and_dead_bodies() {
     );
 }
 
+/// The outer-star ring window follows the host: its outer edge is capped at
+/// 10 snow lines (an M dwarf's ring stays at a few AU, an A star's can reach
+/// the 56 AU ceiling), its inner edge never falls inside 1 AU or 3 stellar
+/// radii, and a Hill sphere smaller than the stellar floor gets no ring.
+#[test]
+fn outer_star_ring_window_follows_the_snow_line() {
+    let m_dwarf = outer_ring_window(100.0, 0.3, 0.002).unwrap();
+    let solar = outer_ring_window(100.0, 2.7, 0.005).unwrap();
+    let a_star = outer_ring_window(100.0, 10.0, 0.02).unwrap();
+    eprintln!("outer rings: M {m_dwarf:?} solar {solar:?} A {a_star:?}");
+    assert!(
+        m_dwarf.1 <= 3.0 + 1e-9,
+        "M dwarf ring reaches {}",
+        m_dwarf.1
+    );
+    assert!(solar.1 > m_dwarf.1 && a_star.1 > solar.1);
+    for (lo, hi) in [m_dwarf, solar, a_star] {
+        assert!(lo >= 1.0, "inner edge {lo} inside the floor");
+        assert!(hi > lo && hi <= 56.0 && hi <= 50.0 * 1.001);
+    }
+    assert!(outer_ring_window(0.2, 2.7, 0.005).is_none());
+    assert!(outer_ring_window(100.0, 2.7, 20.0).is_none());
+}
+
+/// A ring that reaches inside the host's snow line is rocky there and icy
+/// outside it, while keeping the `KuiperCold` origin that labels it debris.
+#[test]
+fn outer_star_ring_composition_follows_the_snow_line() {
+    let au = au_in_gm();
+    let mut b = Bodies::with_capacity(8);
+    b.push(0.0, 0.0, 0.0, 0.0, 4.0 * M_SUN_ME, BodyKind::Star);
+    let star = push3(
+        &mut b,
+        [30.0 * au, 0.0, 0.0],
+        [0.0, 0.0, 0.0],
+        M_SUN_ME,
+        BodyKind::Star,
+    );
+    b.age_gyr[star] = 4.6;
+    b.set_mass(star, M_SUN_ME);
+    let r_hill = outer_star_hill(&b, star);
+    let mut rng = XorShift::new(7);
+    spawn_outer_star_debris(&mut b, star, [0.0, 0.0, 1.0], r_hill, 400, &mut rng);
+    let snow = (2.7 * luminosity_of(&b, star).max(1e-6).sqrt()).max(1.0);
+    let (mut rocky, mut icy) = (0usize, 0usize);
+    for i in 2..b.len() {
+        assert_eq!(b.origin[i], BodyOrigin::KuiperCold);
+        let a_au = orbit_info(&b, i, star).semi_major / au;
+        if a_au < snow {
+            rocky += 1;
+            assert_eq!(b.class[i], BodyClass::Rocky, "body {i} at {a_au} AU");
+        } else {
+            icy += 1;
+            assert_eq!(b.class[i], BodyClass::Icy, "body {i} at {a_au} AU");
+        }
+    }
+    assert_eq!(rocky + icy, 400);
+    assert!(
+        rocky > 0 && icy > 0,
+        "composition did not split at the snow line ({snow} AU): rocky {rocky}, icy {icy}"
+    );
+}
+
 // ===========================================================================
 // aa — spawn variants
 // ===========================================================================

@@ -159,7 +159,9 @@ every later draw.
   pair shows two populated systems rather than one star with planets and a bare
   companion. A tertiary or quaternary star of a hierarchy carries a planetary
   system of its own inside its Hill sphere (out to 60 AU) *and* a cold debris
-  ring, so every star of a multiple is a system rather than a bare point mass.
+  ring (0.15–0.5 Hill radii, with its outer edge capped at 10 snow lines, so an
+  M dwarf's ring stays a few AU out and an A star's can reach 56 AU), so every
+  star of a multiple is a system rather than a bare point mass.
   All of it draws from private streams seeded from the pair or the star, so no
   seed is renumbered. `spawn_census` reports both the fraction of multiples
   where every star has bodies and the fraction of outer stars with planets.

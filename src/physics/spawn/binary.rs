@@ -473,8 +473,35 @@ pub(in crate::physics) fn spawn_outer_star_system(
     end - start
 }
 
+/// Radial window (AU) of an outer star's debris ring.
+///
+/// The ring lives between 15 % and 50 % of the star's Hill radius, but never
+/// inside 1 AU or 3 stellar radii, never beyond 56 AU, and its outer edge is
+/// capped at 10 snow lines. An M dwarf's ring therefore stays a few AU out
+/// while an A star's can reach the 56 AU ceiling. `None` when the Hill sphere
+/// is smaller than the stellar floor or the annulus would be degenerate.
+pub(in crate::physics) fn outer_ring_window(
+    r_hill_au: f64,
+    snow_line_au: f64,
+    r_star_au: f64,
+) -> Option<(f64, f64)> {
+    if !(r_hill_au.is_finite() && snow_line_au.is_finite() && r_star_au.is_finite()) {
+        return None;
+    }
+    let a_hi = 56.0f64.min(0.5 * r_hill_au).min(10.0 * snow_line_au);
+    let floor = 1.0f64.max(3.0 * r_star_au.max(0.0));
+    if !(floor < a_hi) {
+        return None;
+    }
+    // Pull the inner edge in if the annulus would otherwise be thin, but never
+    // below the stellar floor.
+    let a_lo = (0.15 * r_hill_au).max(floor).min(0.6 * a_hi);
+    (a_lo < a_hi).then_some((a_lo, a_hi))
+}
+
 /// A cold debris ring about an outer star of a hierarchy, `budget` bodies —
-/// Kuiper-like, at 5–56 AU where the star's Hill radius allows it.
+/// Kuiper-like, a 0.15–0.5 Hill-radius annulus capped at 10 snow lines and
+/// 56 AU (see `outer_ring_window`).
 ///
 /// Every other component of a multiple keeps its own proto-planetary material,
 /// so the tertiary and quaternary stars get a ring of their own instead of
@@ -483,8 +510,8 @@ pub(in crate::physics) fn spawn_outer_star_system(
 /// `spawn_belt_body` cannot place this: it assumes a centre in the reference
 /// plane, and an outer star's orbit is tilted (`place_outer_star` spans z with
 /// `kepler_state_incl`). `push_circular_about` takes the full 3D state instead,
-/// and `normal` — the star's own orbital plane — orients the ring. The orbits
-/// are circular: a tracer ring this far out barely needs eccentricity, and an
+/// and `normal` — the star's own disc plane — orients the ring. The orbits are
+/// circular: a tracer ring this far out barely needs eccentricity, and an
 /// eccentric version would have to keep each apoapsis clear of the inner
 /// system, which the ring has no `a_hi` to bound.
 ///
@@ -501,22 +528,21 @@ pub(in crate::physics) fn spawn_outer_star_debris(
     if budget == 0 || b.dead[star] {
         return;
     }
-    // A tight hierarchy gets a closer ring rather than one reaching the inner
-    // system; half the Hill radius still leaves every orbit comfortably bound.
-    let a_lo_au = 5.0f64.min(0.15 * r_hill_gm);
-    let a_hi_au = 56.0f64.min(0.5 * r_hill_gm);
-    if !(a_hi_au > a_lo_au) {
-        return;
-    }
     let au = au_in_gm();
-    // The star's own snow line sets what the ring is made of.
+    // The star's own snow line sets what the ring is made of and, through the
+    // 10-snow-line cap, how far out it reaches.
     let snow_line_au = (2.7 * luminosity_of(b, star).max(1e-6).sqrt()).max(1.0);
+    let r_star_au = (b.r[star] / au).max(1e-5);
+    let Some((a_lo_au, a_hi_au)) = outer_ring_window(r_hill_gm / au, snow_line_au, r_star_au)
+    else {
+        return;
+    };
     for _ in 0..budget {
         let a_au = a_lo_au + (a_hi_au - a_lo_au) * rng.next_f64();
         let m = sample_mass_power_law(rng, 1e-6, 1e-4, 1.8);
         let phi = rng.next_f64() * std::f64::consts::TAU;
         // A cold belt: the population's own 2° inclination spread (see
-        // `population_sigma_deg`) about the star's orbital plane.
+        // `population_sigma_deg`) about the star's disc plane.
         let key = tilt_key(&[a_au, phi, b.m[star]]);
         let tilt = tilt_rayleigh(key, 2.0);
         let i = push_circular_about(
@@ -530,7 +556,14 @@ pub(in crate::physics) fn spawn_outer_star_debris(
             classify_small_body(m),
         );
         b.origin[i] = BodyOrigin::KuiperCold;
-        b.class[i] = class_for(BodyOrigin::KuiperCold, a_au, snow_line_au);
+        // `class_for(KuiperCold, ...)` is always Icy; the ring is the one place
+        // where a Kuiper-origin body can sit inside the snow line, so its
+        // composition is taken from the radius explicitly.
+        b.class[i] = if a_au < snow_line_au {
+            BodyClass::Rocky
+        } else {
+            BodyClass::Icy
+        };
         b.bulk_density[i] = draw_density(rng, b.class[i]);
         b.r[i] = b.radius_now(i);
     }
