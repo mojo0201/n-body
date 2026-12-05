@@ -146,9 +146,9 @@ every later draw.
   moon), so the inward migration of the early-evolution pass cannot push one
   outside its planet's Hill reach and silently re-parent it to the star.
 - Spawn statistics, measured with `cargo run --release --example spawn_census`
-  (300 seeds at 600 bodies, early evolution off): primaries follow a Kroupa
+  (2000 seeds at 600 bodies, early evolution off): primaries follow a Kroupa
   (2001) IMF over [0.08, 50] M☉ with the two-piece branch weight taken from the
-  integral itself (61.4 % below 0.5 M☉, median 0.33 M☉); ~33 % of systems have a
+  integral itself (61.4 % below 0.5 M☉, median 0.33 M☉); ~30 % of systems have a
   companion — a stellar one from `binary_fraction`, or a wide 13–80 M_J brown
   dwarf at 10–300 AU for ~1 % of FGK singles (the brown-dwarf desert keeps it
   wide). Planet occurrence on each component of an S-type pair is halved inside
@@ -160,7 +160,7 @@ every later draw.
   planet (P = 0.2–1 d, 0.5–3 M⊕); ~6 % of systems host a giant, boosted
   10^(2[Fe/H]) for metal-rich hosts; and a planetesimal belt survives around
   ~80 % of old stars and ~90 % of young ones. That is the *intrinsic* rate; the
-  IR-excess proxy (`debris_excess_detectability`) yields ~30 % of old
+  IR-excess proxy (`debris_excess_detectability`) yields ~26 % of old
   solar-type systems, close to the observed survey rate, because most belts are
   too faint to detect. Chains space neighbours by
   a 1.4–2.2 period ratio, floored at 8 mutual Hill radii. The channels are
@@ -169,7 +169,7 @@ every later draw.
   fraction of giant hosts, and a chain inside a packed multi-giant system is
   suppressed by a private-stream joint prior (2000-system matrix census at 60
   bodies, `joint_architecture_matrix_matches_literature`). The census now also
-  reports the median system age (~5 Gyr, 6 % under 0.5 Gyr), the median
+  reports the median system age (~4.7 Gyr, 7 % under 0.5 Gyr), the median
   stellar spin period (~44 d), and Jupiter-family versus Oort-cloud comets.
 - Every component of a multiple is its own system. In an S-type pair each star
   gets its own planetary system and belt inside its own Holman–Wiegert zone,

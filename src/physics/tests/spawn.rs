@@ -39,9 +39,9 @@ fn g_ic_random_architecture_sane() {
     // `debris_belt_occurrence_fraction` is ~0.80 for an old Sun-like star
     // (0.90 at birth), but a belt is also *depleted* (hot-Jupiter
     // architecture) or its geometry has no room (a wide outer giant), and the
-    // body budget can cut it, so the realised fraction is lower: measured
-    // 105/200 = 0.52 with the current spawn mix. The 0.40 floor leaves ~2σ
-    // margin over 200 seeds and still catches the belt channel disappearing.
+    // body budget can cut it, so the realised fraction is lower: the 2000-seed
+    // census measures ~64 % of all systems. The 0.40 floor leaves ~2σ margin
+    // over 200 seeds and still catches the belt channel disappearing.
     let mut with_belt = 0;
     for seed in 0..200u128 {
         let mut b = Bodies::with_capacity(100);
