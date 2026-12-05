@@ -1506,7 +1506,9 @@ fn hierarchical_stars_respect_stability_limit() {
 /// Every component of a wide pair keeps its own disc, so both stars must carry
 /// bodies of their own: the companion's planets and debris sit inside its own
 /// stability zone instead of the S-type host's. A failure means the pair
-/// collapsed back to one system with a bare companion.
+/// collapsed back to one system with a bare companion. (An inclined disc
+/// shrinks its own stability zone through the Kozai guard, so a marginal
+/// companion can legitimately end up with no room for a frame.)
 ///
 /// Attribution is by nearest star, which is unambiguous inside a pair: a
 /// frame's bodies all stay within its `a_hi < a/2` (see `hw_critical_s`), so no
@@ -1579,11 +1581,181 @@ fn spawn_wide_binaries_populate_both_stars() {
         close_populated.0, close_populated.1
     );
     assert!(wide >= 20, "only {wide} wide pairs in 300 seeds");
+    // Independent disc tilts shrink a marginal companion zone by up to 1/2
+    // (the Kozai guard), so a few per cent of wide pairs leave the companion
+    // with too little room for a frame. 85 % still rules out the collapse to
+    // one system this test exists to catch; the check above already proves
+    // every companion planet that *is* placed is bound and inside its zone.
     assert!(
-        wide_populated * 10 >= wide * 9,
+        wide_populated * 20 >= wide * 17,
         "second star had no bodies in {}/{wide} wide pairs",
         wide - wide_populated
     );
+}
+
+/// The disc-tilt law is separation-dependent: aligned Rayleigh(6°) discs for
+/// close pairs, Rayleigh(15°) at intermediate separations, and isotropic
+/// orientations for the widest pairs. The sample means are σ·√(π/2) = 7.5°,
+/// 18.8° and 57.3° respectively.
+#[test]
+fn disc_tilt_law_is_separation_dependent() {
+    let mean_inc = |a_b: f64| {
+        let n = 2000u64;
+        let mut sum = 0.0;
+        for k in 0..n {
+            let key = tilt_key(&[k as f64, a_b]);
+            sum += disc_tilt_for_binary(key, a_b).0.to_degrees();
+        }
+        sum / n as f64
+    };
+    let close = mean_inc(10.0);
+    let mid = mean_inc(50.0);
+    let wide = mean_inc(200.0);
+    eprintln!("disc tilt mean: close {close:.1} mid {mid:.1} wide {wide:.1}");
+    assert!((5.0..=11.0).contains(&close), "close-pair mean {close}");
+    assert!((14.0..=25.0).contains(&mid), "intermediate mean {mid}");
+    assert!(wide > 40.0, "wide-pair mean {wide}");
+    assert!(close < mid && mid < wide);
+}
+
+/// Independent discs mean the two components of an S-type pair are not
+/// coplanar: over a population of pairs, individual planet orbits reach large
+/// tilts to the reference plane, and at least some pairs have their two
+/// systems misaligned by more than 10°. Close pairs (the aligned branch) are
+/// also represented, so the law is not simply "different everywhere".
+#[test]
+fn s_type_discs_are_misaligned() {
+    let mut tilts: Vec<f64> = Vec::new();
+    let mut mutuals: Vec<f64> = Vec::new();
+    let mut pairs = 0usize;
+    let mut close_host_tilts: Vec<f64> = Vec::new();
+    for seed in 0..300u128 {
+        let mut b = Bodies::with_capacity(80);
+        let info = spawn_system_opts(&mut b, 80, seed, 0.0);
+        let Some(bi) = info.binary else { continue };
+        if bi.arch == BinaryArch::PType {
+            continue;
+        }
+        let host = if bi.arch == BinaryArch::STypePrimary {
+            0
+        } else {
+            1
+        };
+        let other = 1 - host;
+        let mut normals: Vec<Option<[f64; 3]>> = Vec::new();
+        for star in [host, other] {
+            let ref_s = body_ref3(&b, star);
+            let ref_o = body_ref3(&b, other);
+            let mut sum = [0.0; 3];
+            let mut n = 0usize;
+            for i in 0..b.len() {
+                if i == host || i == other || is_host_kind(b.kind[i]) {
+                    continue;
+                }
+                if b.origin[i] != BodyOrigin::Spawned
+                    || !matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet)
+                    || is_moon(&b, i)
+                {
+                    continue;
+                }
+                // Attribution by nearest star: a frame stays well inside a/2.
+                if dist3(&b, i, ref_s) > dist3(&b, i, ref_o) {
+                    continue;
+                }
+                let h = orbit_normal(
+                    &b,
+                    i,
+                    [ref_s.0, ref_s.1, ref_s.2, ref_s.3, ref_s.4, ref_s.5],
+                );
+                let tilt = h[2].clamp(-1.0, 1.0).acos().to_degrees();
+                tilts.push(tilt);
+                if star == host && bi.a_au < DISC_TILT_MID_AU {
+                    close_host_tilts.push(tilt);
+                }
+                for k in 0..3 {
+                    sum[k] += h[k];
+                }
+                n += 1;
+            }
+            let m = (sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]).sqrt();
+            normals.push(if n > 0 && m > 0.3 {
+                Some([sum[0] / m, sum[1] / m, sum[2] / m])
+            } else {
+                None
+            });
+        }
+        if let (Some(a), Some(c)) = (normals[0], normals[1]) {
+            pairs += 1;
+            let dot = (a[0] * c[0] + a[1] * c[1] + a[2] * c[2]).clamp(-1.0, 1.0);
+            mutuals.push(dot.acos().to_degrees());
+        }
+    }
+    tilts.sort_by(|a, b| a.total_cmp(b));
+    mutuals.sort_by(|a, b| a.total_cmp(b));
+    let med = tilts[tilts.len() / 2];
+    let p90 = tilts[tilts.len() * 9 / 10];
+    let close_med = if close_host_tilts.is_empty() {
+        f64::NAN
+    } else {
+        close_host_tilts.sort_by(|a, b| a.total_cmp(b));
+        close_host_tilts[close_host_tilts.len() / 2]
+    };
+    eprintln!(
+        "S-type tilts: n {}, median {med:.1} p90 {p90:.1}; close-pair median {close_med:.1}; \
+         two-system pairs {pairs}, mutual median {:.1}",
+        tilts.len(),
+        mutuals.get(mutuals.len() / 2).copied().unwrap_or(f64::NAN)
+    );
+    assert!(tilts.len() > 100, "S-type planets: {}", tilts.len());
+    assert!(med > 2.0, "median planet tilt {med}");
+    assert!(p90 > 10.0, "p90 planet tilt {p90}");
+    assert!(pairs > 25, "pairs with planets on both stars: {pairs}");
+    assert!(
+        mutuals.iter().any(|&m| m > 10.0),
+        "no pair has its two systems misaligned by more than 10°"
+    );
+    // Close pairs are the aligned branch: their discs may be tilted, but not
+    // isotropically (the Rayleigh(6°) median is ~5°).
+    assert!(close_med < 15.0, "close-pair disc median {close_med}");
+}
+
+/// A young, wide S-type pair whose discs are inclined must survive the full
+/// early-evolution relaxation without producing a non-finite state. This is
+/// the slow companion to `s_type_discs_are_misaligned`: the static initial
+/// conditions are checked there, the dynamics here.
+#[test]
+#[ignore = "runs the full early-evolution relaxation on a young inclined pair; run with -- --ignored"]
+fn inclined_s_type_pair_survives_early_evolution() {
+    for seed in 0..2000u128 {
+        let mut b = Bodies::with_capacity(60);
+        let info = spawn_system_opts(&mut b, 60, seed, 0.0);
+        let Some(bi) = info.binary else { continue };
+        if bi.arch == BinaryArch::PType
+            || bi.a_au < DISC_TILT_MID_AU
+            || b.age_gyr[0] >= EARLY_MAX_AGE_GYR
+        {
+            continue;
+        }
+        evolve_early_scaled(&mut b, 1.0);
+        assert!(b.len() <= 60, "seed {seed}: {} bodies", b.len());
+        for i in 0..b.len() {
+            assert!(
+                b.x[i].is_finite()
+                    && b.y[i].is_finite()
+                    && b.z[i].is_finite()
+                    && b.vx[i].is_finite()
+                    && b.vy[i].is_finite()
+                    && b.vz[i].is_finite(),
+                "seed {seed}: non-finite state for body {i}"
+            );
+        }
+        assert!(
+            b.kind.iter().any(|&k| is_host_kind(k)),
+            "seed {seed}: the relaxation removed every host"
+        );
+        return;
+    }
+    panic!("no young wide S-type pair in 2000 seeds - adjust the seed range");
 }
 
 /// A tertiary or quaternary star is a component of the multiple too, so it gets

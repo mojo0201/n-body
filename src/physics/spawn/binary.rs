@@ -482,7 +482,9 @@ pub(in crate::physics) fn spawn_outer_star_debris(
 ///
 /// A wide S-type pair hosts **two** systems: each component keeps its own
 /// protoplanetary disc, so the companion gets planets and debris of its own
-/// inside its own stability zone. Close pairs keep one (the material there is
+/// inside its own stability zone. The two discs are tilted independently
+/// (`disc_tilt_for_binary`), so the systems need not be coplanar with each
+/// other or with the pair. Close pairs keep one (the material there is
 /// circumbinary, which is what the P-type branch models).
 pub(in crate::physics) fn spawn_binary_planets(
     b: &mut Bodies,
@@ -506,8 +508,21 @@ pub(in crate::physics) fn spawn_binary_planets(
         prim
     };
     let other = if host == prim { comp } else { prim };
+    // Each S-type component's disc is drawn independently: the pair's two
+    // planetary systems are not assumed to be coplanar with the pair or with
+    // each other. The tilt also shrinks that component's stable zone, because
+    // a Kozai cycle at inclination i raises the apastron by up to (1 + sin i).
+    let host_tilt = disc_tilt_for_binary(
+        tilt_key(&[bi.a_au, bi.ecc, b.m[host]]) ^ 0x484F_5354,
+        bi.a_au,
+    );
+    let other_tilt = disc_tilt_for_binary(
+        tilt_key(&[bi.a_au, bi.ecc, b.m[other]]) ^ 0x434F_4D50,
+        bi.a_au,
+    );
     let a_crit_s = hw_critical_s(bi.a_au, bi.ecc, b.m[other] / mt);
     let a_hi_s = HW_MARGIN_S * a_crit_s;
+    let a_hi_host = a_hi_s.min(a_outer_limit_au) * kozai_zone_factor(host_tilt);
     let r_host_au = (b.r[host] / au).max(1e-5);
     let inner_s = inner_edge_au(p0, b.m[host], r_host_au);
 
@@ -526,8 +541,8 @@ pub(in crate::physics) fn spawn_binary_planets(
                     / (BIN_S_TYPE_ABOVE_AU / BIN_P_TYPE_BELOW_AU).ln())
     };
     // S-type needs enough room between the host's inner edge and the
-    // Holman-Wiegert limit to fit a compact planetary system.
-    let s_ok = a_hi_s.min(a_outer_limit_au) >= 3.0 * inner_s;
+    // (tilt-shrunk) Holman-Wiegert limit to fit a compact planetary system.
+    let s_ok = a_hi_host >= 3.0 * inner_s;
     // P-type also needs its stable zone to start inside the outer limit.
     let p_ok = HW_MARGIN_P * hw_critical_p(bi.a_au, bi.ecc, m2 / mt) < a_outer_limit_au;
     // If only one architecture fits, its zone still hosts planets at the same
@@ -586,7 +601,7 @@ pub(in crate::physics) fn spawn_binary_planets(
             lum: (luminosity_of(b, host) + 0.5 * luminosity_of(b, other)).max(1e-6),
             inner_au: inner_s,
             a_lo_au: inner_s,
-            a_hi_au: a_hi_s.min(a_outer_limit_au),
+            a_hi_au: a_hi_host,
             hj_floor_au: (2.5 * r_host_au).max(0.005),
             occ_scale: BIN_OCC_S * (bi.a_au / 200.0).clamp(0.1, 1.0),
             m_star: b.m[host],
@@ -604,10 +619,11 @@ pub(in crate::physics) fn spawn_binary_planets(
         let mut comp_rng =
             XorShift::new(tilt_key(&[bi.a_au, bi.ecc, b.m[other]]) as u128 ^ 0x5345_434F_4E44);
         let p0_other = compact_period_p0(&mut comp_rng);
-        // Same limit as the host's, with the roles swapped: what the pair looks
-        // like from the companion.
-        let a_hi_2 =
-            (HW_MARGIN_S * hw_critical_s(bi.a_au, bi.ecc, b.m[host] / mt)).min(a_outer_limit_au);
+        // Same limit as the host's, with the roles swapped and the companion's
+        // own disc tilt folded in: what the pair looks like from the companion.
+        let a_hi_2 = (HW_MARGIN_S * hw_critical_s(bi.a_au, bi.ecc, b.m[host] / mt))
+            .min(a_outer_limit_au)
+            * kozai_zone_factor(other_tilt);
         let r_other_au = (b.r[other] / au).max(1e-5);
         let inner_2 = inner_edge_au(p0_other, b.m[other], r_other_au);
         // Its share of the pair's mass, capped at half so the host keeps the
@@ -620,12 +636,20 @@ pub(in crate::physics) fn spawn_binary_planets(
         // still holds an M dwarf's whole chain.
         let comp_ok = a_hi_2 >= 3.0 * inner_2 && comp_budget >= BIN_MIN_BODIES;
 
+        let host_start = b.len();
         spawn_ms_frame(
             b,
             &fr,
             remaining - if comp_ok { comp_budget } else { 0 },
             rng,
         );
+        let host_end = b.len();
+        // Tilt the host's whole frame (planets, moons, belts, comets) onto its
+        // disc plane. The bodies were built about (x, y) with z = 0, so the
+        // embedding step is a no-op for an S-type star in the reference plane
+        // and the rotation is a rigid turn about the host.
+        embed_frame_at_host(b, host, host_start, host_end);
+        rotate_frame_to_normal(b, host, host_start, host_end, [0.0, 0.0, 1.0], host_tilt);
         if comp_ok {
             let fr2 = Frame {
                 centre: (b.x[other], b.y[other], b.vx[other], b.vy[other], b.m[other]),
@@ -643,7 +667,18 @@ pub(in crate::physics) fn spawn_binary_planets(
                 m_star: b.m[other],
                 age_gyr: b.age_gyr[other],
             };
+            let other_start = b.len();
             spawn_ms_frame(b, &fr2, comp_budget, &mut comp_rng);
+            let other_end = b.len();
+            embed_frame_at_host(b, other, other_start, other_end);
+            rotate_frame_to_normal(
+                b,
+                other,
+                other_start,
+                other_end,
+                [0.0, 0.0, 1.0],
+                other_tilt,
+            );
         }
     }
 }

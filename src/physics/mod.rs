@@ -643,6 +643,26 @@ pub const BIN_OCC_S: f64 = 0.8;
 
 pub const BIN_OCC_P: f64 = 0.6;
 
+/// Disc–orbit alignment in a binary, as a function of the pair's separation.
+///
+/// ALMA surveys of protoplanetary discs in binaries find that close pairs keep
+/// their discs aligned with the binary orbit, intermediate separations show a
+/// broad spread, and the widest pairs are essentially randomly oriented. The
+/// two S-type components draw their disc tilts independently from this law, so
+/// their planetary systems need not be coplanar with each other or with the
+/// pair. A circumbinary (P-type) disc stays in the pair's plane — it formed
+/// there.
+pub const DISC_SIGMA_CLOSE_DEG: f64 = 6.0;
+
+pub const DISC_SIGMA_MID_DEG: f64 = 15.0;
+
+/// Below this separation the discs follow the close-pair Rayleigh scale; below
+/// `DISC_TILT_ISOTROPIC_AU` the intermediate one.
+pub const DISC_TILT_MID_AU: f64 = 20.0;
+
+/// Above this separation the two discs are drawn isotropically.
+pub const DISC_TILT_ISOTROPIC_AU: f64 = 100.0;
+
 /// Probability that a close binary (separation below `BIN_P_TYPE_BELOW_AU`)
 /// hosts a circumbinary planet at all, before the ramp to zero for wide pairs.
 /// Kepler finds circumbinary planets around a few to ~20 % of the tightest

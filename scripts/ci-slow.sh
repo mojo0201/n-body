@@ -12,12 +12,13 @@
 # carry the preset's belts, comets and rings, and the dev profile is already
 # opt-level 2, so a release build does not make them cheaper.
 #
-# Total ~1600 s (~27 min) for all fourteen, measured end to end on a 12-core
+# Total ~1604 s (~27 min) for all fifteen, measured end to end on a 12-core
 # box with --test-threads=1; the per-test values in the table below are
-# single-test runs, so they sum to ~1598 s, the difference being process
+# single-test runs, so they sum to ~1604 s, the difference being process
 # startup and teardown. The spawn tests grew by ~200 s in total when each star
 # of an S-type pair got its own system: the early-evolution sandbox then holds
-# two planetary systems instead of one.
+# two planetary systems instead of one. The inclined-pair test at the end of
+# the spawn group is new; its 6 s is a single run on the dev box.
 #
 # Each test now runs in its own process and is timed, so a regression shows up
 # as a row in the table ("this one doubled") rather than as a 23-minute run
@@ -30,7 +31,7 @@
 #
 # Every one of these saturates the cores through rayon's global pool, so
 # running them concurrently oversubscribes the machine and takes far longer
-# than the ~23 min they need back to back.
+# than the ~27 min they need back to back.
 #
 # Deliberately NOT part of scripts/ci.sh: the default gate stays fast enough to
 # run on every change. Exits non-zero if any ignored test fails.
@@ -44,6 +45,7 @@ TESTS=(
     "physics::tests::spawn::g_ic_hot_jupiter_rate:174"
     "physics::tests::spawn::hierarchical_stars_respect_stability_limit:107"
     "physics::tests::spawn::spawn_triples_and_quadruples_exist:170"
+    "physics::tests::spawn::inclined_s_type_pair_survives_early_evolution:6"
     "physics::tests::spawn::g_ic_imf_median_mass:33"
     "physics::tests::presets::moon_stays_bound_and_parented:544"
     "physics::tests::presets::every_preset_spawns_and_runs:40"

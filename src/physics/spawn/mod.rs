@@ -512,6 +512,36 @@ pub(super) fn tilt_isotropic(key: u64) -> (f64, f64) {
     (inc, r.next_f64() * TAU)
 }
 
+/// Disc tilt of one component of a binary relative to the pair's orbital plane.
+///
+/// The law is separation-dependent (see the `DISC_*` constants): aligned for
+/// close pairs, a broad spread at intermediate separations, isotropic for the
+/// widest ones. Each S-type component draws its own key, so the two discs are
+/// independent. `tilt_rayleigh` / `tilt_isotropic` fold in the global
+/// inclination scale, so a scale of zero still yields perfectly coplanar
+/// systems.
+pub(super) fn disc_tilt_for_binary(key: u64, a_b_au: f64) -> (f64, f64) {
+    if a_b_au >= DISC_TILT_ISOTROPIC_AU {
+        tilt_isotropic(key)
+    } else if a_b_au >= DISC_TILT_MID_AU {
+        tilt_rayleigh(key, DISC_SIGMA_MID_DEG)
+    } else {
+        tilt_rayleigh(key, DISC_SIGMA_CLOSE_DEG)
+    }
+}
+
+/// Fraction of a frame's outer stability limit that survives a disc inclined
+/// by `tilt.0` to the plane of the pair.
+///
+/// Kozai–Lidov can drive a low-eccentricity planet to `e_max ≈ sin i`, so its
+/// apastron reaches `(1 + sin i)·a`. Shrinking the zone by `1/(1 + sin i)`
+/// keeps every planet's *apastron* inside the original Holman–Wiegert limit
+/// even at the top of a cycle. For a retrograde disc the factor is
+/// conservative: Kozai is quenched above 90°.
+pub(super) fn kozai_zone_factor(tilt: (f64, f64)) -> f64 {
+    1.0 / (1.0 + tilt.0.sin().max(0.0))
+}
+
 /// Rotation matrix taking a system's own frame to a random orientation in
 /// space (isotropic pole, uniform spin). `None` when inclinations are off, so
 /// the system stays in the reference plane.

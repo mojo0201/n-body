@@ -171,6 +171,16 @@ every later draw.
   Trojans 12°, cold Kuiper 2°, hot/resonant/scattered Kuiper 10–15°,
   short-period comets 12°, Centaurs 11°, near-Earth objects 8° — and
   long-period comets (a > 200 AU) are isotropic.
+- The two stars of an S-type pair keep **independent** protoplanetary discs:
+  each component's whole frame (planets, moons, belts, comets) is tilted by a
+  separation-dependent law — Rayleigh 6° inside 20 AU, Rayleigh 15° at
+  20–100 AU, isotropic beyond — so the pair's two planetary systems need not be
+  coplanar with each other or with the binary orbit. A tilted frame's outer
+  stability limit is shrunk by `1/(1 + sin i)`, which keeps every planet's
+  Kozai-lifted apastron inside the Holman–Wiegert limit. The simulated span is
+  far shorter than a Kozai period, so the cycles are enabled but not resolved;
+  what the model gets right is the initial mutual inclination. A circumbinary
+  (P-type) disc stays in the pair's plane: it formed there.
 - `set_inclination_scale(s)` is a global multiplier on every draw: 1 is the
   default (realistic), 0 makes every orbit coplanar, which is what
   `examples/baseline.rs` pins. There is no UI control for it yet; the dock only
