@@ -25,6 +25,11 @@ pub enum BeltArchetype {
     CompactChain,
     /// Old, quiet, giant-poor system with a modest outer belt only.
     Sparse,
+    /// A giant-free system with a cold Neptune just outside the snow line.
+    /// The Neptune sculpts the Kuiper belt instead of a Jupiter/Saturn pair:
+    /// 3:2 and 2:1 resonances, a scattered tail tied to its pericentre, and
+    /// an asteroid belt whose outer edge is the planet's orbit.
+    NeptuneSculpted,
     NoBelt,
     BinaryS,
     BinaryP,
@@ -218,6 +223,8 @@ pub(super) fn belt_spec_for(
         young_debris_disk_belt(&mut spec, &window, (m_sun, feh, age_gyr), rng);
     } else if !arch.giants.is_empty() {
         solar_type_belt(&mut spec, &arch, &window, (m_sun, feh, age_gyr), rng);
+    } else if arch.a_ice > 0.0 {
+        neptune_sculpted_belt(&mut spec, &arch, &window, (m_sun, feh, age_gyr), rng);
     } else {
         sparse_belt(&mut spec, &window, (m_sun, feh, age_gyr), rng);
     }
@@ -483,8 +490,43 @@ fn solar_type_belt(
     // Computed before the inner belt so its mass fraction can take the
     // remainder of `total_mass`.
     let trojan_frac = add_trojans_and_gaps(spec, &arch.giants);
-    spec.inner = main_asteroid_belt(arch, win, trojan_frac);
-    spec.outer = classical_kuiper_belt(arch, win);
+    spec.inner = main_asteroid_belt(arch, win, trojan_frac, arch.a_giant_inner);
+    spec.outer = classical_kuiper_belt(
+        arch,
+        win,
+        arch.a_giant_outer,
+        (arch.a_giant_outer * 1.5)
+            .max(win.snow_line_au * 10.0)
+            .max(arch.a_ice * 1.3),
+    );
+}
+
+/// A giant-free system with a cold Neptune (10–50 M⊕) beyond the snow line.
+///
+/// Neptune is the only perturber: the Kuiper belt starts at its 3:2 resonance
+/// and the scattered tail's pericentre is tied to its orbit, exactly the
+/// architecture the real Kuiper belt has. The asteroid belt's outer edge is
+/// the planet's orbit rather than a giant's. Trojans and Kirkwood gaps are
+/// omitted — a Neptune-mass perturber does not carve the deep gaps a Jupiter
+/// does.
+fn neptune_sculpted_belt(
+    spec: &mut BeltSpec,
+    arch: &PlanetSummary,
+    win: &RadialWindow,
+    (m_sun, feh, age_gyr): StarProps,
+    rng: &mut XorShift,
+) {
+    spec.archetype = BeltArchetype::NeptuneSculpted;
+    spec.outer_mass = belt_mass_earth_outer(m_sun, feh, age_gyr, rng);
+    spec.inner = main_asteroid_belt(arch, win, 0.0, arch.a_ice);
+    // Start the belt outside the Neptune's own orbit (1.2 x) but inside its
+    // 3:2 resonance (1.31 x): the plutino population must not be cut off.
+    spec.outer = classical_kuiper_belt(
+        arch,
+        win,
+        arch.a_ice,
+        (win.snow_line_au * 2.0).max(arch.a_ice * 1.2),
+    );
 }
 
 /// Only the single most massive giant gets a substantial Trojan cloud. Real
@@ -517,20 +559,22 @@ fn add_trojans_and_gaps(spec: &mut BeltSpec, giants: &[(f64, f64)]) -> f64 {
 }
 
 /// The main belt sits between the outermost compact planet and the
-/// innermost giant, never inside the snow line or outside the caller's
-/// window. `total_mass` is the asteroid belt itself; Trojans and Hildas take
-/// their share first and the inner belt gets the remainder, so a Jupiter
-/// analogue spawns the belt plus an 8% Trojan cloud without over-spending
-/// the calibrated total.
+/// innermost giant (or the outermost ice giant, for a Neptune-sculpted
+/// system), never inside the snow line or outside the caller's window.
+/// `total_mass` is the asteroid belt itself; Trojans and Hildas take their
+/// share first and the inner belt gets the remainder, so a Jupiter analogue
+/// spawns the belt plus an 8% Trojan cloud without over-spending the
+/// calibrated total.
 fn main_asteroid_belt(
     arch: &PlanetSummary,
     win: &RadialWindow,
     trojan_frac: f64,
+    a_outer_au: f64,
 ) -> Option<InnerBelt> {
     let lo = (arch.a_compact * 1.2)
         .max(win.snow_line_au * 0.7)
         .max(win.lo_au);
-    let hi = (arch.a_giant_inner * 0.6).min(win.hi_au);
+    let hi = (a_outer_au * 0.6).min(win.hi_au);
     if hi <= lo {
         return None;
     }
@@ -546,15 +590,19 @@ fn main_asteroid_belt(
     })
 }
 
-/// The Kuiper belt starts just outside the outermost giant but at least 10
-/// snow lines out. The four populations are the standard dynamical split;
-/// their `mass_frac` sum to 0.9, the missing 0.1 being the dust tail that
-/// `spawn_belts` adds to every outer belt.
-fn classical_kuiper_belt(arch: &PlanetSummary, win: &RadialWindow) -> Option<OuterBelt> {
-    let lo = (arch.a_giant_outer * 1.5)
-        .max(win.snow_line_au * 10.0)
-        .max(arch.a_ice * 1.3)
-        .max(win.lo_au);
+/// The Kuiper belt starts just outside the outermost perturber (a giant, or
+/// the cold Neptune itself), but never inside `snow_floor` snow lines — 10 for
+/// a giant-dominated system, 2 when the belt is sculpted by a Neptune whose
+/// 3:2 resonance must fall inside the belt. The four populations are the
+/// standard dynamical split; their `mass_frac` sum to 0.9, the missing 0.1
+/// being the dust tail that `spawn_belts` adds to every outer belt.
+fn classical_kuiper_belt(
+    arch: &PlanetSummary,
+    win: &RadialWindow,
+    perturber_au: f64,
+    lo_min_au: f64,
+) -> Option<OuterBelt> {
+    let lo = lo_min_au.max(win.lo_au);
     let hi = (win.snow_line_au * 40.0).min(win.hi_au);
     if hi <= lo {
         return None;
@@ -611,7 +659,7 @@ fn classical_kuiper_belt(arch: &PlanetSummary, win: &RadialWindow) -> Option<Out
                 hi,
                 0.10,
                 0.30,
-                Some(arch.a_giant_outer),
+                Some(perturber_au),
             ),
         ],
     })

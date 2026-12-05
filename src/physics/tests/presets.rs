@@ -1816,6 +1816,88 @@ fn belt_spec_young_debris_disk_triggers() {
     assert!(found, "no seed passed the debris-belt gate");
 }
 
+/// A giant-free system with a cold Neptune gets a Neptune-sculpted Kuiper
+/// belt, not a sparse one: the 3:2 and 2:1 resonances sit inside the belt,
+/// the inner belt ends at 60 % of the Neptune's orbit, and the scattered
+/// population's pericentre is tied to the Neptune.
+#[test]
+fn belt_spec_neptune_sculpts_the_kuiper_belt() {
+    let planets = vec![(0usize, 20.0f64, 5.0f64)];
+    let a_nep = 5.0;
+    let a_32 = a_nep * 1.5f64.powf(2.0 / 3.0);
+    let a_21 = a_nep * 2.0f64.powf(2.0 / 3.0);
+    let mut found = false;
+    for seed in 0u128..256 {
+        let mut rng = XorShift::new(seed);
+        let bodies = Bodies::with_capacity(0);
+        let spec = belt_spec_for(
+            &bodies, M_SUN_ME, 0.0, 4.6, &planets, 2.7, 2.0, 50.0, &mut rng,
+        );
+        if spec.is_empty() {
+            continue;
+        }
+        assert_eq!(spec.archetype, BeltArchetype::NeptuneSculpted);
+        let outer = spec.outer.as_ref().expect("Neptune belt missing outer");
+        let resonant: Vec<&OuterPopulation> = outer
+            .populations
+            .iter()
+            .filter(|p| p.kind == BodyOrigin::KuiperResonant)
+            .collect();
+        assert!(!resonant.is_empty(), "seed {seed}: no resonant population");
+        assert!(
+            resonant.iter().any(|p| (p.a_lo_au - a_32).abs() < 0.2),
+            "seed {seed}: no 3:2 population near {a_32:.2} AU"
+        );
+        assert!(
+            resonant.iter().any(|p| (p.a_lo_au - a_21).abs() < 0.2),
+            "seed {seed}: no 2:1 population near {a_21:.2} AU"
+        );
+        let scattered = outer
+            .populations
+            .iter()
+            .find(|p| p.kind == BodyOrigin::KuiperScattered)
+            .expect("Neptune belt missing scattered tail");
+        assert_eq!(scattered.q_frac, Some(a_nep));
+        let inner = spec.inner.as_ref().expect("Neptune belt missing inner");
+        assert!(
+            (inner.a_hi_au - 0.6 * a_nep).abs() < 1e-9,
+            "inner edge {} is not 0.6 x the Neptune orbit",
+            inner.a_hi_au
+        );
+        assert!(
+            spec.trojans.is_empty(),
+            "a Neptune has no Trojan cloud here"
+        );
+        assert!(spec.gaps.is_empty(), "no giant, so no Kirkwood gaps");
+        found = true;
+        break;
+    }
+    assert!(found, "no seed passed the debris-belt gate");
+}
+
+/// A giant-free system with no ice giant above 10 M⊕ keeps the old sparse
+/// belt: the Neptune branch must not fire for a merely rocky system.
+#[test]
+fn belt_spec_without_a_perturber_stays_sparse() {
+    let planets = vec![(0usize, 1.0f64, 1.0f64)];
+    let mut found = false;
+    for seed in 0u128..256 {
+        let mut rng = XorShift::new(seed);
+        let bodies = Bodies::with_capacity(0);
+        let spec = belt_spec_for(
+            &bodies, M_SUN_ME, 0.0, 4.6, &planets, 2.7, 2.0, 50.0, &mut rng,
+        );
+        if spec.is_empty() {
+            continue;
+        }
+        assert_eq!(spec.archetype, BeltArchetype::Sparse);
+        assert!(spec.inner.is_none());
+        found = true;
+        break;
+    }
+    assert!(found, "no seed passed the debris-belt gate");
+}
+
 #[test]
 fn belt_spec_sparse_triggers() {
     // No giants, low-mass, old star: Sparse rather than YoungDebrisDisk.
