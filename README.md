@@ -479,7 +479,7 @@ body count while building it, so its cap holds for whatever the preset contains
 
 ```
 cargo run --release --bin nbody-rust       # the app
-cargo test --lib                           # 786 headless physics tests
+cargo test --lib                           # 798 headless physics tests
 cargo clippy --all-targets -- -D warnings  # what CI enforces
 scripts/ci.sh                              # the whole gate
 scripts/ci-slow.sh                         # the 15 ignored tests, ~27 min
