@@ -383,6 +383,37 @@ pub(in crate::physics) fn place_outer_star(
     (star, normal)
 }
 
+/// Hill radius (Gm) of `star` about everything interior to its orbit.
+///
+/// Outer stars are placed in order, so every body already in `b` except
+/// `star` is interior to it. The caller must compute this **before** spawning
+/// the star's own frame: those planets are satellites of the star, not
+/// interior mass, and including them would pull the reference centre toward
+/// the star and shrink its Hill radius for the wrong reason.
+pub(in crate::physics) fn outer_star_hill(b: &Bodies, star: usize) -> f64 {
+    if b.dead[star] {
+        return 0.0;
+    }
+    let (mut m_in, mut cx, mut cy, mut cz) = (0.0, 0.0, 0.0, 0.0);
+    for i in 0..b.len() {
+        if i == star || b.dead[i] {
+            continue;
+        }
+        let mi = b.m[i];
+        m_in += mi;
+        cx += mi * b.x[i];
+        cy += mi * b.y[i];
+        cz += mi * b.z[i];
+    }
+    if !(m_in > 0.0) {
+        return 0.0;
+    }
+    let d = (b.x[star] - cx / m_in)
+        .hypot(b.y[star] - cy / m_in)
+        .hypot(b.z[star] - cz / m_in);
+    d * (b.m[star] / (3.0 * m_in)).cbrt()
+}
+
 /// A cold debris ring about an outer star of a hierarchy, `budget` bodies —
 /// Kuiper-like, at 5–56 AU where the star's Hill radius allows it.
 ///
@@ -397,43 +428,24 @@ pub(in crate::physics) fn place_outer_star(
 /// are circular: a tracer ring this far out barely needs eccentricity, and an
 /// eccentric version would have to keep each apoapsis clear of the inner
 /// system, which the ring has no `a_hi` to bound.
+///
+/// `r_hill_gm` is the star's Hill radius, computed by `outer_star_hill`
+/// before the star's frame is spawned.
 pub(in crate::physics) fn spawn_outer_star_debris(
     b: &mut Bodies,
     star: usize,
     normal: [f64; 3],
+    r_hill_gm: f64,
     budget: usize,
     rng: &mut XorShift,
 ) {
     if budget == 0 || b.dead[star] {
         return;
     }
-    // Hill radius about everything inside the star's orbit. The star is placed
-    // before anything outside it, so this is exactly the mass interior to its
-    // orbit; a ring wider than the Hill sphere would be picked up by the inner
-    // system instead of orbiting its own star.
-    let (mut m_in, mut cx, mut cy, mut cz) = (0.0, 0.0, 0.0, 0.0);
-    for i in 0..b.len() {
-        if i == star || b.dead[i] {
-            continue;
-        }
-        let mi = b.m[i];
-        m_in += mi;
-        cx += mi * b.x[i];
-        cy += mi * b.y[i];
-        cz += mi * b.z[i];
-    }
-    let r_hill = if m_in > 0.0 {
-        let d = (b.x[star] - cx / m_in)
-            .hypot(b.y[star] - cy / m_in)
-            .hypot(b.z[star] - cz / m_in);
-        d * (b.m[star] / (3.0 * m_in)).cbrt()
-    } else {
-        0.0
-    };
     // A tight hierarchy gets a closer ring rather than one reaching the inner
     // system; half the Hill radius still leaves every orbit comfortably bound.
-    let a_lo_au = 5.0f64.min(0.15 * r_hill);
-    let a_hi_au = 56.0f64.min(0.5 * r_hill);
+    let a_lo_au = 5.0f64.min(0.15 * r_hill_gm);
+    let a_hi_au = 56.0f64.min(0.5 * r_hill_gm);
     if !(a_hi_au > a_lo_au) {
         return;
     }

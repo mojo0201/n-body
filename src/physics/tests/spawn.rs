@@ -436,6 +436,263 @@ fn t_multi_system_planets_bound_to_own_sun() {
     }
 }
 
+/// `rotate_frame_to_normal` is a rigid rotation of a spawned frame about its
+/// host: it preserves every orbit's semi-major axis, eccentricity and
+/// boundness, maps the frame plane onto the requested normal, leaves bodies
+/// outside the frame untouched, and is a bit-exact no-op for a planar frame.
+#[test]
+fn frame_rotation_is_rigid_and_preserves_every_orbit() {
+    let au = au_in_gm();
+    let mut b = Bodies::with_capacity(8);
+    // A bystander before the host: the rotation must not touch it.
+    let bystander = b.push(10.0, 20.0, 0.1, 0.2, 1.0, BodyKind::Planet);
+    b.z[bystander] = 5.0;
+    b.vz[bystander] = 0.3;
+    b._pz[bystander] = 5.0;
+    let host = push3(
+        &mut b,
+        [3.0 * au, -2.0 * au, 0.0],
+        [0.2, -0.1, 0.0],
+        M_SUN_ME,
+        BodyKind::Star,
+    );
+    let centre = (b.x[host], b.y[host], b.vx[host], b.vy[host], b.m[host]);
+    let (hx, hy, hz) = (b.x[host], b.y[host], b.z[host]);
+    let (hvx, hvy, hvz) = (b.vx[host], b.vy[host], b.vz[host]);
+    let mut rng = XorShift::new(7);
+    let planets: Vec<usize> = [1.0, 5.0, 20.0]
+        .iter()
+        .map(|&a| push_kepler_about(&mut b, centre, a * au, 0.2, 1.0, &mut rng, BodyKind::Planet))
+        .collect();
+    // A massless probe exactly on the frame's +z axis: after the rotation its
+    // offset from the host must be the requested normal itself.
+    let probe = push3(
+        &mut b,
+        [hx, hy, hz + 1.0],
+        [hvx, hvy, hvz],
+        1e-9,
+        BodyKind::Planet,
+    );
+    // Relative states and unit orbit normals of the planets before rotation.
+    let before: Vec<([f64; 3], [f64; 3], [f64; 3], f64, f64, bool)> = planets
+        .iter()
+        .map(|&i| {
+            let r = [b.x[i] - hx, b.y[i] - hy, b.z[i] - hz];
+            let v = [b.vx[i] - hvx, b.vy[i] - hvy, b.vz[i] - hvz];
+            let h = [
+                r[1] * v[2] - r[2] * v[1],
+                r[2] * v[0] - r[0] * v[2],
+                r[0] * v[1] - r[1] * v[0],
+            ];
+            let hm = (h[0] * h[0] + h[1] * h[1] + h[2] * h[2]).sqrt();
+            let h0 = if hm > 0.0 {
+                [h[0] / hm, h[1] / hm, h[2] / hm]
+            } else {
+                [0.0, 0.0, 1.0]
+            };
+            let o = orbit_info(&b, i, host);
+            (r, v, h0, o.semi_major, o.ecc, o.bound)
+        })
+        .collect();
+    let fixed = (
+        b.x[bystander],
+        b.y[bystander],
+        b.z[bystander],
+        b.vx[bystander],
+        b.vy[bystander],
+        b.vz[bystander],
+    );
+
+    // Planar frame: exactly a no-op, body for body.
+    let snapshot: Vec<[f64; 6]> = (0..b.len())
+        .map(|i| [b.x[i], b.y[i], b.z[i], b.vx[i], b.vy[i], b.vz[i]])
+        .collect();
+    let end = b.len();
+    rotate_frame_to_normal(&mut b, host, 2, end, [0.0, 0.0, 1.0], (0.0, 0.0));
+    for (i, s) in snapshot.iter().enumerate() {
+        assert_eq!(
+            [b.x[i], b.y[i], b.z[i], b.vx[i], b.vy[i], b.vz[i]],
+            *s,
+            "body {i} moved in the flat no-op"
+        );
+    }
+
+    let normal = {
+        let v = [0.3f64, -0.4, 0.5];
+        let m = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        [v[0] / m, v[1] / m, v[2] / m]
+    };
+    let tilt = (0.4, 1.1);
+    let want = tilted_normal(normal, tilt);
+    let (e1, e2) = plane_basis_pub(want);
+    let rot = |w: [f64; 3]| [0, 1, 2].map(|k| w[0] * e1[k] + w[1] * e2[k] + w[2] * want[k]);
+    assert_eq!(probe + 1, end, "probe {probe}, end {end}");
+    rotate_frame_to_normal(&mut b, host, 2, end, normal, tilt);
+
+    assert_eq!(
+        (
+            b.x[bystander],
+            b.y[bystander],
+            b.z[bystander],
+            b.vx[bystander],
+            b.vy[bystander],
+            b.vz[bystander],
+        ),
+        fixed,
+        "the rotation touched a body before the frame"
+    );
+    // The frame's local +z now points along `want`.
+    let d = [
+        b.x[probe] - b.x[host],
+        b.y[probe] - b.y[host],
+        b.z[probe] - b.z[host],
+    ];
+    for k in 0..3 {
+        assert!(
+            (d[k] - want[k]).abs() < 1e-12,
+            "frame +z maps to {d:?}, want {want:?}"
+        );
+    }
+    // Every relative state is the same rigid rotation of its value before, so
+    // the orbit shape is unchanged exactly (not merely to a tolerance).
+    for (k, &i) in planets.iter().enumerate() {
+        let (r0, v0, h0, a0, e0, bound0) = before[k];
+        let r = [b.x[i] - b.x[host], b.y[i] - b.y[host], b.z[i] - b.z[host]];
+        let v = [
+            b.vx[i] - b.vx[host],
+            b.vy[i] - b.vy[host],
+            b.vz[i] - b.vz[host],
+        ];
+        for (got, want) in [(r, rot(r0)), (v, rot(v0))] {
+            for q in 0..3 {
+                assert!(
+                    (got[q] - want[q]).abs() < 1e-9 * (1.0 + want[q].abs()),
+                    "planet {i}: component {q} is not a rigid rotation"
+                );
+            }
+        }
+        let h = [
+            r[1] * v[2] - r[2] * v[1],
+            r[2] * v[0] - r[0] * v[2],
+            r[0] * v[1] - r[1] * v[0],
+        ];
+        let hm = (h[0] * h[0] + h[1] * h[1] + h[2] * h[2]).sqrt();
+        let h = [h[0] / hm, h[1] / hm, h[2] / hm];
+        let hr = rot(h0);
+        for q in 0..3 {
+            assert!(
+                (h[q] - hr[q]).abs() < 1e-9,
+                "planet {i}: orbit normal did not rotate with the frame"
+            );
+        }
+        let o = orbit_info(&b, i, host);
+        assert_eq!(o.bound, bound0, "planet {i} changed boundness");
+        assert!(
+            (o.semi_major / a0 - 1.0).abs() < 1e-9,
+            "planet {i}: a {} vs {a0}",
+            o.semi_major
+        );
+        assert!((o.ecc - e0).abs() < 1e-9, "planet {i}: e {} vs {e0}", o.ecc);
+    }
+}
+
+/// `embed_frame_at_host` lifts a system built in the reference plane to a host
+/// at `z != 0`: every body in the frame gains exactly the host's z and vz,
+/// its in-plane state is untouched, and a host already in the plane is a
+/// bit-exact no-op.
+#[test]
+fn embed_frame_lifts_a_system_to_its_host_plane() {
+    let mut b = Bodies::with_capacity(6);
+    let host = push3(
+        &mut b,
+        [1.0, 2.0, 30.0],
+        [0.1, 0.2, -0.3],
+        M_SUN_ME,
+        BodyKind::Star,
+    );
+    for k in 0..3 {
+        push3(
+            &mut b,
+            [3.0 + k as f64, 2.0, 0.0],
+            [0.0, 1.0 + k as f64, 0.0],
+            1.0,
+            BodyKind::Planet,
+        );
+    }
+    let keep: Vec<(f64, f64, f64, f64)> = (host + 1..b.len())
+        .map(|i| (b.x[i], b.y[i], b.vx[i], b.vy[i]))
+        .collect();
+    let end = b.len();
+    embed_frame_at_host(&mut b, host, host + 1, end);
+    for (k, i) in (host + 1..b.len()).enumerate() {
+        assert_eq!(
+            (b.x[i], b.y[i], b.vx[i], b.vy[i]),
+            keep[k],
+            "in-plane state changed"
+        );
+        assert!((b.z[i] - 30.0).abs() < 1e-12, "z {} not lifted", b.z[i]);
+        assert!((b.vz[i] + 0.3).abs() < 1e-12, "vz {} not lifted", b.vz[i]);
+        assert_eq!(b._pz[i], b.z[i]);
+    }
+
+    // A host already in the plane is exactly a no-op.
+    let mut c = Bodies::with_capacity(2);
+    let h = push3(
+        &mut c,
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0],
+        M_SUN_ME,
+        BodyKind::Star,
+    );
+    let p = push3(
+        &mut c,
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        1.0,
+        BodyKind::Planet,
+    );
+    let before = [c.x[p], c.y[p], c.z[p], c.vx[p], c.vy[p], c.vz[p]];
+    let end = c.len();
+    embed_frame_at_host(&mut c, h, p, end);
+    assert_eq!(
+        [c.x[p], c.y[p], c.z[p], c.vx[p], c.vy[p], c.vz[p]],
+        before,
+        "planar host moved a body"
+    );
+}
+
+/// `outer_star_hill` measures the Hill radius of an outer star against
+/// everything interior to it: it ignores the star itself and dead bodies, and
+/// scales as the cube root of the star-to-interior mass ratio.
+#[test]
+fn outer_star_hill_excludes_the_star_and_dead_bodies() {
+    let au = au_in_gm();
+    let mut b = Bodies::with_capacity(4);
+    b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let star = push3(
+        &mut b,
+        [500.0 * au, 0.0, 0.0],
+        [0.0, 0.0, 0.0],
+        0.5 * M_SUN_ME,
+        BodyKind::Star,
+    );
+    let want = 500.0 * au * (0.5 / 3.0f64).cbrt();
+    assert!((outer_star_hill(&b, star) - want).abs() < 1e-9 * want);
+
+    // A dead body is not interior mass.
+    let dead = b.push(100.0 * au, 0.0, 0.0, 0.0, 10.0 * M_SUN_ME, BodyKind::Star);
+    b.dead[dead] = true;
+    assert!((outer_star_hill(&b, star) - want).abs() < 1e-9 * want);
+
+    // ...but a live one is, and it drags the reference centre toward itself.
+    b.dead[dead] = false;
+    let got = outer_star_hill(&b, star);
+    assert!(
+        got.is_finite() && got > 0.0 && got < want,
+        "live interior mass must shrink the Hill radius: got {got}, flat {want}"
+    );
+}
+
 // ===========================================================================
 // aa — spawn variants
 // ===========================================================================

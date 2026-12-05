@@ -658,6 +658,85 @@ pub(super) fn push_circular_about(
     push3(b, p, vel, m, kind)
 }
 
+/// Re-embed a frame that `spawn_ms_frame` built in the global `z = 0` plane
+/// around a host that is not in that plane.
+///
+/// `Frame::centre` carries only x, y, vx, vy and a mass, so a system built
+/// about an outer star (which can sit at `z != 0`, `vz != 0`) comes out in the
+/// reference plane, displaced from its host by `-z`. This adds the host's `z`
+/// and `vz` to every body in `start..end`, leaving x, y, vx and vy untouched.
+/// Call it **before** `rotate_frame_to_normal`, which then rotates a frame
+/// whose local `z` offsets are zero. For a host at `z = vz = 0` it adds
+/// exactly zero, so planar systems are bit-identical.
+pub(super) fn embed_frame_at_host(b: &mut Bodies, host: usize, start: usize, end: usize) {
+    let (dz, dvz) = (b.z[host], b.vz[host]);
+    if dz == 0.0 && dvz == 0.0 {
+        return;
+    }
+    for i in start..end {
+        if b.dead[i] {
+            continue;
+        }
+        b.z[i] += dz;
+        b._pz[i] = b.z[i];
+        b.vz[i] += dvz;
+    }
+}
+
+/// Rotate the bodies `start..end` of a frame about `host` so that the frame's
+/// local `+z` maps onto `tilted_normal(normal, tilt)`.
+///
+/// `spawn_ms_frame` builds a planetary system in the local `z = 0` plane about
+/// `fr.centre`; this turns that plane into the disc plane of a component of a
+/// multiple after the fact. Relative positions *and* velocities are rotated
+/// together, so every orbit's shape about the host — semi-major axis,
+/// eccentricity, boundness — is preserved exactly. The global inclination
+/// scale is folded into `tilt` by the caller.
+///
+/// Exactly a no-op for `normal = +z` and `tilt = (0, 0)`: `plane_basis(+z)` is
+/// `(+x, +y)`, so the rotation below would only round-trip every coordinate
+/// through a dot product and a sum. Planar systems therefore stay
+/// bit-identical.
+pub(super) fn rotate_frame_to_normal(
+    b: &mut Bodies,
+    host: usize,
+    start: usize,
+    end: usize,
+    normal: [f64; 3],
+    tilt: (f64, f64),
+) {
+    let n = tilted_normal(normal, tilt);
+    if n == [0.0, 0.0, 1.0] {
+        return;
+    }
+    let (e1, e2) = plane_basis(n);
+    let (hx, hy, hz) = (b.x[host], b.y[host], b.z[host]);
+    let (hvx, hvy, hvz) = (b.vx[host], b.vy[host], b.vz[host]);
+    let rot = |w: [f64; 3]| {
+        [
+            w[0] * e1[0] + w[1] * e2[0] + w[2] * n[0],
+            w[0] * e1[1] + w[1] * e2[1] + w[2] * n[1],
+            w[0] * e1[2] + w[1] * e2[2] + w[2] * n[2],
+        ]
+    };
+    for i in start..end {
+        if b.dead[i] {
+            continue;
+        }
+        let p = rot([b.x[i] - hx, b.y[i] - hy, b.z[i] - hz]);
+        let v = rot([b.vx[i] - hvx, b.vy[i] - hvy, b.vz[i] - hvz]);
+        b.x[i] = hx + p[0];
+        b.y[i] = hy + p[1];
+        b.z[i] = hz + p[2];
+        b._px[i] = b.x[i];
+        b._py[i] = b.y[i];
+        b._pz[i] = b.z[i];
+        b.vx[i] = hvx + v[0];
+        b.vy[i] = hvy + v[1];
+        b.vz[i] = hvz + v[2];
+    }
+}
+
 /// Typical inclination spread (degrees, Rayleigh scale) of a small-body
 /// population about the mid-plane. `None` means isotropic (Oort-cloud comets).
 pub(super) fn population_sigma_deg(origin: BodyOrigin, a_au: f64) -> Option<f64> {
@@ -1157,8 +1236,11 @@ pub(in crate::physics) fn spawn_system_opts(
         if ring_budget > 0 {
             // The ring's own stream, seeded from the star it belongs to: the
             // main spawn stream is untouched, so no later system is renumbered.
+            // The Hill radius is measured now, before anything else is attached
+            // to the star, so it is the radius about the inner system alone.
+            let r_hill_gm = outer_star_hill(b, star);
             let mut ring_rng = XorShift::new(tilt_key(&[s.a_au, s.ecc, s.m]) as u128 ^ 0x5249_4E47);
-            spawn_outer_star_debris(b, star, normal, ring_budget, &mut ring_rng);
+            spawn_outer_star_debris(b, star, normal, r_hill_gm, ring_budget, &mut ring_rng);
         }
     }
 
