@@ -121,7 +121,8 @@ every later draw.
 - `equilibrium_temp(s)` assumes Bond albedo 0.3 (255 K at 1 S⊕);
   `equilibrium_temp_albedo(s, a)` takes any albedo.
 - Habitable zone uses Kopparapu et al. (2013) flux limits that depend on the
-  star's effective temperature (`hz_flux_limits`).
+  star's effective temperature (`hz_flux_limits`); the renderer draws it as a
+  translucent 3D shell around each star (`Z`).
 
 **Planets**
 - Brown-dwarf primaries (15 % of systems) follow the substellar mass function dN/dm ∝ m^-0.3.

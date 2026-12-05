@@ -276,7 +276,7 @@ pub(super) fn help_window(ctx: &egui::Context, st: &mut UiState) {
                     ("G", "diagnostics"),
                     ("X", "orbit elements of the selected body"),
                     ("I", "light curve of the selected star (transits, eclipses)"),
-                    ("Z", "habitable zone bands"),
+                    ("Z", "habitable zone shell"),
                     ("V", "vsync"),
                     ("`", "show / hide the control panel"),
                     ("Delete", "delete the selected body"),

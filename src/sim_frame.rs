@@ -307,12 +307,10 @@ impl SimState {
             .wrapping_add(b.stats.impacts)
             .wrapping_add(b.stats.tidal)
             .wrapping_add(b.stats.escaped);
-        let hz_now = physics::hz_rings();
         let comets_now = physics::orbit_lines::comet_orbits();
-        let hz_changed = hz_now != self.last_hz || comets_now != self.last_comet_orbits;
-        self.last_hz = hz_now;
+        let comets_changed = comets_now != self.last_comet_orbits;
         self.last_comet_orbits = comets_now;
-        let orbits_visible = self.show_orbits || self.show_debris_orbits || hz_now || comets_now;
+        let orbits_visible = self.show_orbits || self.show_debris_orbits || comets_now;
         let zoom_ratio = self.zoom / self.last_orbit_zoom.max(1e-6);
         let zoom_changed = (zoom_ratio - 1.0).abs() > 0.3;
         let span_x = 0.35 * vp[0] as f64 / self.zoom as f64;
@@ -323,7 +321,7 @@ impl SimState {
         let stale = !self.paused && self.last_orbit_update.elapsed().as_millis() > ORBIT_REFRESH_MS;
         if replaying.is_none()
             && (!self.orbit_buf_valid
-                || hz_changed
+                || comets_changed
                 || (orbits_visible && (zoom_changed || cam_moved || events_changed || stale)))
         {
             self.orbit_posted += 1;

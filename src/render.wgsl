@@ -8,14 +8,16 @@
 //   FlashInstance  <-> struct FlashIn
 //   DustVertex     <-> struct DustIn
 //   GlowInstance   <-> struct GlowIn
+//   HzInstance     <-> struct HzIn
 //   BlackHoleInstance <-> struct BlackHoleIn
 //   dust centres   <-> struct DustFields (256 x vec4)
 //
 // All positions are 3D; the camera rotates them into view space (see `Camera`).
 // Bind groups: group 0 is one camera uniform. Bodies, flashes, dust, glow,
-// black holes and trails use the "relative" camera (pos = 0, positions
-// pre-subtracted on the CPU in f64); orbit lines use the "world" camera. Dust also reads group 1, the
-// per-field centres (camera-relative, rewritten every frame).
+// habitable-zone shells, black holes and trails use the "relative" camera
+// (pos = 0, positions pre-subtracted on the CPU in f64); orbit lines use the
+// "world" camera. Dust also reads group 1, the per-field centres
+// (camera-relative, rewritten every frame).
  
 // `pos` is the focus (zero for the relative camera). `rot0..2` are the rows of
 // the world -> view rotation: view x is right, y is down, z is into the screen.
@@ -141,6 +143,85 @@ fn vs_orbit(v: OrbitIn) -> OrbitOut {
 @fragment
 fn fs_orbit(in: OrbitOut) -> @location(0) vec4<f32> {
     return in.color;
+}
+ 
+// -------- Habitable-zone shells (instanced billboards, additive) --------
+//
+// The camera is orthographic, so a fragment's view ray is the line
+// (x, y, t) with t >= 0. For a sphere of radius R centred at view-space
+// depth z, the visible chord is max(0, z + h) - max(0, z - h), where
+// h = sqrt(R^2 - b^2) and b is the impact parameter. The shell is the
+// outer sphere's chord minus the inner sphere's, and its optical depth
+// grows with the distance travelled through the gas. That gives a
+// limb-brightened bubble without tessellating a sphere and without a
+// depth buffer; the pipeline is additive and draws before the bodies.
+//
+// `center` is camera-relative (like BodyInstance), `r_*` are in Gm.
+
+struct HzIn {
+    @location(0) center: vec3<f32>,
+    @location(1) r_outer: f32,
+    @location(2) r_inner: f32,
+    @location(3) strength: f32,
+    @location(4) color: vec3<f32>,
+};
+
+struct HzOut {
+    @builtin(position) clip_pos: vec4<f32>,
+    @location(0) local: vec2<f32>,
+    @location(1) @interpolate(flat) center_z: f32,
+    @location(2) @interpolate(flat) r_outer: f32,
+    @location(3) @interpolate(flat) r_inner: f32,
+    @location(4) @interpolate(flat) strength: f32,
+    @location(5) @interpolate(flat) color: vec3<f32>,
+};
+
+@vertex
+fn vs_hz(@builtin(vertex_index) vi: u32, inst: HzIn) -> HzOut {
+    let fx = f32(vi & 1u) * 2.0 - 1.0;
+    let fy = f32((vi >> 1u) & 1u) * 2.0 - 1.0;
+    let corner = vec2<f32>(fx, fy);
+    var v = to_view(inst.center);
+    v = vec3<f32>(v.xy + corner * inst.r_outer, v.z);
+
+    var out: HzOut;
+    out.clip_pos = view_clip(v);
+    out.local = corner;
+    out.center_z = v.z;
+    out.r_outer = inst.r_outer;
+    out.r_inner = inst.r_inner;
+    out.strength = inst.strength;
+    out.color = inst.color;
+    return out;
+}
+
+fn hz_shell_chord(b: f32, z: f32, r: f32) -> f32 {
+    if b >= r {
+        return 0.0;
+    }
+    let h = sqrt(max(r * r - b * b, 0.0));
+    return max(z + h, 0.0) - max(z - h, 0.0);
+}
+
+@fragment
+fn fs_hz(in: HzOut) -> @location(0) vec4<f32> {
+    let b = length(in.local) * in.r_outer;
+    if b >= in.r_outer {
+        discard;
+    }
+    let outer = hz_shell_chord(b, in.center_z, in.r_outer);
+    let inner = hz_shell_chord(b, in.center_z, in.r_inner);
+    let shell = max(outer - inner, 0.0);
+    let thickness = max(in.r_outer - in.r_inner, 1e-3);
+    // Optical depth along the ray: the perpendicular crossing (shell =
+    // 2 * thickness) is the reference. The rim's long chord saturates,
+    // which is what makes the limb read as a bright edge.
+    let alpha = (1.0 - exp(-2.2 * shell / (2.0 * thickness))) * in.strength;
+    if alpha < 0.002 {
+        discard;
+    }
+    // Additive blending (src_alpha, one): the result is color * alpha.
+    return vec4<f32>(in.color, alpha);
 }
  
 // -------- Comet tails (feathered ribbons, triangle list, additive) --------

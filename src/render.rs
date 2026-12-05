@@ -23,14 +23,18 @@
 //!     hole; the fragment shader traces rays through Schwarzschild spacetime.
 //!   * `comet_pipeline` - additive triangle list, a feathered ribbon per comet
 //!     tail (ion and dust); the coma rides the glow pipeline.
+//!   * `hz_pipeline` - additive triangle strip, one billboard per star's
+//!     habitable zone; the fragment shader integrates the view ray through the
+//!     spherical shell, so it reads as a translucent bubble rather than a set
+//!     of coplanar rings.
 //!
 //! Cameras
 //! -------
 //! `camera_bg` is the *relative* camera (pos = 0): bodies, flashes, dust,
-//! glow, black holes and trails are pre-subtracted by the camera on the CPU
-//! in f64, which keeps f32 precision when zoomed in. `orbit_camera_bg` is the
-//! *world* camera, used only by orbit lines and comet tails (their vertices
-//! are built elsewhere in absolute f32 coordinates).
+//! glow, black holes, habitable-zone shells and trails are pre-subtracted by
+//! the camera on the CPU in f64, which keeps f32 precision when zoomed in.
+//! `orbit_camera_bg` is the *world* camera, used only by orbit lines and comet
+//! tails (their vertices are built elsewhere in absolute f32 coordinates).
 
 use std::time::{Duration, Instant};
 
@@ -138,6 +142,22 @@ pub struct GlowInstance {
     pub intensity: f32,
     pub color: [f32; 3],
     pub _pad: f32,
+}
+
+/// One star's habitable zone, as a screen-facing billboard.
+///
+/// `center` is camera-relative (same convention as `BodyInstance`), and the
+/// radii are in Gm. The fragment shader computes the view ray's chord through
+/// the spherical shell, so no tessellated sphere is needed. Offsets: center 0,
+/// r_outer 12, r_inner 16, strength 20, color 24; stride 36.
+#[repr(C)]
+#[derive(Copy, Clone, Pod, Zeroable)]
+pub struct HzInstance {
+    pub center: [f32; 3],
+    pub r_outer: f32,
+    pub r_inner: f32,
+    pub strength: f32,
+    pub color: [f32; 3],
 }
 
 /// One black hole. `pos` is camera-relative. `radius` is the event horizon.
@@ -297,6 +317,35 @@ const GLOW_ATTRIBUTES: &[wgpu::VertexAttribute] = &[
     },
 ];
 
+/// `HzInstance`: center, outer radius, inner radius, strength, color.
+const HZ_ATTRIBUTES: &[wgpu::VertexAttribute] = &[
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x3,
+        offset: 0,
+        shader_location: 0,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32,
+        offset: 12,
+        shader_location: 1,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32,
+        offset: 16,
+        shader_location: 2,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32,
+        offset: 20,
+        shader_location: 3,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x3,
+        offset: 24,
+        shader_location: 4,
+    },
+];
+
 /// `BlackHoleInstance`: pos, horizon radius, accretion, disk normal, peak
 /// temperature, pattern phase.
 const BLACKHOLE_ATTRIBUTES: &[wgpu::VertexAttribute] = &[
@@ -360,6 +409,32 @@ const COMET_ATTRIBUTES: &[wgpu::VertexAttribute] = &[
 /// observer sees this disc, not the horizon itself, because light bends.
 /// The shader traces rays and uses the same number (`BH_B_CRIT`).
 const BH_SHADOW_IN_RS: f64 = 2.598_076;
+
+/// Peak opacity of a habitable-zone shell (the centre of the disc, where the
+/// view ray crosses the shell twice). The limb gets brighter analytically from
+/// the longer chord, so this stays low enough to see planets through it.
+const HZ_STRENGTH: f32 = 0.16;
+/// The old ring band's green, kept for continuity.
+const HZ_COLOR: [f32; 3] = [60.0 / 255.0, 210.0 / 255.0, 90.0 / 255.0];
+
+/// Length of the view ray's chord through a sphere of radius `r` centred at
+/// view-space depth `z`, in front of the camera.
+///
+/// The camera is orthographic, so every fragment's ray is the line
+/// `(x, y, t)` with `t >= 0`; the visible part of the sphere is
+/// `max(0, z + h) - max(0, z - h)` where `h² = r² - b²` and `b` is the
+/// impact parameter. This handles the camera inside the sphere (`z - h < 0`)
+/// and a sphere entirely behind it (both terms zero). The WGSL fragment
+/// shader mirrors this function; it is compiled only for the unit test that
+/// pins the math.
+#[cfg(test)]
+fn shell_chord(b: f64, z: f64, r: f64) -> f64 {
+    if !(b < r) {
+        return 0.0; // outside the disc, or a non-finite impact parameter
+    }
+    let h = (r * r - b * b).sqrt();
+    (z + h).max(0.0) - (z - h).max(0.0)
+}
 
 /// How fast the accretion disk's azimuthal pattern turns, in radians per
 /// simulation time unit.
@@ -970,6 +1045,13 @@ pub struct Renderer {
     orbit_capacity: u64,
     orbit_vert_count: u32,
 
+    // Habitable-zone shells: one billboard per star, additive and depthless.
+    hz_pipeline: wgpu::RenderPipeline,
+    hz_buf: wgpu::Buffer,
+    hz_capacity: u64,
+    hz_count: u32,
+    hz_scratch: Vec<HzInstance>,
+
     // Trails (same vertex format, own buffer).
     trail_buf: wgpu::Buffer,
     trail_capacity: u64,
@@ -1037,6 +1119,7 @@ const INITIAL_TRAIL_BYTES: u64 = 1024 * 16;
 const INITIAL_COMET_TAIL_BYTES: u64 = 1024 * 16;
 const INITIAL_FLASH_BYTES: u64 = 1024 * 64;
 const INITIAL_GLOW_INSTANCES: u64 = 256;
+const INITIAL_HZ_INSTANCES: u64 = 64;
 const INITIAL_BLACKHOLE_INSTANCES: u64 = 64;
 
 /// What every pipeline constructor needs.
@@ -1431,6 +1514,50 @@ fn create_glow_pipeline(ctx: &PipelineContext) -> wgpu::RenderPipeline {
     })
 }
 
+/// Habitable-zone shells: one additive billboard per star.
+fn create_hz_pipeline(ctx: &PipelineContext) -> wgpu::RenderPipeline {
+    let device = ctx.device;
+    let shader = &ctx.shader;
+    let pipeline_layout = &ctx.layout;
+    let msaa_state = ctx.msaa;
+    let format = ctx.format;
+    let hz_instance_layout = wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<HzInstance>() as u64,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: HZ_ATTRIBUTES,
+    };
+    let additive = additive_blend();
+
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("hz-pipeline"),
+        layout: Some(pipeline_layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_hz"),
+            buffers: &[Some(hz_instance_layout)],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_hz"),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: Some(additive),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: Default::default(),
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleStrip,
+            ..Default::default()
+        },
+        depth_stencil: None,
+        multisample: msaa_state,
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
 /// Black-hole discs.
 fn create_blackhole_pipeline(ctx: &PipelineContext) -> wgpu::RenderPipeline {
     let device = ctx.device;
@@ -1516,6 +1643,7 @@ impl Renderer {
         };
         let body_pipeline = create_body_pipeline(&ctx);
         let orbit_pipeline = create_orbit_pipeline(&ctx);
+        let hz_pipeline = create_hz_pipeline(&ctx);
         let flash_pipeline = create_flash_pipeline(&ctx);
         let (dust_pipeline, dust_fields_buf, dust_fields_bg) = create_dust_resources(&ctx);
         let comet_pipeline = create_comet_pipeline(&ctx);
@@ -1540,6 +1668,8 @@ impl Renderer {
         );
         let orbit_capacity = INITIAL_ORBIT_BYTES;
         let orbit_buf = create_vertex_buffer(device, "orbit", orbit_capacity);
+        let hz_capacity = INITIAL_HZ_INSTANCES * std::mem::size_of::<HzInstance>() as u64;
+        let hz_buf = create_vertex_buffer(device, "hz", hz_capacity);
         let trail_capacity = INITIAL_TRAIL_BYTES;
         let trail_buf = create_vertex_buffer(device, "trail", trail_capacity);
         let comet_tail_capacity = INITIAL_COMET_TAIL_BYTES;
@@ -1570,6 +1700,11 @@ impl Renderer {
             orbit_buf,
             orbit_capacity,
             orbit_vert_count: 0,
+            hz_pipeline,
+            hz_buf,
+            hz_capacity,
+            hz_count: 0,
+            hz_scratch: Vec::new(),
             trail_buf,
             trail_capacity,
             trail_vert_count: 0,
@@ -1642,6 +1777,7 @@ impl Renderer {
         let zoom = view.zoom as f32;
         self.collect_light_sources(b, override_body);
         self.build_body_instances(b, view, override_body);
+        self.build_hz_instances(b, view, override_body);
         self.build_flash_instances(b, view, zoom);
         self.build_glow_instances(b, view, zoom, override_body);
         self.build_black_hole_instances(b, view, zoom, override_body);
@@ -1752,6 +1888,54 @@ impl Renderer {
             depth
         };
         self.body_count = self.instance_scratch.len() as u32;
+    }
+
+    /// One habitable-zone billboard per live star.
+    ///
+    /// The shell is a sphere in world space; the shader's fragment stage sees
+    /// the view ray through it, so the billboard only needs to cover the
+    /// sphere's screen-space disc. Centres are pre-subtracted from the camera
+    /// in f64, like every other relative-camera primitive.
+    fn build_hz_instances(
+        &mut self,
+        b: &Bodies,
+        view: &View3,
+        override_body: Option<(usize, [f64; 3])>,
+    ) {
+        self.hz_scratch.clear();
+        if !physics::hz_shell() {
+            self.hz_count = 0;
+            return;
+        }
+        let zoom = view.zoom;
+        let cam = view.cam;
+        let au = physics::au_in_gm();
+        for i in 0..b.len() {
+            if b.dead[i] || b.kind[i] != BodyKind::Star {
+                continue;
+            }
+            let (r0_au, r1_au) = physics::habitable_zone_of(b, i);
+            if !(r0_au.is_finite() && r1_au.is_finite()) || r1_au <= r0_au {
+                continue;
+            }
+            let (r0, r1) = (r0_au * au, r1_au * au);
+            if !(r1 * zoom >= 3.0) {
+                continue;
+            }
+            let (bx, by, bz) = position_of(b, i, override_body);
+            self.hz_scratch.push(HzInstance {
+                center: [
+                    (bx - cam[0]) as f32,
+                    (by - cam[1]) as f32,
+                    (bz - cam[2]) as f32,
+                ],
+                r_outer: r1 as f32,
+                r_inner: r0 as f32,
+                strength: HZ_STRENGTH,
+                color: HZ_COLOR,
+            });
+        }
+        self.hz_count = self.hz_scratch.len() as u32;
     }
 
     /// Collision flashes, with a minimum on-screen size.
@@ -2022,6 +2206,22 @@ impl Renderer {
             );
         }
 
+        // ---- Habitable-zone shells ----
+        let nh = self.hz_count as u64;
+        if nh > 0 {
+            let byte_len = nh * std::mem::size_of::<HzInstance>() as u64;
+            if byte_len > self.hz_capacity {
+                self.hz_capacity = byte_len.next_power_of_two();
+                self.hz_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("hz"),
+                    size: self.hz_capacity,
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+            }
+            queue.write_buffer(&self.hz_buf, 0, bytemuck::cast_slice(&self.hz_scratch));
+        }
+
         // ---- Flashes ----
         let nf = self.flash_instance_count as u64;
         if nf > 0 {
@@ -2196,9 +2396,9 @@ impl Renderer {
     }
 
     /// Record the draw calls. Order, bottom to top: glow, dust, trails,
-    /// comet tails, orbits, the bodies behind a black hole, the hole, the
-    /// bodies in front of it, flashes. `pass` is `'static` because the caller
-    /// erased the encoder borrow with `forget_lifetime()`.
+    /// comet tails, orbits, habitable-zone shells, the bodies behind a black
+    /// hole, the hole, the bodies in front of it, flashes. `pass` is `'static`
+    /// because the caller erased the encoder borrow with `forget_lifetime()`.
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'static>) {
         // Glow first: halos read as background scatter, so bodies, trails
         // and flashes all draw on top of them. Additive blending means
@@ -2235,6 +2435,15 @@ impl Renderer {
             pass.set_bind_group(0, &self.orbit_camera_bg, &[]);
             pass.set_vertex_buffer(0, self.orbit_buf.slice(..));
             pass.draw(0..self.orbit_vert_count, 0..1);
+        }
+        // Low-alpha additive shells sit over the orbit lines but under the
+        // bodies: the star and planets stay crisp, which matters because this
+        // renderer has no depth buffer to sort a second (front) hemisphere.
+        if self.hz_count > 0 {
+            pass.set_pipeline(&self.hz_pipeline);
+            pass.set_bind_group(0, &self.camera_bg, &[]);
+            pass.set_vertex_buffer(0, self.hz_buf.slice(..));
+            pass.draw(0..4, 0..self.hz_count);
         }
         // Bodies farther than the hole, the shadow (which hides them), then the
         // bodies in front of it. Without the split either every body is
@@ -2405,6 +2614,19 @@ mod tests {
                 "GlowIn",
             ),
             (
+                "HzInstance",
+                HZ_ATTRIBUTES,
+                size_of::<HzInstance>(),
+                &[
+                    (offset_of!(HzInstance, center), size_of::<[f32; 3]>()),
+                    (offset_of!(HzInstance, r_outer), size_of::<f32>()),
+                    (offset_of!(HzInstance, r_inner), size_of::<f32>()),
+                    (offset_of!(HzInstance, strength), size_of::<f32>()),
+                    (offset_of!(HzInstance, color), size_of::<[f32; 3]>()),
+                ],
+                "HzIn",
+            ),
+            (
                 "BlackHoleInstance",
                 BLACKHOLE_ATTRIBUTES,
                 size_of::<BlackHoleInstance>(),
@@ -2483,6 +2705,37 @@ mod tests {
             n, MAX_DUST_FIELDS,
             "DustFields holds {n} centres but MAX_DUST_FIELDS is {MAX_DUST_FIELDS}"
         );
+    }
+
+    /// The CPU half of the ray–shell calculation. The WGSL copy must agree:
+    /// both see the same orthographic ray, so a sphere's visible chord is
+    /// `max(0, z+h) - max(0, z-h)`.
+    #[test]
+    fn hz_shell_chord_is_the_visible_part_of_the_sphere() {
+        // At the camera plane the visible chord is the near half-diameter.
+        assert!((shell_chord(0.0, 0.0, 10.0) - 10.0).abs() < 1e-12);
+        // Outside the disc.
+        assert_eq!(shell_chord(10.0, 0.0, 10.0), 0.0);
+        assert_eq!(shell_chord(11.0, 0.0, 10.0), 0.0);
+        // Camera inside the sphere: the near cap is in front of it.
+        assert!((shell_chord(0.0, 5.0, 10.0) - 15.0).abs() < 1e-12);
+        assert!((shell_chord(0.0, -5.0, 10.0) - 5.0).abs() < 1e-12);
+        // Entirely in front: the full diameter. Entirely behind: nothing.
+        assert_eq!(shell_chord(0.0, 20.0, 10.0), 20.0);
+        assert_eq!(shell_chord(0.0, -20.0, 10.0), 0.0);
+        // A grazing ray has a short chord, and never a negative one.
+        let grazing = shell_chord(9.9, 0.0, 10.0);
+        assert!(grazing > 0.0 && grazing < 20.0, "{grazing}");
+        // Degenerate inputs are rejected rather than propagated as a NaN.
+        for (b, z, r) in [
+            (f64::NAN, 0.0, 10.0),
+            (0.0, f64::NAN, 10.0),
+            (0.0, 0.0, f64::NAN),
+            (0.0, 0.0, -1.0),
+        ] {
+            let c = shell_chord(b, z, r);
+            assert!(!c.is_nan(), "shell_chord({b}, {z}, {r}) = {c}");
+        }
     }
 
     /// A star with one comet `r_au` AU away, moving across the line of sight

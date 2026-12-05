@@ -2031,13 +2031,13 @@ fn section_view(ui: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, act: &mut 
         }
         ui.checkbox(&mut st.elem.visible, "orbit elements (X)");
         ui.checkbox(&mut st.light.visible, "light curve (I)");
-        let mut hz = ph::hz_rings();
+        let mut hz = ph::hz_shell();
         if ui
-            .checkbox(&mut hz, "habitable zone (Z)")
-            .on_hover_text("draws each star's habitable zone as a green band; the limits follow its luminosity and colour")
+            .checkbox(&mut hz, "habitable zone shell (Z)")
+            .on_hover_text("draws each star's habitable zone as a translucent green shell; the limits follow its luminosity and colour")
             .changed()
         {
-            ph::set_hz_rings(hz);
+            ph::set_hz_shell(hz);
         }
         ui.horizontal_wrapped(|ui| {
             ui.toggle_value(&mut st.show_list, "Body list (B)");

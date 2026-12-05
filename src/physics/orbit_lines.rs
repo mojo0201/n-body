@@ -199,14 +199,10 @@ pub fn compute_orbit_segments(
     show_planets: bool,
     show_debris: bool,
 ) -> Vec<([f32; 3], [f32; 3], [u8; 4])> {
-    let mut segs = compute_orbit_segments_inner(b, zoom, show_planets, show_debris);
-    if hz_rings() {
-        habitable_zone_segments(b, zoom, &mut segs);
-    }
-    segs
+    compute_orbit_segments_inner(b, zoom, show_planets, show_debris)
 }
 
-static HZ_RINGS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static HZ_SHELL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 static COMET_ORBITS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -219,20 +215,35 @@ pub fn comet_orbits() -> bool {
     COMET_ORBITS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Draw each star's habitable zone as a green band (on/off).
-pub fn set_hz_rings(on: bool) {
-    HZ_RINGS.store(on, std::sync::atomic::Ordering::Relaxed);
+/// Draw each star's habitable zone as a translucent shell (on/off).
+pub fn set_hz_shell(on: bool) {
+    HZ_SHELL.store(on, std::sync::atomic::Ordering::Relaxed);
 }
-pub fn hz_rings() -> bool {
-    HZ_RINGS.load(std::sync::atomic::Ordering::Relaxed)
+pub fn hz_shell() -> bool {
+    HZ_SHELL.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Band of circles between the inner and outer habitable-zone radius of every
-/// star (the limits come from `habitable_zone_of`: luminosity and colour).
-fn habitable_zone_segments(b: &Bodies, zoom: f64, segs: &mut Vec<([f32; 3], [f32; 3], [u8; 4])>) {
-    const RINGS: usize = 7;
-    const SEGS: usize = 120;
+/// One star's habitable zone, as a spherical shell in world coordinates.
+///
+/// The renderer turns this into a screen-facing billboard and analytically
+/// integrates the ray through the shell; the physics side only supplies the
+/// geometry. Radii are in Gm.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HzShell {
+    pub center: [f64; 3],
+    pub r_inner: f64,
+    pub r_outer: f64,
+}
+
+/// The habitable-zone shell of every live star (the limits come from
+/// `habitable_zone_of`: luminosity and colour).
+///
+/// Shells smaller than a few pixels are skipped, exactly as the old ring
+/// band did, so a deeply zoomed-out view does not fill the screen with
+/// sub-pixel discs.
+pub fn habitable_zone_shells(b: &Bodies, zoom: f64) -> Vec<HzShell> {
     let au = au_in_gm();
+    let mut out = Vec::new();
     for i in 0..b.len() {
         if b.dead[i] || b.kind[i] != BodyKind::Star {
             continue;
@@ -242,29 +253,16 @@ fn habitable_zone_segments(b: &Bodies, zoom: f64, segs: &mut Vec<([f32; 3], [f32
             continue;
         }
         let (r0, r1) = (r0 * au, r1 * au);
-        if r1 * zoom < 3.0 {
-            continue; // smaller than a few pixels
+        if !(r1 * zoom >= 3.0) {
+            continue; // smaller than a few pixels, or a degenerate zoom
         }
-        for k in 0..RINGS {
-            let f = k as f64 / (RINGS - 1) as f64;
-            let r = r0 + (r1 - r0) * f;
-            let edge = k == 0 || k == RINGS - 1;
-            let col = [60u8, 210, 90, if edge { 150 } else { 45 }];
-            let pt = |a: f64| {
-                [
-                    (b.x[i] + r * a.cos()) as f32,
-                    (b.y[i] + r * a.sin()) as f32,
-                    b.z[i] as f32,
-                ]
-            };
-            let mut prev = pt(0.0);
-            for s in 1..=SEGS {
-                let cur = pt(std::f64::consts::TAU * s as f64 / SEGS as f64);
-                segs.push((prev, cur, col));
-                prev = cur;
-            }
-        }
+        out.push(HzShell {
+            center: [b.x[i], b.y[i], b.z[i]],
+            r_inner: r0,
+            r_outer: r1,
+        });
     }
+    out
 }
 
 fn compute_orbit_segments_inner(

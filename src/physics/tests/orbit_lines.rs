@@ -240,3 +240,78 @@ fn an_planet_stride_kicks_in_above_max() {
     assert_eq!(segs_4000.len(), ORBIT_MAX_BODIES * 32);
     assert_eq!(segs_4001.len(), 2001 * 32);
 }
+
+// ===========================================================================
+// an — habitable-zone shells (the 3D replacement for the old ring band)
+// ===========================================================================
+
+/// One shell per star, with the radii `habitable_zone_of` reports and the
+/// star's exact world centre.
+#[test]
+fn an_hz_shells_match_the_star_zone() {
+    let mut b = Bodies::with_capacity(2);
+    let s = b.push(12.0, -3.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    b.z[s] = 4.0;
+    b.push(200.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+    let shells = habitable_zone_shells(&b, 1.0);
+    assert_eq!(shells.len(), 1);
+    let (r0_au, r1_au) = habitable_zone_of(&b, s);
+    let au = au_in_gm();
+    assert!((shells[0].r_inner - r0_au * au).abs() < 1e-9);
+    assert!((shells[0].r_outer - r1_au * au).abs() < 1e-9);
+    assert!(shells[0].r_inner < shells[0].r_outer);
+    assert_eq!(shells[0].center, [12.0, -3.0, 4.0]);
+}
+
+/// Every star gets its own shell: a binary is two bubbles, not one merged
+/// annulus around the primary.
+#[test]
+fn an_hz_shells_are_per_star() {
+    let mut b = Bodies::with_capacity(3);
+    b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    b.push(100.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    b.push(300.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+    let shells = habitable_zone_shells(&b, 1.0);
+    assert_eq!(shells.len(), 2);
+    assert_eq!(shells[0].center, [0.0; 3]);
+    assert_eq!(shells[1].center, [100.0, 0.0, 0.0]);
+}
+
+/// Dead stars, non-stars and sub-pixel shells are skipped.
+#[test]
+fn an_hz_shells_skip_dead_and_sub_pixel_stars() {
+    let mut b = Bodies::with_capacity(2);
+    let s = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    b.push(1.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+    assert_eq!(habitable_zone_shells(&b, 1.0).len(), 1);
+
+    b.dead[s] = true;
+    assert!(habitable_zone_shells(&b, 1.0).is_empty(), "dead star");
+
+    b.dead[s] = false;
+    assert!(
+        habitable_zone_shells(&b, 0.001).is_empty(),
+        "a shell smaller than a few pixels is skipped"
+    );
+
+    // A planet is not a star, and a lone non-star system has no shells.
+    let mut p = Bodies::with_capacity(1);
+    p.push(0.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+    assert!(habitable_zone_shells(&p, 1.0).is_empty());
+}
+
+/// The old HZ line band is gone: turning the shell on must not add a single
+/// orbit segment. The shell travels through `HzInstance`, not this buffer.
+#[test]
+fn an_hz_shell_is_not_an_orbit_segment() {
+    let mut b = Bodies::with_capacity(2);
+    b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let v = (G * M_SUN_ME / 5.0).sqrt();
+    b.push(5.0, 0.0, 0.0, v, 1.0, BodyKind::Planet);
+    let before = compute_orbit_segments(&b, 1.0, true, false).len();
+    set_hz_shell(true);
+    let after = compute_orbit_segments(&b, 1.0, true, false).len();
+    set_hz_shell(false);
+    assert_eq!(before, after, "the HZ toggle changed the orbit buffer");
+    assert!(before > 0);
+}
