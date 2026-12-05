@@ -11,12 +11,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub mod belts;
 pub mod binary;
 pub mod cluster;
+pub mod history;
 pub mod systems;
 
 // Only `cluster` has public items; the rest are visible inside `physics`.
 pub(super) use belts::*;
 pub(super) use binary::*;
 pub use cluster::*;
+pub(super) use history::*;
 pub(super) use systems::*;
 
 /// Add a moon in a circular orbit around the planet at index `i`.

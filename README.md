@@ -243,6 +243,15 @@ every later draw.
   Planets stack at the edge and converging pairs are captured into resonances.
   Timescales are shortened 300× (`MIGRATION_SPEEDUP`) so it is visible.
 - Spawn already places ~30 % of compact chains just wide of 3:2 or 2:1.
+- Old giant hosts get an orbit-averaged **formation-history pass** at spawn
+  (`P_MIGRATION_HISTORY`, 60 %): each giant's orbit is shrunk by 10–30 % (the
+  fraction set by its disk migration time, `MIGRATION_HISTORY_TIME / τ_a`),
+  scaling the relative state so eccentricity and orbital phase are preserved.
+  The result is accepted only if the giant ordering and mutual Hill spacing
+  survive; otherwise it is restored. This represents the migration that
+  happened before an old disk dispersed; young systems are skipped because they
+  get the live early-evolution pass instead. It is an end-state proxy, not a
+  formation simulation: no in-situ growth and no N-body integration.
 
 **Small bodies**
 - Yarkovsky transverse acceleration for belt, Trojan, Hilda, debris and

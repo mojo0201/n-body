@@ -79,17 +79,41 @@ fn tau_a(m: f64, a_au: f64) -> f64 {
     TAU_I_REF / (MIGRATION_SPEEDUP * m_eff.max(1e-3)) * a_au
 }
 
+/// Migration time (time units) for a planet of mass `m` (M⊕) at `a_au`,
+/// including `MIGRATION_SPEEDUP`. Shared by the live integrator and the
+/// spawn-time history pass.
+pub(super) fn migration_timescale(m: f64, a_au: f64) -> f64 {
+    tau_a(m, a_au)
+}
+
 /// Apply disk torques to every planet orbiting a host. Non-conservative: the
 /// kinetic-energy change goes into `energy_offset`, and the host takes the
 /// opposite impulse so linear momentum is kept.
 pub(super) fn gas_disk_migration(b: &mut Bodies, dt: f64) {
+    apply_disk_torques(b, dt, None, 0.0, true);
+}
+
+/// `gas_disk_migration` with the disk strength and planet selection exposed.
+///
+/// `level = Some(g)` forces a disk of strength `g` instead of reading the
+/// host's age (`None` is the live/early-evolution path). Only planets of at
+/// least `min_mass` (M⊕) migrate. `damp_ecc = false` leaves the eccentricity
+/// damping out, which is what the spawn-time formation-history pass wants: it
+/// moves giants inward without circularising every orbit.
+pub(super) fn apply_disk_torques(
+    b: &mut Bodies,
+    dt: f64,
+    level: Option<f64>,
+    min_mass: f64,
+    damp_ecc: bool,
+) {
     let n = b.len();
     if n < 2 || !b.parent_cache_valid {
         return;
     }
     let au = au_in_gm();
     for j in 0..n {
-        if b.dead[j] || b.kind[j] != BodyKind::Planet || !(b.m[j] >= 0.1) {
+        if b.dead[j] || b.kind[j] != BodyKind::Planet || !(b.m[j] >= min_mass.max(0.1)) {
             continue;
         }
         let Some(h) = b.parent_cache.get(j).copied().flatten() else {
@@ -98,7 +122,7 @@ pub(super) fn gas_disk_migration(b: &mut Bodies, dt: f64) {
         if h >= n || b.dead[h] || !is_host_kind(b.kind[h]) {
             continue;
         }
-        let g = disk_level(b, h);
+        let g = level.unwrap_or_else(|| disk_level(b, h));
         if g < 1e-3 {
             continue;
         }
@@ -132,9 +156,16 @@ pub(super) fn gas_disk_migration(b: &mut Bodies, dt: f64) {
         let v = v2.sqrt();
         let vr_dot = dvx * dx + dvy * dy + dvz * dz; // v·r
         // Accelerations.
-        let ax = -0.5 * f_mig * dvx / tau - 2.0 * vr_dot * dx / (r2 * tau_e);
-        let ay = -0.5 * f_mig * dvy / tau - 2.0 * vr_dot * dy / (r2 * tau_e);
-        let az = -0.5 * f_mig * dvz / tau - 2.0 * vr_dot * dz / (r2 * tau_e);
+        let (mut ax, mut ay, mut az) = (
+            -0.5 * f_mig * dvx / tau,
+            -0.5 * f_mig * dvy / tau,
+            -0.5 * f_mig * dvz / tau,
+        );
+        if damp_ecc {
+            ax -= 2.0 * vr_dot * dx / (r2 * tau_e);
+            ay -= 2.0 * vr_dot * dy / (r2 * tau_e);
+            az -= 2.0 * vr_dot * dz / (r2 * tau_e);
+        }
         let mut dvx_k = ax * dt;
         let mut dvy_k = ay * dt;
         let mut dvz_k = az * dt;

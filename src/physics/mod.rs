@@ -521,6 +521,20 @@ const P_UNSTABLE_GIANTS: f64 = 0.20;
 /// stream keyed on the frame, so no main-spawn draw moves.
 const P_KEEP_CHAIN_MULTI_GIANT: f64 = 0.25;
 
+/// Fraction of old giant hosts that get a torque-only formation-history pass.
+/// Old systems have no gas left (`disk_level` is zero), so the live
+/// early-evolution migration never runs on them; this pass applies the same
+/// torque for a short burst before the belts are cut, moving a giant inward by
+/// 10–30 % without an N-body integration. Young hosts are skipped: they get
+/// the real early-evolution pass instead.
+pub const P_MIGRATION_HISTORY: f64 = 0.6;
+
+/// Effective time (simulation units) of the history pass. The pass shrinks
+/// each giant's orbit by `T / τ_a`, clamped to 10–30 %, using the same
+/// migration-time law as the live disk; it is an orbit-averaged torque, not a
+/// fixed-phase kick and not an N-body integration.
+pub const MIGRATION_HISTORY_TIME: f64 = 20.0;
+
 /// Fraction of hot-Jupiter hosts with a distant giant companion. Roughly half
 /// of hot Jupiters have a massive outer companion (Knutson et al. 2014); the
 /// companion itself may be a star or brown dwarf, and this places the

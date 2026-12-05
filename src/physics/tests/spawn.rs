@@ -756,6 +756,137 @@ fn outer_star_ring_composition_follows_the_snow_line() {
     );
 }
 
+/// The formation-history pass moves old giant hosts' giants inward, keeps the
+/// ordering, and shifts each moon by its giant's Δv so the moon's relative
+/// orbit is unchanged exactly.
+#[test]
+fn giant_migration_history_moves_giants_inward() {
+    let au = au_in_gm();
+    let mut b = Bodies::with_capacity(8);
+    let sun = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let mut rng = XorShift::new(7);
+    let g1 = push_kepler(
+        &mut b,
+        sun,
+        5.0 * au,
+        0.05,
+        JUPITER_MASS,
+        &mut rng,
+        BodyKind::Planet,
+    );
+    let g2 = push_kepler(
+        &mut b,
+        sun,
+        9.0 * au,
+        0.05,
+        95.2,
+        &mut rng,
+        BodyKind::Planet,
+    );
+    let moon = push_circular_about(
+        &mut b,
+        g1,
+        [0.0, 0.0, 1.0],
+        (0.0, 0.0),
+        0.05 * au,
+        0.7,
+        1e-4,
+        BodyKind::Planet,
+    );
+    b.origin[g1] = BodyOrigin::Spawned;
+    b.origin[g2] = BodyOrigin::Spawned;
+    b.refresh_parent_cache();
+    let moon_before = orbit_info(&b, moon, g1);
+    let mut placed = vec![(g1, JUPITER_MASS, 5.0), (g2, 95.2, 9.0)];
+    apply_giant_migration_pass(&mut b, &mut placed);
+    let a1 = orbit_info(&b, g1, sun).semi_major / au;
+    let a2 = orbit_info(&b, g2, sun).semi_major / au;
+    assert!(a1 < 5.0, "inner giant did not migrate: {a1} AU");
+    assert!(a2 < 9.0, "outer giant did not migrate: {a2} AU");
+    assert!(a2 > a1, "giant ordering changed: {a1} then {a2}");
+    assert!((placed[0].2 - a1).abs() < 1e-9);
+    assert!((placed[1].2 - a2).abs() < 1e-9);
+    let moon_after = orbit_info(&b, moon, g1);
+    assert!(moon_after.bound, "the moon was unbound by the pass");
+    assert!(
+        (moon_after.semi_major / moon_before.semi_major - 1.0).abs() < 1e-9,
+        "moon orbit changed: {} -> {}",
+        moon_before.semi_major,
+        moon_after.semi_major
+    );
+    for i in 0..b.len() {
+        assert!(b.vx[i].is_finite() && b.vy[i].is_finite() && b.vz[i].is_finite());
+    }
+    assert!(
+        !b.parent_cache_valid,
+        "the pass left the parent cache valid"
+    );
+}
+
+/// The migration end-state guard rejects a crossing, an orbit inside the
+/// chain/host floor, a non-finite radius, and a missing host.
+#[test]
+fn giant_layout_guard_rejects_crossings() {
+    assert!(giant_layout_is_stable(
+        &[(1, JUPITER_MASS, 5.0), (2, 95.2, 9.0)],
+        M_SUN_ME,
+        0.1
+    ));
+    assert!(!giant_layout_is_stable(
+        &[(1, JUPITER_MASS, 9.0), (2, 95.2, 5.0)],
+        M_SUN_ME,
+        0.1
+    ));
+    assert!(!giant_layout_is_stable(
+        &[(1, JUPITER_MASS, 5.0), (2, 95.2, 5.1)],
+        M_SUN_ME,
+        0.1
+    ));
+    assert!(!giant_layout_is_stable(
+        &[(1, JUPITER_MASS, 0.01)],
+        M_SUN_ME,
+        0.1
+    ));
+    assert!(!giant_layout_is_stable(
+        &[(1, JUPITER_MASS, f64::NAN)],
+        M_SUN_ME,
+        0.1
+    ));
+    assert!(!giant_layout_is_stable(&[(1, JUPITER_MASS, 5.0)], 0.0, 0.1));
+}
+
+/// A young host must not get the history pass: its live early-evolution
+/// migration runs later, and the gate must not even consume a draw.
+#[test]
+fn migration_history_skips_young_hosts() {
+    let au = au_in_gm();
+    let mut b = Bodies::with_capacity(4);
+    let sun = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let mut rng = XorShift::new(7);
+    let g = push_kepler(
+        &mut b,
+        sun,
+        5.0 * au,
+        0.05,
+        JUPITER_MASS,
+        &mut rng,
+        BodyKind::Planet,
+    );
+    b.refresh_parent_cache();
+    let mut placed = vec![(g, JUPITER_MASS, 5.0)];
+    let v = [b.vx[g], b.vy[g], b.vz[g]];
+    let mut gate = XorShift::new(3);
+    let mut expect = gate.clone();
+    migrate_giant_history(&mut b, &mut placed, 0.1, &mut gate);
+    assert_eq!(placed[0].2, 5.0, "a young giant moved");
+    assert_eq!([b.vx[g], b.vy[g], b.vz[g]], v);
+    assert_eq!(
+        gate.next_u32(),
+        expect.next_u32(),
+        "the young path consumed a draw"
+    );
+}
+
 // ===========================================================================
 // aa — spawn variants
 // ===========================================================================

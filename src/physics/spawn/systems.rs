@@ -637,6 +637,24 @@ pub(in crate::physics) fn spawn_ms_frame(
         moons_spawned += 1;
     }
 
+    // ---- Formation history for old giant hosts ----
+    // The live early-evolution pass only runs on young systems. An old host's
+    // gas is long gone, but its giants still migrated before it dispersed, so
+    // a fraction get the same torque for a short burst. The stream is private
+    // and keyed on the frame, so no main-spawn draw moves.
+    if !placed.is_empty() {
+        let key = tilt_key(&[
+            fr.centre.0,
+            fr.centre.1,
+            fr.inner_au,
+            fr.m_star,
+            b.metallicity,
+            fr.age_gyr,
+        ]);
+        let mut hist_rng = XorShift::new(key as u128 ^ 0x4D49_4752);
+        migrate_giant_history(b, &mut placed, fr.age_gyr, &mut hist_rng);
+    }
+
     // ---- Belts ----
     // Archetype chosen from host mass, metallicity, age, and the planets
     // already placed (a giant inside the belt gaps it).

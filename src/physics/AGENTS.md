@@ -44,6 +44,11 @@ and are never carried by `copy_from`.
 - `spawn_ms_frame` and `spawn_belt_body` take a **2D** centre `(x, y, vx, vy, m)`. A frame about a star off the reference plane (the tertiary of a hierarchy) is built there, then `embed_frame_at_host` adds the star's z and vz and `rotate_frame_to_normal` turns the whole frame onto its disc plane. Rings use the 3D helpers (`push_circular_about`, `kepler_state_incl`) directly.
 - Extra systems, rings and belts draw from a private stream keyed on the pair or the star (`XorShift::new(tilt_key(&[...]) ^ salt)`); they must never take a draw from the main spawn stream.
 
+## Migration history
+
+- Old giant hosts get `spawn::history::migrate_giant_history`: each giant's orbit shrinks by `MIGRATION_HISTORY_TIME / migration_timescale` (clamped to 10–30 %), scaling the relative state (`r → f·r`, `v → v/√f`) so eccentricity and phase are preserved. The result is kept only if `giant_layout_is_stable` holds (ascending semi-major axes, at least 5 mutual Hill radii apart, above the outer chain planet and the host floor); otherwise the state is restored. Moons follow their giant rigidly (position and velocity shifts), which preserves their relative orbits exactly. Young hosts are skipped — they get the live early-evolution pass instead.
+- `apply_disk_torques` (`migration.rs`) is the single iterative torque implementation for the live path (`level = None` reads `disk_level`); the spawn pass reuses its `migration_timescale` law analytically.
+
 ## Parent cache
 
 - `parent_cache` maps each body to its host/moon parent. Set `parent_cache_valid = false` after any edit, spawn, or evolution event that changes relationships; it is rebuilt by `advance_begin` at most every 100 steps or via `refresh_parent_cache`.
