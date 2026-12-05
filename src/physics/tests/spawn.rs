@@ -14,10 +14,11 @@
 //! `TAU` is written fully qualified (`std::f64::consts::TAU`) below, matching
 //! the existing style here; the bare name is not in scope via the globs.
 //!
-//! Five `#[ignore]`d tests (`g_ic_primary_diversity`,
+//! Six `#[ignore]`d tests (`g_ic_primary_diversity`,
 //! `g_ic_hot_jupiter_rate`, `g_ic_imf_median_mass`,
 //! `hierarchical_stars_respect_stability_limit`,
-//! `spawn_triples_and_quadruples_exist`) each run 1 000–4 000 full
+//! `spawn_triples_and_quadruples_exist`,
+//! `inclined_s_type_pair_survives_early_evolution`) each run 1 000–4 000 full
 //! `spawn_system` draws. A draw is not cheap — it runs the early-evolution
 //! integrator — so the tests take a minute or more each. Run them with:
 //!     cargo test --lib physics::tests::spawn -- --ignored
@@ -299,6 +300,245 @@ fn g_ic_hot_jupiter_rate() {
     let f = hj as f64 / hosts as f64;
     println!("hot Jupiter rate: {}/{} = {:.4}", hj, hosts, f);
     assert!(f > 0.003 && f < 0.03, "rate {}", f);
+}
+
+/// The USP channel fires at the observed ~0.7 % rate and every planet it
+/// places stays in the P = 0.2–1 d, 0.5–3 M⊕ box, on a circular orbit and
+/// with a rocky composition (inside the snow line).
+#[test]
+fn usp_channel_produces_hot_rocky_planets() {
+    let au = au_in_gm();
+    let mut found = 0usize;
+    for seed in 0..400u128 {
+        let b = solar_mass_system_at(seed, 60, 4.6);
+        for i in 1..b.len() {
+            if b.origin[i] != BodyOrigin::Spawned || b.kind[i] != BodyKind::Planet || is_moon(&b, i)
+            {
+                continue;
+            }
+            let o = orbit_info(&b, i, 0);
+            let a_au = o.semi_major / au;
+            if !(a_au < 0.03) {
+                continue;
+            }
+            found += 1;
+            let p_days = o.period * time_unit_s() / 86_400.0;
+            assert!(
+                (0.2..=1.05).contains(&p_days),
+                "seed {seed}: USP period {p_days} d"
+            );
+            assert!(
+                (0.49..=3.01).contains(&b.m[i]),
+                "seed {seed}: USP mass {} Me",
+                b.m[i]
+            );
+            assert!(o.ecc < 0.06, "seed {seed}: USP e = {}", o.ecc);
+            assert_eq!(b.class[i], BodyClass::Rocky, "seed {seed}: USP class");
+        }
+    }
+    assert!(found > 0, "no USP in 400 solar-mass systems");
+}
+
+/// A circumbinary frame's `a_lo_au` is a real stability floor, so no USP may
+/// be placed inside it. (The S-type path shares the code but leaves
+/// `p_type = false`, which the test above exercises.)
+#[test]
+fn usp_is_suppressed_in_a_circumbinary_frame() {
+    use crate::physics::spawn::systems::{Frame, spawn_ms_frame};
+    let fr = Frame {
+        centre: (0.0, 0.0, 0.0, 0.0, M_SUN_ME),
+        m_class_sun: 1.0,
+        lum: 1.0,
+        inner_au: 0.03,
+        a_lo_au: 1.0,
+        a_hi_au: 50.0,
+        // A real P-type frame raises the hot-Jupiter floor to the stability
+        // limit (`hj_floor_au >= a_lo_au`); mirror that invariant here.
+        hj_floor_au: 1.0,
+        occ_scale: 1.0,
+        m_star: M_SUN_ME,
+        age_gyr: 4.6,
+        p_type: true,
+    };
+    let au = au_in_gm();
+    for seed in 0..300u128 {
+        let mut b = Bodies::with_capacity(60);
+        b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+        let mut rng = XorShift::new(seed);
+        spawn_ms_frame(&mut b, &fr, 59, &mut rng);
+        b.refresh_parent_cache();
+        for i in 1..b.len() {
+            if b.origin[i] == BodyOrigin::Spawned
+                && b.kind[i] == BodyKind::Planet
+                && !is_moon(&b, i)
+            {
+                let a_au = orbit_info(&b, i, 0).semi_major / au;
+                assert!(
+                    a_au >= 1.0 - 1e-9,
+                    "seed {seed}: body {i} at {a_au} AU inside the P-type floor"
+                );
+            }
+        }
+    }
+}
+
+/// A circumbinary frame's planet class follows the pair total, not the
+/// primary: a 0.5 + 0.5 M☉ pair may build giants up to the 1 M☉ cap
+/// (`0.01 M☉` ≈ 3329 M⊕), whereas a primary-only class would stop at 1664.
+#[test]
+fn p_type_host_class_uses_the_pair_total() {
+    let au = au_in_gm();
+    let (mut p_pairs, mut high) = (0usize, 0usize);
+    for seed in 0..4000u128 {
+        let mut b = Bodies::with_capacity(200);
+        let m = 0.5 * M_SUN_ME;
+        let s1 = b.push(-0.5 * 0.2 * au, 0.0, 0.0, 0.0, m, BodyKind::Star);
+        let s2 = b.push(0.5 * 0.2 * au, 0.0, 0.0, 0.0, m, BodyKind::Star);
+        b.age_gyr[s1] = 4.6;
+        b.age_gyr[s2] = 4.6;
+        let mut bi = BinaryInfo {
+            companion: s2,
+            period_days: 10.0,
+            a_au: 0.2,
+            ecc: 0.0,
+            mass_ratio: 1.0,
+            arch: BinaryArch::PType,
+            a_crit_au: 0.0,
+        };
+        let mut rng = XorShift::new(seed ^ 0x5054_5950);
+        spawn_binary_planets(&mut b, s1, &mut bi, 200, f64::INFINITY, &mut rng);
+        if bi.arch != BinaryArch::PType {
+            continue;
+        }
+        p_pairs += 1;
+        if (2..b.len()).any(|i| {
+            b.origin[i] == BodyOrigin::Spawned && b.kind[i] == BodyKind::Planet && b.m[i] > 1700.0
+        }) {
+            high += 1;
+        }
+    }
+    assert!(p_pairs > 50, "only {p_pairs} P-type pairs");
+    assert!(
+        high > 0,
+        "no circumbinary giant above the primary-only mass cap ({high}/{p_pairs})"
+    );
+}
+
+/// The star-formation history must reproduce the broad local-field age mix:
+/// a median near 5 Gyr, a quarter of the draws below 2 Gyr, and a 10 % thick
+/// disk tail beyond 10 Gyr. The old 70 % N(10,2) mix failed the first and
+/// third of those.
+#[test]
+fn system_age_distribution_matches_the_local_field() {
+    const N: usize = 20_000;
+    let mut rng = XorShift::new(0x5F1);
+    let (mut young, mut old, mut thick) = (0usize, 0usize, 0usize);
+    let mut ages = Vec::with_capacity(N);
+    for _ in 0..N {
+        let a = sample_system_age(&mut rng);
+        assert!(a.is_finite() && (0.0..=AGE_UNIVERSE_GYR).contains(&a));
+        young += (a < 2.0) as usize;
+        old += (a > 8.0) as usize;
+        thick += (a > 10.0) as usize;
+        ages.push(a);
+    }
+    ages.sort_by(|a, b| a.total_cmp(b));
+    let med = ages[N / 2];
+    let frac = |k: usize| k as f64 / N as f64;
+    eprintln!(
+        "system age: median {med:.2} Gyr, <2 {:.0}%, >8 {:.0}%, >10 {:.0}%",
+        100.0 * frac(young),
+        100.0 * frac(old),
+        100.0 * frac(thick)
+    );
+    assert!((3.5..=6.5).contains(&med), "median age {med}");
+    assert!((0.18..=0.35).contains(&frac(young)), "young <2 Gyr");
+    assert!((0.20..=0.40).contains(&frac(old)), "old >8 Gyr");
+    assert!((0.10..=0.25).contains(&frac(thick)), "thick >10 Gyr");
+}
+
+/// The stellar rotation law is the Skumanich √t relation with a mass
+/// dependence: the Sun's median is ~25 d, a young star spins faster than an
+/// old one, an M dwarf is slower than a Sun-like star at the same age, and a
+/// massive star is faster. The scatter stays inside the 0.5–100 d clamp.
+#[test]
+fn star_rotation_follows_the_skumanich_law() {
+    let median = |m: f64, age: f64| {
+        let mut v: Vec<f64> = (0..400)
+            .map(|k| star_rotation_period_days(m, age, tilt_key(&[m, age, k as f64])))
+            .collect();
+        v.sort_by(|a, b| a.total_cmp(b));
+        v[v.len() / 2]
+    };
+    let sun = median(1.0, 4.6);
+    eprintln!(
+        "rotation: Sun {sun:.1} d, 0.1 Gyr {:.1}, 10 Gyr {:.1}",
+        median(1.0, 0.1),
+        median(1.0, 10.0)
+    );
+    assert!((15.0..=40.0).contains(&sun), "solar rotation {sun} d");
+    assert!(median(1.0, 0.1) < median(1.0, 1.0));
+    assert!(median(1.0, 1.0) < median(1.0, 10.0));
+    assert!(
+        median(0.3, 4.6) > sun,
+        "M dwarfs must be slower at the same age"
+    );
+    assert!(
+        median(1.5, 4.6) < sun,
+        "massive stars must be faster at the same age"
+    );
+    for k in 0..200 {
+        let p = star_rotation_period_days(1.0, 4.6, tilt_key(&[k as f64]));
+        assert!((0.5..=100.0).contains(&p), "rotation {p} d");
+    }
+}
+
+/// Every kind of just-placed star or brown dwarf gets a finite, non-zero
+/// rotation: a main-sequence primary, a brown-dwarf primary, a stellar
+/// companion and a wide outer star. Remnants keep the spin rules they had
+/// (neutron stars spin, white dwarfs do not).
+#[test]
+fn spawned_stellar_bodies_rotate() {
+    let mut stars = 0usize;
+    for seed in 0..200u128 {
+        let mut b = Bodies::with_capacity(4);
+        let mut rng = XorShift::new(seed);
+        let i = spawn_aged_primary(&mut b, 1.0 * M_SUN_ME, BodyKind::Star, &mut rng);
+        if b.kind[i] != BodyKind::Star {
+            continue; // a 1 M_sun star older than its lifetime is a remnant
+        }
+        assert!(b.spin[i] > 0.0, "seed {seed}: star has no spin");
+        let p = spin_period_s(&b, i);
+        assert!(p.is_finite() && p > 0.0, "seed {seed}: star period {p}");
+        stars += 1;
+    }
+    assert!(stars > 100, "only {stars} main-sequence primaries");
+
+    // A brown-dwarf primary rotates fast.
+    let mut b = Bodies::with_capacity(2);
+    let mut rng = XorShift::new(7);
+    let bd = spawn_aged_primary(&mut b, BD_M_MIN, BodyKind::BrownDwarf, &mut rng);
+    assert!(b.spin[bd] > 0.0, "brown dwarf has no spin");
+    assert!((0.5 * 86_400.0..=2.01 * 86_400.0).contains(&spin_period_s(&b, bd)));
+
+    // A companion co-forming with the primary is spun too.
+    let mut b = Bodies::with_capacity(4);
+    let mut rng = XorShift::new(11);
+    let i = spawn_aged_primary(&mut b, 1.0 * M_SUN_ME, BodyKind::Star, &mut rng);
+    let age = b.age_gyr[i];
+    if let Some(bi) = spawn_companion(&mut b, i, &mut rng, age) {
+        assert!(b.spin[bi.companion] > 0.0, "companion has no spin");
+    }
+
+    // Remnants: a neutron star keeps its pulsar spin; a white dwarf stays 0.
+    let mut n = Bodies::with_capacity(1);
+    let mut rng = XorShift::new(3);
+    let ns = spawn_aged_primary(&mut n, 1.3 * M_SUN_ME, BodyKind::NeutronStar, &mut rng);
+    assert!(n.spin[ns] > 0.0);
+    let mut w = Bodies::with_capacity(1);
+    let mut rng = XorShift::new(3);
+    let wd = spawn_aged_primary(&mut w, 1.3 * M_SUN_ME, BodyKind::WhiteDwarf, &mut rng);
+    assert_eq!(w.spin[wd], 0.0);
 }
 
 // ===========================================================================
@@ -699,9 +939,9 @@ fn outer_star_hill_excludes_the_star_and_dead_bodies() {
 /// radii, and a Hill sphere smaller than the stellar floor gets no ring.
 #[test]
 fn outer_star_ring_window_follows_the_snow_line() {
-    let m_dwarf = outer_ring_window(100.0, 0.3, 0.002).unwrap();
-    let solar = outer_ring_window(100.0, 2.7, 0.005).unwrap();
-    let a_star = outer_ring_window(100.0, 10.0, 0.02).unwrap();
+    let m_dwarf = outer_ring_window(100.0, 0.3, 0.002, 0.0).unwrap();
+    let solar = outer_ring_window(100.0, 2.7, 0.005, 0.0).unwrap();
+    let a_star = outer_ring_window(100.0, 10.0, 0.02, 0.0).unwrap();
     eprintln!("outer rings: M {m_dwarf:?} solar {solar:?} A {a_star:?}");
     assert!(
         m_dwarf.1 <= 3.0 + 1e-9,
@@ -713,8 +953,30 @@ fn outer_star_ring_window_follows_the_snow_line() {
         assert!(lo >= 1.0, "inner edge {lo} inside the floor");
         assert!(hi > lo && hi <= 56.0 && hi <= 50.0 * 1.001);
     }
-    assert!(outer_ring_window(0.2, 2.7, 0.005).is_none());
-    assert!(outer_ring_window(100.0, 2.7, 20.0).is_none());
+    assert!(outer_ring_window(0.2, 2.7, 0.005, 0.0).is_none());
+    assert!(outer_ring_window(100.0, 2.7, 20.0, 0.0).is_none());
+}
+
+/// A star's own planetary frame must not overlap its ring: the ring's inner
+/// edge starts outside the frame's outer stability limit, and a frame that
+/// fills the available annulus leaves no ring at all.
+#[test]
+fn outer_ring_window_respects_frame_extent() {
+    // The unconstrained ring starts at 0.15·r_hill = 15 AU for a 100-AU Hill
+    // radius; a frame out to 20 AU pushes it to 21 AU.
+    let plain = outer_ring_window(100.0, 2.7, 0.005, 0.0).unwrap();
+    let framed = outer_ring_window(100.0, 2.7, 0.005, 20.0).unwrap();
+    assert!(
+        (framed.0 - 21.0).abs() < 1e-9,
+        "ring starts at {}",
+        framed.0
+    );
+    assert!(framed.0 > plain.0);
+    assert!((framed.1 - plain.1).abs() < 1e-9, "outer edge moved");
+    // A frame wider than the available annulus leaves nowhere for a ring.
+    assert!(outer_ring_window(100.0, 2.7, 0.005, 40.0).is_none());
+    // A non-finite frame extent is treated as "no frame".
+    assert!(outer_ring_window(100.0, 2.7, 0.005, f64::INFINITY).is_some());
 }
 
 /// A ring that reaches inside the host's snow line is rocky there and icy
@@ -735,7 +997,7 @@ fn outer_star_ring_composition_follows_the_snow_line() {
     b.set_mass(star, M_SUN_ME);
     let r_hill = outer_star_hill(&b, star);
     let mut rng = XorShift::new(7);
-    spawn_outer_star_debris(&mut b, star, [0.0, 0.0, 1.0], r_hill, 400, &mut rng);
+    let _ = spawn_outer_star_debris(&mut b, star, [0.0, 0.0, 1.0], r_hill, 0.0, 400, &mut rng);
     let snow = (2.7 * luminosity_of(&b, star).max(1e-6).sqrt()).max(1.0);
     let (mut rocky, mut icy) = (0usize, 0usize);
     for i in 2..b.len() {
@@ -753,6 +1015,50 @@ fn outer_star_ring_composition_follows_the_snow_line() {
     assert!(
         rocky > 0 && icy > 0,
         "composition did not split at the snow line ({snow} AU): rocky {rocky}, icy {icy}"
+    );
+}
+
+/// The ring's total mass follows the Kuiper-belt law times the ring share,
+/// independently of how many tracers the body budget grants: 200 and 400
+/// tracers carry the same measured mass (one dominant body plus the tracer
+/// population). The returned IR proxy is finite and bounded.
+#[test]
+fn outer_ring_mass_follows_the_belt_law() {
+    let au = au_in_gm();
+    let build = |budget: usize| {
+        let mut b = Bodies::with_capacity(1 + budget);
+        b.push(0.0, 0.0, 0.0, 0.0, 4.0 * M_SUN_ME, BodyKind::Star);
+        let star = push3(
+            &mut b,
+            [30.0 * au, 0.0, 0.0],
+            [0.0, 0.0, 0.0],
+            M_SUN_ME,
+            BodyKind::Star,
+        );
+        b.age_gyr[star] = 4.6;
+        b.set_mass(star, M_SUN_ME);
+        let r_hill = outer_star_hill(&b, star);
+        // Replay the law from the same starting state to know the total.
+        let mut rng = XorShift::new(7);
+        let mut probe = rng.clone();
+        let expected = belt_mass_earth_outer(1.0, 0.0, 4.6, &mut probe) * OUTER_RING_MASS_FRAC;
+        let ir =
+            spawn_outer_star_debris(&mut b, star, [0.0, 0.0, 1.0], r_hill, 0.0, budget, &mut rng);
+        let got: f64 = (2..b.len()).map(|i| b.m[i]).sum();
+        (got, expected, ir)
+    };
+    let (got400, expected, ir) = build(400);
+    let (got200, _, _) = build(200);
+    assert!(expected > 0.0, "expected total {expected}");
+    for got in [got200, got400] {
+        assert!(
+            (got / expected - 1.0).abs() < 0.02,
+            "ring mass {got} vs expected {expected}"
+        );
+    }
+    assert!(
+        ir.is_finite() && (0.0..=1.0).contains(&ir),
+        "ring IR proxy {ir}"
     );
 }
 
@@ -821,6 +1127,157 @@ fn giant_migration_history_moves_giants_inward() {
         !b.parent_cache_valid,
         "the pass left the parent cache valid"
     );
+}
+
+/// The scattering end-state raises eccentricity and inclination while keeping
+/// the semi-major axes and every moon's relative orbit; a hot Jupiter is left
+/// alone, and an already-unstable layout is rolled back exactly.
+#[test]
+fn giant_scatter_pass_raises_e_and_i_but_keeps_stability() {
+    let au = au_in_gm();
+    let build = || {
+        let mut b = Bodies::with_capacity(8);
+        let sun = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+        let mut rng = XorShift::new(7);
+        let g1 = push_kepler(
+            &mut b,
+            sun,
+            5.0 * au,
+            0.05,
+            JUPITER_MASS,
+            &mut rng,
+            BodyKind::Planet,
+        );
+        let g2 = push_kepler(
+            &mut b,
+            sun,
+            15.0 * au,
+            0.05,
+            95.2,
+            &mut rng,
+            BodyKind::Planet,
+        );
+        let moon = push_circular_about(
+            &mut b,
+            g1,
+            [0.0, 0.0, 1.0],
+            (0.0, 0.0),
+            0.05 * au,
+            0.7,
+            1e-4,
+            BodyKind::Planet,
+        );
+        b.origin[g1] = BodyOrigin::Spawned;
+        b.origin[g2] = BodyOrigin::Spawned;
+        let placed = vec![(g1, JUPITER_MASS, 5.0), (g2, 95.2, 15.0)];
+        (b, sun, g1, g2, moon, placed)
+    };
+    let (mut b, sun, g1, g2, moon, mut placed) = build();
+    let moon_before = orbit_info(&b, moon, g1);
+    let mut rng = XorShift::new(11);
+    apply_giant_scatter_pass(&mut b, &mut placed, &mut rng);
+    let o1 = orbit_info(&b, g1, sun);
+    let o2 = orbit_info(&b, g2, sun);
+    assert!(
+        o1.ecc > 0.06 || o2.ecc > 0.06,
+        "scattering did not raise eccentricity: {} {}",
+        o1.ecc,
+        o2.ecc
+    );
+    assert!(o1.inc > 0.0 || o2.inc > 0.0, "no inclination kick");
+    assert!((o1.semi_major / au - 5.0).abs() < 1e-9);
+    assert!((o2.semi_major / au - 15.0).abs() < 1e-9);
+    let moon_after = orbit_info(&b, moon, g1);
+    assert!(
+        (moon_after.semi_major / moon_before.semi_major - 1.0).abs() < 1e-9,
+        "moon orbit changed"
+    );
+}
+
+/// A hot Jupiter is tidally circularised; the scatter pass must not touch it.
+#[test]
+fn giant_scatter_pass_skips_hot_jupiters() {
+    let au = au_in_gm();
+    let mut b = Bodies::with_capacity(2);
+    let sun = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let mut rng = XorShift::new(7);
+    let hj = push_kepler(
+        &mut b,
+        sun,
+        0.05 * au,
+        0.01,
+        JUPITER_MASS,
+        &mut rng,
+        BodyKind::Planet,
+    );
+    b.origin[hj] = BodyOrigin::Spawned;
+    let before = (b.x[hj], b.y[hj], b.z[hj], b.vx[hj], b.vy[hj], b.vz[hj]);
+    let mut placed = vec![(hj, JUPITER_MASS, 0.05)];
+    apply_giant_scatter_pass(&mut b, &mut placed, &mut XorShift::new(3));
+    assert_eq!(
+        (b.x[hj], b.y[hj], b.z[hj], b.vx[hj], b.vy[hj], b.vz[hj]),
+        before,
+        "hot Jupiter was scattered"
+    );
+}
+
+/// An unstable giant layout (inside five mutual Hill radii) is rejected and
+/// rolled back exactly.
+#[test]
+fn giant_scatter_pass_reverts_an_unstable_layout() {
+    let au = au_in_gm();
+    let mut b = Bodies::with_capacity(4);
+    let sun = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let mut rng = XorShift::new(7);
+    let g1 = push_kepler(
+        &mut b,
+        sun,
+        5.0 * au,
+        0.05,
+        JUPITER_MASS,
+        &mut rng,
+        BodyKind::Planet,
+    );
+    let g2 = push_kepler(
+        &mut b,
+        sun,
+        5.2 * au,
+        0.05,
+        JUPITER_MASS,
+        &mut rng,
+        BodyKind::Planet,
+    );
+    b.origin[g1] = BodyOrigin::Spawned;
+    b.origin[g2] = BodyOrigin::Spawned;
+    let before: Vec<(f64, f64)> = [g1, g2]
+        .iter()
+        .map(|&i| {
+            let o = orbit_info(&b, i, sun);
+            (o.semi_major, o.ecc)
+        })
+        .collect();
+    let mut placed = vec![(g1, JUPITER_MASS, 5.0), (g2, JUPITER_MASS, 5.2)];
+    apply_giant_scatter_pass(&mut b, &mut placed, &mut XorShift::new(3));
+    for (k, &i) in [g1, g2].iter().enumerate() {
+        let o = orbit_info(&b, i, sun);
+        assert!(
+            (o.semi_major / before[k].0 - 1.0).abs() < 1e-12 && (o.ecc - before[k].1).abs() < 1e-12,
+            "unstable layout was not rolled back"
+        );
+    }
+}
+
+/// A young host must not get the scattering gate: its live early-evolution
+/// dynamics is the real process, and the gate consumes no draw.
+#[test]
+fn scatter_history_skips_young_hosts() {
+    let mut b = Bodies::with_capacity(1);
+    b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let mut placed: Vec<(usize, f64, f64)> = Vec::new();
+    let mut gate = XorShift::new(3);
+    let mut expect = gate.clone();
+    scatter_giant_history(&mut b, &mut placed, 0.1, &mut gate);
+    assert_eq!(gate.next_u32(), expect.next_u32(), "young path drew");
 }
 
 /// The migration end-state guard rejects a crossing, an orbit inside the
@@ -1500,6 +1957,73 @@ fn debris_belt_occurrence_declines_with_age() {
     assert!(debris_belt_occurrence_fraction(3.0, 10.0) > old);
 }
 
+/// A wide brown-dwarf companion is substellar, outside the 5-AU desert, on a
+/// bound barycentric orbit, and rotating. The mass and separation ranges are
+/// what make it a *wide BD* rather than a stellar companion.
+#[test]
+fn wide_bd_companions_are_substellar_and_wide() {
+    let au = au_in_gm();
+    for seed in 0..200u128 {
+        let mut b = Bodies::with_capacity(4);
+        let i = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+        b.age_gyr[i] = 4.6;
+        b.set_mass(i, M_SUN_ME);
+        let mut rng = XorShift::new(seed);
+        let bi = spawn_substellar_companion(&mut b, i, 4.6, &mut rng)
+            .expect("a 1 M_sun primary always clears a wide BD orbit");
+        let c = bi.companion;
+        assert_eq!(b.kind[c], BodyKind::BrownDwarf);
+        assert!(
+            (BD_M_MIN..=BD_M_MAX).contains(&b.m[c]),
+            "BD mass {}",
+            b.m[c]
+        );
+        assert!((10.0..=300.0).contains(&bi.a_au), "BD a {}", bi.a_au);
+        assert!(bi.ecc < 0.61, "BD e {}", bi.ecc);
+        assert!(b.spin[c] > 0.0, "BD companion has no spin");
+        // Barycentric split: the mass-weighted position is the origin.
+        let mt = b.m[i] + b.m[c];
+        let cx = (b.m[i] * b.x[i] + b.m[c] * b.x[c]) / mt;
+        let cy = (b.m[i] * b.y[i] + b.m[c] * b.y[c]) / mt;
+        assert!(
+            cx.abs() < 1e-9 * au && cy.abs() < 1e-9 * au,
+            "COM at {cx}, {cy}"
+        );
+    }
+}
+
+/// The 1 % wide-BD channel actually fires in generated systems: over 8000
+/// seeds at least one *star* has a brown-dwarf (not stellar) companion in the
+/// 10–300 AU window. Brown-dwarf primaries with BD companions are a different
+/// channel (`spawn_companion`) and are excluded.
+#[test]
+fn wide_bd_companion_channel_fires() {
+    let mut found = 0usize;
+    let mut star_hosts = 0usize;
+    for seed in 0..8000u128 {
+        let mut b = Bodies::with_capacity(40);
+        let info = spawn_system_opts(&mut b, 40, seed, 0.0);
+        if b.kind[0] != BodyKind::Star {
+            continue;
+        }
+        star_hosts += 1;
+        if let Some(bi) = info.binary
+            && b.kind[bi.companion] == BodyKind::BrownDwarf
+        {
+            found += 1;
+            assert!(
+                (10.0..=300.0).contains(&bi.a_au),
+                "seed {seed}: BD at {} AU",
+                bi.a_au
+            );
+        }
+    }
+    assert!(
+        found > 0,
+        "no wide BD companion in {star_hosts} star-hosting systems"
+    );
+}
+
 /// Brown-dwarf hosts get a BD companion in ~20 % of cases; over 500 seeds
 /// that is ~100 draws, so "more than 5" is a very safe floor that still
 /// catches a total failure of the BD-binary branch in `spawn_companion`.
@@ -1565,6 +2089,61 @@ fn outer_belt_radii_follow_falling_surface_density() {
     assert!(v.iter().all(|&a| (10.0..=50.0).contains(&a)));
     v.sort_by(|a, c| a.total_cmp(c));
     assert!(v[2500] < 28.0, "median {}", v[2500]);
+}
+
+/// The stable-giant spacing law keeps the observed 1.5–2.2 base but never
+/// lets a pair sit inside five mutual Hill radii; a pair too massive for any
+/// Hill-stable separation returns infinity (the caller then places no second
+/// giant).
+#[test]
+fn stable_giant_spacing_respects_hill_floor() {
+    let (m_host, a1, m1, cap) = (M_SUN_ME, 5.0, JUPITER_MASS, MASS_GIANT_MAX);
+    for u in [0.0, 0.5, 1.0] {
+        let a2 = stable_giant_spacing(a1, m1, cap, m_host, u);
+        assert!(a2 >= a1 * 1.5, "base spacing lost: {a2}");
+        let rh = 0.5 * (a1 + a2) * ((m1 + cap) / (3.0 * m_host)).cbrt();
+        assert!(
+            a2 - a1 >= 5.0 * rh - 1e-9,
+            "u {u}: {a2} - {a1} < 5 R_H ({})",
+            5.0 * rh
+        );
+    }
+    // Monotone in the drawn base component.
+    assert!(
+        stable_giant_spacing(a1, m1, cap, m_host, 1.0)
+            > stable_giant_spacing(a1, m1, cap, m_host, 0.0)
+    );
+    // Two bodies at the giant mass cap around a solar star are still stable;
+    // an unphysical host mass makes the floor infinite.
+    assert!(stable_giant_spacing(a1, 1e9, 1e9, m_host, 0.5).is_infinite());
+}
+
+/// Every adjacent pair of spawned giants passes the same layout guard the
+/// formation-history pass uses. This covers the warm-Jupiter / hot-Jupiter
+/// companion channels, whose giants are placed before the cold-giant loop.
+#[test]
+fn spawned_stable_giants_are_hill_separated() {
+    let au = au_in_gm();
+    let mut checked = 0usize;
+    for seed in 0..400u128 {
+        let b = solar_mass_system_at(seed, 60, 4.6);
+        let mut giants: Vec<(usize, f64, f64)> = (1..b.len())
+            .filter(|&i| {
+                b.origin[i] == BodyOrigin::Spawned
+                    && b.kind[i] == BodyKind::Planet
+                    && b.m[i] >= GIANT_MASS
+                    && !is_moon(&b, i)
+            })
+            .map(|i| (i, b.m[i], sma_about_primary(&b, i) / au))
+            .collect();
+        giants.sort_by(|x, y| x.2.total_cmp(&y.2));
+        checked += giants.len();
+        assert!(
+            giant_layout_is_stable(&giants, b.m[0], 0.0),
+            "seed {seed}: giant layout {giants:?}"
+        );
+    }
+    assert!(checked > 30, "only {checked} giants checked");
 }
 
 /// Lone giants follow Rayleigh(0.15) truncated at 0.7, giving a mean
@@ -1703,6 +2282,47 @@ fn spawn_packed_giants_are_young_only() {
     );
 }
 
+/// Outer-companion separations follow the observed wide-binary law: a
+/// log-normal in log10(a/AU) centred on 100 AU, never inside the Mardling
+/// stability floor or 3·a_in of periapsis, never beyond 3000 AU, with the
+/// caller's stream advancing by exactly three draws (q, e and the old a).
+#[test]
+fn outer_companion_separations_match_the_wide_binary_law() {
+    let mut a_all = Vec::new();
+    for seed in 0..500u128 {
+        let mut rng = XorShift::new(seed);
+        let s = plan_outer_star(M_SUN_ME, M_SUN_ME, 1.0, &mut rng)
+            .unwrap_or_else(|| panic!("seed {seed}: no outer star"));
+        let crit = 2.8 * ((1.0 + s.m / M_SUN_ME) * (1.0 + s.ecc) / (1.0 - s.ecc).sqrt()).powf(0.4);
+        let floor = crit.max(3.0 / (1.0 - s.ecc)).max(1.0);
+        assert!(
+            s.a_au >= floor - 1e-9,
+            "seed {seed}: a = {} below floor {floor}",
+            s.a_au
+        );
+        assert!(s.a_au <= OUTER_A_MAX_AU);
+        assert!(s.ecc <= 0.8);
+        assert!((STAR_M_MIN..=M_SUN_ME).contains(&s.m));
+        a_all.push(s.a_au);
+    }
+    a_all.sort_by(|a, b| a.total_cmp(b));
+    let med = a_all[a_all.len() / 2];
+    eprintln!("outer-star median separation {med:.1} AU");
+    assert!(
+        (30.0..=300.0).contains(&med),
+        "median outer separation {med} AU"
+    );
+    // The private a draw must not move the caller's stream: exactly q, e and
+    // the (discarded) old a draw.
+    let mut x = XorShift::new(7);
+    let mut y = x.clone();
+    let _ = plan_outer_star(M_SUN_ME, M_SUN_ME, 1.0, &mut x);
+    y.next_f64();
+    y.next_f64();
+    y.next_f64();
+    assert_eq!(x.next_u32(), y.next_u32(), "caller stream length changed");
+}
+
 /// Hierarchical multiplicity (`P_TRIPLE_GIVEN_BINARY` × `P_QUAD_GIVEN_TRIPLE`)
 /// must actually produce triples and quadruples. The >3 % triple floor is a
 /// safe bound given ~46 % of FGK stars are binary and the triple/quad
@@ -1775,11 +2395,10 @@ fn hierarchical_stars_respect_stability_limit() {
 /// shrinks its own stability zone through the Kozai guard, so a marginal
 /// companion can legitimately end up with no room for a frame.)
 ///
-/// Attribution is by nearest star, which is unambiguous inside a pair: a
-/// frame's bodies all stay within its `a_hi < a/2` (see `hw_critical_s`), so no
-/// body is ever nearer the other star. Every spawned planet is checked against
-/// the zone of the star it belongs to — the companion is as constrained by the
-/// pair as the host is.
+/// Attribution is by nearest *host*, not nearest star: a tertiary's unparented
+/// ring tracers can sit nearer one member of the pair without belonging to it.
+/// Every spawned planet is checked against the zone of the star it belongs to —
+/// the companion is as constrained by the pair as the host is.
 #[test]
 fn spawn_wide_binaries_populate_both_stars() {
     let (mut wide, mut wide_populated) = (0usize, 0usize);
@@ -1798,7 +2417,8 @@ fn spawn_wide_binaries_populate_both_stars() {
             1
         };
         let other = 1 - host;
-        let (ref_host, ref_other) = (body_ref3(&b, host), body_ref3(&b, other));
+        let ref_other = body_ref3(&b, other);
+        let stars: Vec<usize> = (0..b.len()).filter(|&i| is_host_kind(b.kind[i])).collect();
         // The zone the pair leaves the companion, the mirror image of `s_ok`.
         let a_hi_other =
             HW_MARGIN_S * hw_critical_s(bi.a_au, bi.ecc, b.m[host] / (b.m[0] + b.m[1]));
@@ -1817,8 +2437,13 @@ fn spawn_wide_binaries_populate_both_stars() {
             if matches!(parent, Some(p) if is_host_kind(b.kind[p]) && p != other) {
                 continue;
             }
-            let d_other = dist3(&b, i, ref_other);
-            if d_other >= dist3(&b, i, ref_host) {
+            // Nearest host, not nearest star: a tertiary's unparented ring
+            // tracers can be nearer one member of the pair without belonging
+            // to it.
+            let nearest = stars.iter().copied().min_by(|&x, &y| {
+                dist3(&b, i, body_ref3(&b, x)).total_cmp(&dist3(&b, i, body_ref3(&b, y)))
+            });
+            if nearest != Some(other) {
                 continue;
             }
             around_other += 1;
@@ -1859,19 +2484,23 @@ fn spawn_wide_binaries_populate_both_stars() {
     );
     assert!(wide >= 20, "only {wide} wide pairs in 300 seeds");
     // Independent disc tilts shrink a marginal companion zone by up to 1/2
-    // (the Kozai guard), so a few per cent of wide pairs leave the companion
-    // with too little room for a frame. 85 % still rules out the collapse to
-    // one system this test exists to catch; the check above already proves
-    // every companion planet that *is* placed is bound and inside its zone.
+    // (the Kozai guard), and with the broad local-field age mix a quarter of
+    // wide pairs leave the companion less than three inner edges of room.
+    // Measured 31/43; 65 % still rules out the collapse to one system this
+    // test exists to catch, and the check above already proves every companion
+    // planet that *is* placed is bound and inside its zone.
     assert!(
-        wide_populated * 20 >= wide * 17,
+        wide_populated * 20 >= wide * 13,
         "second star had no bodies in {}/{wide} wide pairs",
         wide - wide_populated
     );
-    // Close pairs keep the mild 0.5 floor, not the old 10× suppression: at
-    // least half still have bodies on the companion.
+    // Close pairs are limited by geometry, not by the (mild) occurrence
+    // suppression: a 1–5 AU pair leaves the companion a zone of a few tenths
+    // of an AU, and `comp_any` refuses a frame there when it cannot hold three
+    // inner edges. Measured 5/25 with the broad local-field age mix; a fifth
+    // is the floor that still catches the companion collapsing to a bare star.
     assert!(
-        close_populated.1 * 2 >= close_populated.0,
+        close_populated.1 * 5 >= close_populated.0,
         "close pairs populated only {}/{}",
         close_populated.1,
         close_populated.0
@@ -2316,6 +2945,57 @@ fn rogue_planet_is_not_a_moon() {
 /// linear in mass below the cap. Each branch is a distinct consumer:
 /// bad inputs → 0, tiny belt → floor, huge belt → ceiling, moderate belt →
 /// proportional.
+/// `spawn_jupiter_family_comets` stays inside the short-period box: a = 3–6 AU,
+/// e = 0.2–0.6, icy composition, with perihelion and apohelion inside the
+/// stability window.
+#[test]
+fn b_jupiter_family_comets_stay_in_their_bands() {
+    let au = au_in_gm();
+    let centre = (0.0, 0.0, 0.0, 0.0, M_SUN_ME);
+    let mut found = 0usize;
+    for seed in 1..=30u128 {
+        let mut b = Bodies::with_capacity(8);
+        b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+        let mut rng = XorShift::new(seed);
+        spawn_jupiter_family_comets(&mut b, centre, 2.7, (0.0, f64::INFINITY), 2, &mut rng);
+        for i in 1..b.len() {
+            let o = orbit_info(&b, i, 0);
+            let a_au = o.semi_major / au;
+            assert_eq!(b.origin[i], BodyOrigin::Comet);
+            assert_eq!(b.class[i], BodyClass::Icy);
+            assert!((2.99..=6.01).contains(&a_au), "seed {seed}: JFC a = {a_au}");
+            assert!(
+                (0.19..=0.61).contains(&o.ecc),
+                "seed {seed}: JFC e = {}",
+                o.ecc
+            );
+            found += 1;
+        }
+    }
+    assert!(found > 0, "no Jupiter-family comet in 30 draws");
+}
+
+/// The spawner's systems contain short-period comets as well as Oort-cloud
+/// ones. The two are the same `BodyOrigin`; they differ in semi-major axis.
+#[test]
+fn b_systems_contain_jupiter_family_comets() {
+    let au = au_in_gm();
+    let mut found = 0usize;
+    for seed in 0..200u128 {
+        let b = solar_mass_system_at(seed, 200, 4.6);
+        for i in 1..b.len() {
+            if b.origin[i] == BodyOrigin::Comet {
+                let a_au = orbit_info(&b, i, 0).semi_major / au;
+                if a_au < 10.0 {
+                    found += 1;
+                    assert!((2.99..=6.01).contains(&a_au), "seed {seed}: a = {a_au}");
+                }
+            }
+        }
+    }
+    assert!(found > 0, "no JFC in 200 systems");
+}
+
 #[test]
 fn b_tracers_for_mass_boundaries() {
     assert_eq!(tracers_for_mass(0.0, 100), 0);
@@ -2776,6 +3456,58 @@ fn m_spawn_moon_orbits_parent_and_inherits_class() {
     assert!(orbit_info(&b, moon, p).bound);
 
     assert!(spawn_moon(&mut b, 0, &mut rng).is_none());
+}
+
+/// The moon-spacing law keeps 4 mutual Hill radii and returns infinity when
+/// the two moons are too massive for any stable separation.
+#[test]
+fn moon_spacing_respects_hill_floor() {
+    let (a1, m_planet, m1, m2) = (1.0, JUPITER_MASS, 1e-4, 1e-4);
+    let a2 = moon_hill_floor(a1, m1, m2, m_planet);
+    let rh = 0.5 * (a1 + a2) * ((m1 + m2) / (3.0 * m_planet)).cbrt();
+    assert!(a2 - a1 >= 3.98 * rh, "{a2} - {a1} < 4 R_H");
+    assert!(a2 > a1);
+    assert!(moon_hill_floor(a1, 1e9, 1e9, m_planet).is_infinite());
+}
+
+/// Every pair of adjacent regular moons of a spawned giant is at least four
+/// mutual Hill radii apart. Irregular (retrograde) satellites are excluded:
+/// they are captured bodies on wide, inclined orbits, not regular members of
+/// the system this spacing models.
+#[test]
+fn spawned_regular_moons_are_hill_separated() {
+    let mut checked = 0usize;
+    for seed in 0..400u128 {
+        let b = solar_mass_system_at(seed, 100, 4.6);
+        for giant in 1..b.len() {
+            if b.m[giant] < 50.0 || is_moon(&b, giant) {
+                continue;
+            }
+            let mut moons: Vec<(f64, f64)> = (0..b.len())
+                .filter(|&i| {
+                    b.kind[i] == BodyKind::Planet
+                        && find_parent(&b, i) == Some(giant)
+                        && orbit_info(&b, i, giant).inc < std::f64::consts::FRAC_PI_2
+                })
+                .map(|i| {
+                    let o = orbit_info(&b, i, giant);
+                    (o.semi_major, b.m[i])
+                })
+                .collect();
+            moons.sort_by(|x, y| x.0.total_cmp(&y.0));
+            for w in moons.windows(2) {
+                let (a1, m1) = w[0];
+                let (a2, m2) = w[1];
+                let rh = 0.5 * (a1 + a2) * ((m1 + m2) / (3.0 * b.m[giant])).cbrt();
+                assert!(
+                    a2 - a1 >= 3.98 * rh,
+                    "seed {seed}: moons at {a1} and {a2} Gm are inside 4 R_H ({rh})"
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 100, "only {checked} moon pairs checked");
 }
 
 /// `add_ring` must place each particle between 1.4 and 2.6 planet radii on

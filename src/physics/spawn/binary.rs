@@ -2,29 +2,83 @@
 
 use super::*;
 
-/// System age in Gyr from a two-component star-formation history: 70 % old
-/// (Gaussian 10 ± 2 Gyr) and 30 % young (exponential, 2.5 Gyr e-folding),
-/// both truncated at the age of the universe.
+/// Rotation period (days) of a main-sequence star of `m_sun` at `age_gyr`
+/// from the Skumanich law, with a mass dependence and a private log-normal
+/// scatter.
 ///
-/// A uniform draw over cosmic time over-represents the very young; the local
-/// field is weighted towards 8–12 Gyr, and that mix decides how many systems
-/// have live gas discs, warm Jupiters and young debris belts.
-fn sample_system_age(rng: &mut XorShift) -> f64 {
-    let u = rng.next_f64();
-    let mut age = if u < 0.70 {
-        sample_normal(rng, 10.0, 2.0).abs()
-    } else {
-        -2.5 * (1.0 - rng.next_f64()).ln()
-    };
-    if age > AGE_UNIVERSE_GYR {
-        // Resample once rather than piling mass on the cap.
-        age = AGE_UNIVERSE_GYR * rng.next_f64();
+/// Sun-like stars follow `P ∝ √t` (Skumanich 1972): 25 d at 4.6 Gyr, ~12 d at
+/// 1 Gyr, ~3.7 d at 100 Myr. Lower-mass stars spin down less efficiently and
+/// are slower at the same age (a 0.3 M☉ star is ~1.8× the solar period), while
+/// massive stars are faster. The 0.12-dex scatter is the observed spread at
+/// fixed mass and age. Clamped to 0.5–100 d: below half a day the star is a
+/// rapid rotator, above 100 d it is effectively a slow old M dwarf.
+///
+/// `key` comes from `tilt_key` over the body's own values, so this consumes a
+/// private stream and never shifts the spawner's shared sequence.
+pub(in crate::physics) fn star_rotation_period_days(m_sun: f64, age_gyr: f64, key: u64) -> f64 {
+    let mut rng = XorShift::new(key as u128 ^ 0x5354_4152);
+    let z = sample_normal(&mut rng, 0.0, 1.0).clamp(-2.5, 2.5);
+    let p = 25.0
+        * (age_gyr.max(0.01) / 4.6).sqrt()
+        * m_sun.clamp(0.1, 2.0).powf(-0.5)
+        * 10f64.powf(0.12 * z);
+    p.clamp(0.5, 100.0)
+}
+
+/// Give a just-placed star or brown dwarf its rotation. Stars follow the
+/// Skumanich law; brown dwarfs are fast rotators (0.5–2 d) that do not spin
+/// down on a Gyr timescale. Remnants keep their own birth spin (`ns_birth_spin`
+/// for pulsars, zero for white dwarfs and black holes), so this only touches
+/// `Star` and `BrownDwarf`.
+fn spin_new_stellar_body(b: &mut Bodies, i: usize) {
+    match b.kind[i] {
+        BodyKind::Star => {
+            let m_sun = b.m[i] / M_SUN_ME;
+            let age = b.age_gyr[i];
+            let key = tilt_key(&[b.m_init[i], age, b.id[i] as f64]);
+            let p_days = star_rotation_period_days(m_sun, age, key);
+            b.spin[i] = spin_for_period(BodyKind::Star, b.m[i], b.r[i], p_days * 86_400.0);
+        }
+        BodyKind::BrownDwarf => {
+            let mut rng =
+                XorShift::new(tilt_key(&[b.m_init[i], b.age_gyr[i]]) as u128 ^ 0x4244_5350);
+            let p_days = 0.5 * 4f64.powf(rng.next_f64()); // 0.5–2 d
+            b.spin[i] = spin_for_period(BodyKind::BrownDwarf, b.m[i], b.r[i], p_days * 86_400.0);
+        }
+        _ => {}
     }
+}
+
+/// System age in Gyr from a three-component local star-formation history:
+/// 65 % thin disk (uniform 0–11 Gyr), 25 % young (exponential with a 2.5-Gyr
+/// e-folding, truncated at 11 Gyr), and 10 % thick disk (uniform 10–13 Gyr).
+///
+/// The local field's age distribution is broad: about half the stars are
+/// younger than ~5 Gyr, a quarter are younger than ~2 Gyr, and a 10 % thick
+/// disk tail sits at 10–13 Gyr. The previous 70 % N(10, 2) + 30 % exp(2.5)
+/// mix over-produced 8–12 Gyr stars: it made the spawner's field much older
+/// than the solar neighbourhood and suppressed every age-dependent channel
+/// (warm Jupiters, young debris disks, the giant-host fraction).
+///
+/// Two draws in every branch: the component selector and one distribution
+/// draw. The old Gaussian branch consumed a third; this is a deliberate
+/// re-baseline of the seeded population, not a hidden extra draw.
+pub(in crate::physics) fn sample_system_age(rng: &mut XorShift) -> f64 {
+    let u = rng.next_f64();
+    let v = rng.next_f64();
+    let age = if u < 0.65 {
+        11.0 * v
+    } else if u < 0.90 {
+        (-2.5 * (1.0 - v).ln()).min(11.0)
+    } else {
+        10.0 + 3.0 * v
+    };
     age.clamp(0.0, AGE_UNIVERSE_GYR)
 }
 
 ///
-/// Ages come from `sample_system_age` (70 % old, 30 % young — see above).
+/// Ages come from `sample_system_age` (65 % thin disk, 25 % young, 10 % thick
+/// — see above).
 /// A star whose sampled age exceeds its total lifetime is instead spawned as
 /// its remnant (kind, mass and cooling age), preserving `m_init`. Surviving
 /// stars are placed on the main sequence or giant branch at the mass and radius
@@ -51,6 +105,7 @@ pub(in crate::physics) fn spawn_aged_primary(
         b.age_gyr[i] = age;
         // Radius (e.g. a cooling brown dwarf) depends on age.
         b.set_mass(i, m_init);
+        spin_new_stellar_body(b, i);
         // A remnant born this way is a real pulsar, not an inert sphere.
         if kind == BodyKind::NeutronStar {
             b.spin[i] = ns_birth_spin(b, i);
@@ -83,6 +138,7 @@ pub(in crate::physics) fn spawn_aged_primary(
         // produced, so the star starts out self-consistent.
         let m_now = star_mass_at(m_init, age).min(m_init);
         b.set_mass(i, m_now);
+        spin_new_stellar_body(b, i);
         i
     }
 }
@@ -220,6 +276,7 @@ pub(in crate::physics) fn spawn_companion(
     let comp = b.push(f2 * rx, f2 * ry, f2 * rvx, f2 * rvy, m2, comp_kind);
     b.age_gyr[comp] = age_gyr;
     b.set_mass(comp, m2); // radius at this age
+    spin_new_stellar_body(b, comp);
 
     Some(BinaryInfo {
         companion: comp,
@@ -228,6 +285,69 @@ pub(in crate::physics) fn spawn_companion(
         ecc: e,
         mass_ratio: q,
         arch: BinaryArch::PType,
+        a_crit_au: 0.0,
+    })
+}
+
+/// A wide brown-dwarf companion to a main-sequence star.
+///
+/// The brown-dwarf desert — the paucity of BDs within ~5 AU of a solar-type
+/// star — means a BD companion is a *wide* object when it exists at all: the
+/// mass is 13–80 M_J (log-uniform) and the separation 10–300 AU
+/// (log-uniform). The orbit is thermal with e ≤ 0.6, and the pair is split
+/// about its barycentre exactly as `spawn_companion` does for two stars.
+///
+/// Its draws come from the caller's private stream, so the gate and the
+/// orbital parameters never shift the main spawn sequence.
+pub(in crate::physics) fn spawn_substellar_companion(
+    b: &mut Bodies,
+    prim: usize,
+    age_gyr: f64,
+    rng: &mut XorShift,
+) -> Option<BinaryInfo> {
+    let m1 = b.m[prim];
+    let m_bd = BD_M_MIN * (BD_M_MAX / BD_M_MIN).powf(rng.next_f64());
+    let a_au = 10.0 * 30f64.powf(rng.next_f64()); // 10–300 AU
+    let au = au_in_gm();
+    let a = a_au * au;
+    let mt = m1 + m_bd;
+    let ecc = rng.next_f64().sqrt() * 0.6;
+    // The BD must clear the primary at periapsis.
+    let r_bd = physical_radius(BodyKind::BrownDwarf, m_bd);
+    let clear = BIN_PERI_CLEAR * (b.r[prim] + r_bd);
+    if a * (1.0 - ecc) < clear {
+        return None;
+    }
+    let mean_anom = rng.next_f64() * std::f64::consts::TAU;
+    let nu = true_anomaly(solve_kepler(mean_anom, ecc), ecc);
+    let omega = rng.next_f64() * std::f64::consts::TAU;
+    let (rx, ry, rvx, rvy) = kepler_state(G * mt, a, ecc, nu, omega);
+    // Split the relative state about the barycentre; `prim` was at the origin.
+    let (f1, f2) = (m_bd / mt, m1 / mt);
+    b.x[prim] = -f1 * rx;
+    b.y[prim] = -f1 * ry;
+    b._px[prim] = b.x[prim];
+    b._py[prim] = b.y[prim];
+    b.vx[prim] = -f1 * rvx;
+    b.vy[prim] = -f1 * rvy;
+    let comp = b.push(
+        f2 * rx,
+        f2 * ry,
+        f2 * rvx,
+        f2 * rvy,
+        m_bd,
+        BodyKind::BrownDwarf,
+    );
+    b.age_gyr[comp] = age_gyr;
+    b.set_mass(comp, m_bd);
+    spin_new_stellar_body(b, comp);
+    Some(BinaryInfo {
+        companion: comp,
+        period_days: orbital_period_days(a, mt),
+        a_au,
+        ecc,
+        mass_ratio: m_bd / m1,
+        arch: BinaryArch::STypePrimary,
         a_crit_au: 0.0,
     })
 }
@@ -245,13 +365,19 @@ pub(in crate::physics) struct OuterStar {
 /// Plan a star on a wide orbit about an inner system of mass `m_in` whose
 /// own widest orbit is `a_in_au`.
 ///
-/// The orbit respects the Mardling & Aarseth (2001) stability limit
-///   a_out / a_in > 2.8 · [(1+q)(1+e)/√(1-e)]^(2/5),
-/// multiplied by a log-uniform factor in [1, 20] so stars don't pile up right
-/// at the stability edge. An extra periapsis constraint keeps highly
-/// eccentric orbits from grazing the inner system. `m1` is the primary mass,
-/// used only to scale the companion's mass ratio. Returns `None` if the drawn
-/// orbit is non-finite or exceeds `OUTER_A_MAX_AU`.
+/// The semi-major axis is drawn from the observed wide-binary separation
+/// distribution — log-normal in `log10(a/AU)` with median 100 AU and
+/// 0.7 dex scatter — truncated at 1 AU and `OUTER_A_MAX_AU`, and rejected if
+/// it falls below the Mardling & Aarseth (2001) stability limit
+///   a_out / a_in > 2.8 · [(1+q)(1+e)/√(1-e)]^(2/5)
+/// or below a periapsis of 3·a_in. The old log-uniform factor in [1, 20] piled
+/// companions up just outside the stability edge instead of at the observed
+/// separations.
+///
+/// `m1` is the primary mass, used only to scale the companion's mass ratio.
+/// The q and e draws stay in the caller's stream; the a draw is taken from a
+/// private stream keyed on the pair (the old a draw is still consumed, so the
+/// caller's stream length is unchanged).
 pub(in crate::physics) fn plan_outer_star(
     m1: f64,
     m_in: f64,
@@ -272,10 +398,21 @@ pub(in crate::physics) fn plan_outer_star(
     let ecc = rng.next_f64().sqrt() * 0.8;
     let q_out = m / m_in;
     let crit = 2.8 * ((1.0 + q_out) * (1.0 + ecc) / (1.0 - ecc).sqrt()).powf(0.4);
-    // The formula alone lets very eccentric orbits dip toward the inner
-    // system, so additionally require periapsis > 3·a_in.
-    let a_au = (a_in_au * crit * 10f64.powf(1.3 * rng.next_f64())).max(3.0 * a_in_au / (1.0 - ecc));
-    if !a_au.is_finite() || a_au > OUTER_A_MAX_AU {
+    let a_floor = (a_in_au * crit).max(3.0 * a_in_au / (1.0 - ecc)).max(1.0);
+    // Consume the old a draw: the private stream below must not change the
+    // caller's draw count.
+    let _ = rng.next_f64();
+    let mut a_rng =
+        XorShift::new(tilt_key(&[m1, m_in, a_in_au, q, ecc]) as u128 ^ 0x4F55_5445_5241);
+    let mut a_au = f64::NAN;
+    for _ in 0..64 {
+        let cand = 10f64.powf(sample_normal(&mut a_rng, 2.0, 0.7));
+        if cand.is_finite() && cand >= a_floor && cand <= OUTER_A_MAX_AU {
+            a_au = cand;
+            break;
+        }
+    }
+    if !a_au.is_finite() {
         return None;
     }
     Some(OuterStar { m, a_au, ecc })
@@ -366,6 +503,7 @@ pub(in crate::physics) fn place_outer_star(
     );
     b.age_gyr[star] = age_gyr;
     b.set_mass(star, s.m);
+    spin_new_stellar_body(b, star);
 
     // Normal of the star's orbit about the inner system (r × v of the relative
     // state), the plane its own disc is drawn in.
@@ -426,8 +564,9 @@ pub(in crate::physics) fn outer_star_hill(b: &Bodies, star: usize) -> f64 {
 /// minimum; the ring receives whatever this function leaves. A star whose
 /// Hill sphere leaves less than three inner edges of room gets no planets —
 /// the material there really is circumbinary/interstellar, which the ring
-/// models. Returns the number of bodies added and the frame's belt
-/// detectability proxy.
+/// models. Returns the number of bodies added, the frame's belt
+/// detectability proxy, and the frame's outer stability limit (`zone_hi_au`),
+/// which the ring must start outside.
 pub(in crate::physics) fn spawn_outer_star_system(
     b: &mut Bodies,
     star: usize,
@@ -436,9 +575,9 @@ pub(in crate::physics) fn spawn_outer_star_system(
     disc_normal: [f64; 3],
     budget: usize,
     rng: &mut XorShift,
-) -> (usize, f64) {
+) -> (usize, f64, f64) {
     if budget == 0 || b.dead[star] {
-        return (0, 0.0);
+        return (0, 0.0, 0.0);
     }
     let au = au_in_gm();
     let r_hill_au = r_hill_gm / au;
@@ -452,7 +591,7 @@ pub(in crate::physics) fn spawn_outer_star_system(
     let p0 = compact_period_p0(rng);
     let zone_lo = inner_edge_au(p0, b.m[star], r_star_au);
     if !(zone_hi >= 3.0 * zone_lo) {
-        return (0, 0.0);
+        return (0, 0.0, zone_hi);
     }
     let fr = Frame {
         centre: (b.x[star], b.y[star], b.vx[star], b.vy[star], b.m[star]),
@@ -465,38 +604,50 @@ pub(in crate::physics) fn spawn_outer_star_system(
         occ_scale: 1.0,
         m_star: b.m[star],
         age_gyr: b.age_gyr[star],
+        p_type: false,
     };
     let start = b.len();
     let belt_ir = spawn_ms_frame(b, &fr, budget, rng);
     let end = b.len();
     embed_frame_at_host(b, star, start, end);
     rotate_frame_to_normal(b, star, start, end, disc_normal, (0.0, 0.0));
-    (end - start, belt_ir)
+    (end - start, belt_ir, zone_hi)
 }
 
 /// Radial window (AU) of an outer star's debris ring.
 ///
 /// The ring lives between 15 % and 50 % of the star's Hill radius, but never
-/// inside 1 AU or 3 stellar radii, never beyond 56 AU, and its outer edge is
-/// capped at 10 snow lines. An M dwarf's ring therefore stays a few AU out
-/// while an A star's can reach the 56 AU ceiling. `None` when the Hill sphere
-/// is smaller than the stellar floor or the annulus would be degenerate.
+/// inside 1 AU, 3 stellar radii, or 1.05× the star's own planetary frame
+/// (`frame_hi_au`, the frame's outer stability limit — a ring at 15 % of the
+/// Hill radius would otherwise cut straight through the frame's planets).
+/// It never reaches beyond 56 AU, and its outer edge is capped at 10 snow
+/// lines. An M dwarf's ring therefore stays a few AU out while an A star's can
+/// reach the 56 AU ceiling. `None` when the Hill sphere is smaller than the
+/// floor, the frame fills the Hill sphere, or the annulus would be degenerate.
 pub(in crate::physics) fn outer_ring_window(
     r_hill_au: f64,
     snow_line_au: f64,
     r_star_au: f64,
+    frame_hi_au: f64,
 ) -> Option<(f64, f64)> {
     if !(r_hill_au.is_finite() && snow_line_au.is_finite() && r_star_au.is_finite()) {
         return None;
     }
     let a_hi = 56.0f64.min(0.5 * r_hill_au).min(10.0 * snow_line_au);
-    let floor = 1.0f64.max(3.0 * r_star_au.max(0.0));
+    let stellar_floor = 1.0f64.max(3.0 * r_star_au.max(0.0));
+    // The frame's own outer edge (0 for a star whose frame was never spawned).
+    let frame_floor = if frame_hi_au.is_finite() {
+        1.05 * frame_hi_au.max(0.0)
+    } else {
+        0.0
+    };
+    let floor = stellar_floor.max(frame_floor);
     if !(floor < a_hi) {
         return None;
     }
     // Pull the inner edge in if the annulus would otherwise be thin, but never
-    // below the stellar floor.
-    let a_lo = (0.15 * r_hill_au).max(floor).min(0.6 * a_hi);
+    // below the stellar or frame floor.
+    let a_lo = (0.15 * r_hill_au).max(floor).min((0.6 * a_hi).max(floor));
     (a_lo < a_hi).then_some((a_lo, a_hi))
 }
 
@@ -517,30 +668,45 @@ pub(in crate::physics) fn outer_ring_window(
 /// system, which the ring has no `a_hi` to bound.
 ///
 /// `r_hill_gm` is the star's Hill radius, computed by `outer_star_hill`
-/// before the star's frame is spawned.
+/// before the star's frame is spawned; `frame_hi_au` is that frame's outer
+/// stability limit (0 when it has none), which the ring starts outside.
+/// Returns the ring's IR-excess detection proxy.
+///
+/// The ring's *total* mass follows the Kuiper-law `belt_mass_earth_outer`
+/// times `OUTER_RING_MASS_FRAC`, rather than one 1e-6–1e-4 M⊕ tracer draw per
+/// body: the number of tracers is a body-budget choice, so per-body masses
+/// would make the ring's mass depend on the slider. `draw_masses_to_total`
+/// keeps the measured total and lets the dominant/tracer split carry the
+/// size distribution.
+#[allow(clippy::too_many_arguments)]
 pub(in crate::physics) fn spawn_outer_star_debris(
     b: &mut Bodies,
     star: usize,
     normal: [f64; 3],
     r_hill_gm: f64,
+    frame_hi_au: f64,
     budget: usize,
     rng: &mut XorShift,
-) {
+) -> f64 {
     if budget == 0 || b.dead[star] {
-        return;
+        return 0.0;
     }
     let au = au_in_gm();
     // The star's own snow line sets what the ring is made of and, through the
     // 10-snow-line cap, how far out it reaches.
     let snow_line_au = (2.7 * luminosity_of(b, star).max(1e-6).sqrt()).max(1.0);
     let r_star_au = (b.r[star] / au).max(1e-5);
-    let Some((a_lo_au, a_hi_au)) = outer_ring_window(r_hill_gm / au, snow_line_au, r_star_au)
+    let Some((a_lo_au, a_hi_au)) =
+        outer_ring_window(r_hill_gm / au, snow_line_au, r_star_au, frame_hi_au)
     else {
-        return;
+        return 0.0;
     };
-    for _ in 0..budget {
+    let m_star_sun = b.m[star] / M_SUN_ME;
+    let total = belt_mass_earth_outer(m_star_sun, b.metallicity, b.age_gyr[star], rng)
+        * OUTER_RING_MASS_FRAC;
+    let masses = draw_masses_to_total(rng, budget, 1e-6, 1e-4, 1.8, total);
+    for &m in masses.iter() {
         let a_au = a_lo_au + (a_hi_au - a_lo_au) * rng.next_f64();
-        let m = sample_mass_power_law(rng, 1e-6, 1e-4, 1.8);
         let phi = rng.next_f64() * std::f64::consts::TAU;
         // A cold belt: the population's own 2° inclination spread (see
         // `population_sigma_deg`) about the star's disc plane.
@@ -568,6 +734,10 @@ pub(in crate::physics) fn spawn_outer_star_debris(
         b.bulk_density[i] = draw_density(rng, b.class[i]);
         b.r[i] = b.radius_now(i);
     }
+    // A survey-yield proxy for the ring's own 24-μm excess, over the same
+    // mass-weighted representative radius the frame's belt proxy uses.
+    let a_rep = (a_lo_au * a_hi_au).sqrt();
+    debris_excess_detectability(total, luminosity_of(b, star), m_star_sun, a_rep)
 }
 
 /// Choose S-type or P-type, then build the planetary system inside the
@@ -662,7 +832,10 @@ pub(in crate::physics) fn spawn_binary_planets(
         // origin, so the P-type frame uses a zero-offset COM at rest.
         let fr = Frame {
             centre: (0.0, 0.0, 0.0, 0.0, mt),
-            m_class_sun: m1 / M_SUN_ME,
+            // The planet-count class, compact-chain mean and giant mass cap
+            // follow the mass of the *disc*, which for a circumbinary planet
+            // is the pair total, not the primary alone.
+            m_class_sun: mt / M_SUN_ME,
             lum: lum.max(1e-6),
             inner_au: inner,
             a_lo_au: inner.max(HW_MARGIN_P * a_crit_p),
@@ -674,6 +847,7 @@ pub(in crate::physics) fn spawn_binary_planets(
             occ_scale: BIN_OCC_P,
             m_star: mt,
             age_gyr: b.age_gyr[if m1 >= m2 { prim } else { comp }],
+            p_type: true,
         };
         // No circumbinary planets are known around binaries with P < ~7 d.
         if bi.period_days >= 7.0 {
@@ -701,6 +875,7 @@ pub(in crate::physics) fn spawn_binary_planets(
             occ_scale: s_type_occurrence_scale(bi.a_au),
             m_star: b.m[host],
             age_gyr: b.age_gyr[host],
+            p_type: false,
         };
 
         // ---- The other star's own system ----
@@ -768,6 +943,7 @@ pub(in crate::physics) fn spawn_binary_planets(
                 occ_scale: s_type_occurrence_scale(bi.a_au),
                 m_star: b.m[other],
                 age_gyr: b.age_gyr[other],
+                p_type: false,
             };
             let other_start = b.len();
             belt_ir += spawn_ms_frame(b, &fr2, comp_budget, &mut comp_rng);

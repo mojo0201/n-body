@@ -33,6 +33,7 @@ pub(in crate::physics) fn spawn_architecture(
                 occ_scale: 1.0,
                 m_star: b.m[prim],
                 age_gyr: b.age_gyr[prim],
+                p_type: false,
             };
             spawn_ms_frame(b, &fr, remaining, rng)
         }
@@ -74,6 +75,76 @@ pub(in crate::physics) struct Frame {
     pub(in crate::physics) m_star: f64,
     /// Host age in Gyr — drives belt archetype and dynamical heating.
     pub(in crate::physics) age_gyr: f64,
+    /// True for a circumbinary frame: `a_lo_au` is a hard stability limit,
+    /// so the USP channel (which lives inside a stellar disc's inner edge) is
+    /// suppressed. False for a single star, an S-type component, or an outer
+    /// star, where `a_lo_au` is only the compact chain's inner edge.
+    pub(in crate::physics) p_type: bool,
+}
+
+/// Minimum semi-major axis for a moon of mass `m_next` to sit four mutual Hill
+/// radii outside a moon of mass `m_prev` about a planet of mass `m_planet`.
+///
+/// Regular satellites (Jupiter's Galileans, Saturn's mid-sized moons) are
+/// separated by several mutual Hill radii; below ~3.5 the pair is dynamically
+/// unstable. The same closed form as [`giant_hill_floor`] with 4 R_H instead
+/// of 5. Returns infinity when no Hill-stable separation exists.
+pub(in crate::physics) fn moon_hill_floor(
+    a_prev: f64,
+    m_prev: f64,
+    m_next: f64,
+    m_planet: f64,
+) -> f64 {
+    if !(m_planet > 0.0) {
+        return a_prev;
+    }
+    let k = ((m_prev + m_next) / (3.0 * m_planet)).cbrt();
+    if !(2.0 * k < 1.0) {
+        return f64::INFINITY;
+    }
+    a_prev * (1.0 + 2.0 * k) / (1.0 - 2.0 * k)
+}
+
+/// Semi-major axis of the next giant in a stable multi-giant system.
+///
+/// The observed 1.5–2.2 spacing is kept as the base, but the orbit may never
+/// sit inside five mutual Hill radii of its neighbour — the same floor that
+/// `giant_layout_is_stable` enforces after the formation-history pass. Solving
+/// `a₂ ≥ a₁ + 5·R_H(a₂)` for `a₂` gives
+/// `a₂ ≥ a₁·(1 + 2.5k)/(1 − 2.5k)` with `k = ((m₁+m₂)/(3M_host))^(1/3)`;
+/// `m_next` is passed as the giant mass cap, so the floor is conservative for
+/// every mass the channel can draw. Returns infinity when `2.5k ≥ 1`: two
+/// bodies that massive cannot be Hill-stable at any separation.
+pub(in crate::physics) fn stable_giant_spacing(
+    a1_au: f64,
+    m1: f64,
+    m_next: f64,
+    m_host: f64,
+    u: f64,
+) -> f64 {
+    let base = a1_au * (1.5 + 0.7 * u);
+    base.max(giant_hill_floor(a1_au, m1, m_next, m_host))
+}
+
+/// Minimum semi-major axis for a body of mass `m_next` to sit five mutual Hill
+/// radii outside a giant at `a_prev_au`: the `a₂` term of the spacing law,
+/// without the observed 1.5–2.2 base. Used to clear giants placed by earlier
+/// channels (warm Jupiters, hot-Jupiter companions), which do not go through
+/// the giant loop's spacing update.
+pub(in crate::physics) fn giant_hill_floor(
+    a_prev_au: f64,
+    m_prev: f64,
+    m_next: f64,
+    m_host: f64,
+) -> f64 {
+    if !(m_host > 0.0) {
+        return a_prev_au;
+    }
+    let k = ((m_prev + m_next) / (3.0 * m_host)).cbrt();
+    if !(2.5 * k < 1.0) {
+        return f64::INFINITY;
+    }
+    a_prev_au * (1.0 + 2.5 * k) / (1.0 - 2.5 * k)
 }
 
 /// Period of the innermost compact planet: 2–20 d, log-uniform. This is the
@@ -100,6 +171,9 @@ pub(in crate::physics) fn spawn_ms_frame(
     let m_sun = fr.m_class_sun;
     let inner_au = fr.inner_au;
     let (a_lo, a_hi) = (fr.a_lo_au, fr.a_hi_au);
+    // Body count on entry, so the tail of the function can hand only genuinely
+    // unused budget to the private Jupiter-family-comet channel.
+    let start_len = b.len();
 
     // Snow line from equilibrium temperature; floored at 3× inner edge so
     // hot inner systems still get a physically distinct volatile zone.
@@ -268,6 +342,62 @@ pub(in crate::physics) fn spawn_ms_frame(
     // Hot-Jupiter outer companions actually placed (budget bookkeeping only).
     let mut placed_hjc = 0usize;
 
+    // ---- Ultra-short-period planet ----
+    // ~0.7 % of hosts, P = 0.2–1 d, 0.5–3 M⊕ (Sanchis-Ojeda 2014; Winn et al.
+    // 2018). USPs are a distinct channel, not chain members: suppressed around
+    // hot-Jupiter hosts and in circumbinary frames, whose `a_lo_au` is a real
+    // stability floor rather than the compact chain's inner edge. Drawn from a
+    // private stream keyed on the frame, so no existing spawn draw moves.
+    let mut usp_rng = XorShift::new(
+        tilt_key(&[
+            fr.centre.0,
+            fr.centre.1,
+            fr.inner_au,
+            fr.m_star,
+            b.metallicity,
+            fr.age_gyr,
+        ]) as u128
+            ^ 0x5553_5050_4C4E,
+    );
+    let p_usp_d = 0.2 * 5f64.powf(usp_rng.next_f64()); // 0.2–1 d
+    let a_usp_raw = inner_edge_au(p_usp_d * 86_400.0 / time_unit_s(), fr.m_star, 0.0);
+    // The Roche floor is the stellar surface: a floor above the drawn orbit
+    // means the period would be inside the star, so the host gets no USP.
+    let a_usp = a_usp_raw.max(fr.hj_floor_au);
+    let usp_floor = if fr.p_type {
+        fr.a_lo_au
+    } else {
+        fr.hj_floor_au
+    };
+    let has_usp = !has_hj
+        && fr.hj_floor_au <= a_usp_raw
+        && a_usp >= usp_floor
+        && a_usp <= a_hi
+        && usp_rng.next_f64() < P_USP * fr.occ_scale;
+    let mut placed_usp = 0usize;
+    if has_usp {
+        let m = 0.5 * 6f64.powf(usp_rng.next_f64()); // 0.5–3 M⊕
+        let e = 0.05 * usp_rng.next_f64(); // tidally circularised
+        let k = spawn_planet(
+            b,
+            fr.centre,
+            a_usp * au,
+            e,
+            m,
+            BodyKind::Planet,
+            snow_line_au,
+            &mut usp_rng,
+        );
+        placed.push((k, m, a_usp));
+        placed_usp = 1;
+        // Keep the compact chain's first planet clear of the USP.
+        a_au = a_au.max(a_usp * 2.0);
+    }
+    // A USP takes a planet slot like any other channel.
+    let max_planets_here = max_planets_here.saturating_sub(placed_usp);
+    let n_compact = n_compact.min(max_planets_here);
+    let n_giants = n_giants.min(max_planets_here.saturating_sub(n_compact));
+
     // ~30 % of chains sit near a 3:2 or 2:1 period ratio, just wide of
     // exact (1–2 %) — matches the Kepler period-ratio peaks and
     // TRAPPIST-1-like architectures.
@@ -391,6 +521,14 @@ pub(in crate::physics) fn spawn_ms_frame(
     // Start at 1.5–2.5× the snow line, and no closer than any compact or
     // warm-Jupiter planet already placed.
     let mut a_au = (snow_line_au * (0.8 + rng.next_f64() * 1.7)).max(a_au);
+    // Clear any giant placed by an earlier channel (a warm Jupiter or a
+    // hot-Jupiter companion) by the same five-Hill-radius floor the multi-giant
+    // loop uses. Deterministic: consumes no draw.
+    for &(_, pm, pa) in placed.iter() {
+        if pm >= GIANT_MASS {
+            a_au = a_au.max(giant_hill_floor(pa, pm, giant_cap, fr.m_star));
+        }
+    }
     let mut placed_g = 0usize;
     for _ in 0..n_giants {
         if a_au > a_hi {
@@ -414,15 +552,15 @@ pub(in crate::physics) fn spawn_ms_frame(
         );
         placed.push((k, m, a_au));
         placed_g += 1;
-        a_au *= if unstable_giants {
+        a_au = if unstable_giants {
             // Pack to 2–3.5 mutual Hill radii. Equal-mass pairs are Hill
             // stable only beyond 2·sqrt(3) = 3.46, so this configuration
             // is dynamically unstable and will scatter.
             let mu_h = (2.0 * m / (3.0 * fr.m_star)).cbrt();
             let h = (2.0 + 1.5 * rng.next_f64()) * mu_h;
-            1.0 + h / (1.0 - 0.5 * h)
+            a_au * (1.0 + h / (1.0 - 0.5 * h))
         } else {
-            1.5 + rng.next_f64() * 0.7
+            stable_giant_spacing(a_au, m, giant_cap, fr.m_star, rng.next_f64())
         };
     }
 
@@ -431,7 +569,7 @@ pub(in crate::physics) fn spawn_ms_frame(
     // mass range sits between the compact chain (< 30 Me, close in) and the
     // giants (>= 50 Me). The rate has no metallicity trend.
     let mut placed_n = 0usize;
-    let n_so_far = placed_c + placed_g + placed_w + has_hj as usize + placed_hjc;
+    let n_so_far = placed_c + placed_g + placed_w + placed_usp + has_hj as usize + placed_hjc;
     if rng.next_f64() < 0.30 * fr.occ_scale && n_so_far < max_planets_here {
         // 1 to 12 snow lines, log-uniform.
         let a_n = snow_line_au * 10f64.powf(1.08 * rng.next_f64());
@@ -469,9 +607,9 @@ pub(in crate::physics) fn spawn_ms_frame(
         && placed.len() < max_planets_here
         && hn_rng.next_f64() < P_HOT_NEPTUNE
     {
-        // Inside 0.15 AU but outside the P < 4 d desert and the host's
-        // physical edge.
-        let a_lo_n = (inner_au * 1.2).max(0.04);
+        // Inside 0.15 AU but outside the P < 4 d desert, the host's physical
+        // edge, and any circumbinary stability floor.
+        let a_lo_n = (inner_au * 1.2).max(0.04).max(a_lo);
         let a_hi_n = 0.15f64.min(a_hi);
         if a_lo_n < a_hi_n {
             let a_n = a_lo_n * (a_hi_n / a_lo_n).powf(hn_rng.next_f64());
@@ -498,8 +636,14 @@ pub(in crate::physics) fn spawn_ms_frame(
     //
     // `base_placed` and `moon_budget_limit` are invariant across the moon
     // loop; hoist them so `base_placed` is also reusable for the belt budget.
-    let base_placed =
-        placed_c + placed_g + placed_w + placed_n + placed_hn + has_hj as usize + placed_hjc;
+    let base_placed = placed_c
+        + placed_g
+        + placed_w
+        + placed_n
+        + placed_hn
+        + placed_usp
+        + has_hj as usize
+        + placed_hjc;
     // A quarter of the leftover budget, not a tenth: at a 100-body slider the
     // old /10 capped a two-giant system at ~9 moons, well under the 4-6
     // regular satellites each real giant keeps.
@@ -533,12 +677,14 @@ pub(in crate::physics) fn spawn_ms_frame(
             continue;
         }
         // Regular satellites: spread in semi-major axis, with a 2:1 pair
-        // (Io–Europa / Europa–Ganymede style) for the first two.
+        // (Io–Europa / Europa–Ganymede style) for the first two, and never
+        // inside four mutual Hill radii of the previous moon.
         let mut prev_a = a_lo_m;
+        let mut prev_m = 0.0f64;
         for k in 0..n_moons {
             let m_ratio = 10f64.powf(-4.5 + rng.next_f64() * 1.0); // 3e-5 to 3e-4
             let m_moon = m_p * m_ratio;
-            let a_moon = if k == 1 {
+            let mut a_moon = if k == 1 {
                 let pair = prev_a * 2f64.powf(2.0 / 3.0) * (1.01 + 0.01 * rng.next_f64());
                 pair.min(a_hi_m)
             } else {
@@ -546,7 +692,16 @@ pub(in crate::physics) fn spawn_ms_frame(
                 a_lo_m * (a_hi_m / a_lo_m).powf(frac)
             }
             .max(a_lo_m);
+            if k > 0 {
+                a_moon = a_moon.max(moon_hill_floor(prev_a, prev_m, m_moon, m_p));
+            }
+            // The next Hill-stable orbit is outside the giant's moon system:
+            // this moon is skipped, not squeezed in on top of its neighbour.
+            if a_moon > a_hi_m {
+                continue;
+            }
             prev_a = a_moon;
+            prev_m = m_moon;
             let angle = rng.next_f64() * std::f64::consts::TAU;
             let c6 = [fr.centre.0, fr.centre.1, 0.0, fr.centre.2, fr.centre.3, 0.0];
             let n_orb = orbit_normal(b, giant_idx, c6);
@@ -656,6 +811,7 @@ pub(in crate::physics) fn spawn_ms_frame(
         ]);
         let mut hist_rng = XorShift::new(key as u128 ^ 0x4D49_4752);
         migrate_giant_history(b, &mut placed, fr.age_gyr, &mut hist_rng);
+        scatter_giant_history(b, &mut placed, fr.age_gyr, &mut hist_rng);
     }
 
     // ---- Belts ----
@@ -713,6 +869,25 @@ pub(in crate::physics) fn spawn_ms_frame(
         avail_after_belts.saturating_sub(comet_budget_used),
         rng,
     );
+
+    // ---- Jupiter-family comets ----
+    // A short-period population distinct from the Oort-cloud comets above.
+    // They take only body budget nobody else used, and draw from a private
+    // stream keyed on the frame, so the main spawn sequence is untouched.
+    let slack = remaining.saturating_sub(b.len() - start_len);
+    if slack > 0 {
+        let mut jfc_rng = XorShift::new(
+            tilt_key(&[fr.centre.0, fr.centre.1, fr.m_star, fr.age_gyr]) as u128 ^ 0x4A46_4300,
+        );
+        spawn_jupiter_family_comets(
+            b,
+            fr.centre,
+            snow_line_au,
+            window,
+            slack.min(2),
+            &mut jfc_rng,
+        );
+    }
     belt_ir
 }
 

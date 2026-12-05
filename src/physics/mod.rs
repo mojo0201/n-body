@@ -529,6 +529,15 @@ const P_KEEP_CHAIN_MULTI_GIANT: f64 = 0.25;
 /// the real early-evolution pass instead.
 pub const P_MIGRATION_HISTORY: f64 = 0.6;
 
+/// Fraction of old giant hosts whose giants get a scattering end-state after
+/// the migration-history pass: a Rayleigh kick in eccentricity and inclination
+/// (e ≤ 0.8, i ≤ 40°) that preserves the semi-major axes and every moon's
+/// relative orbit, applied only when the resulting layout is still
+/// Hill-stable and no two giant orbits cross. Scattering is what makes the
+/// observed old giant population eccentric; the pass is an end-state proxy,
+/// not an N-body integration, and draws from the same private history stream.
+pub const P_SCATTER_HISTORY: f64 = 0.25;
+
 /// Effective time (simulation units) of the history pass. The pass shrinks
 /// each giant's orbit by `T / τ_a`, clamped to 10–30 %, using the same
 /// migration-time law as the live disk; it is an orbit-averaged torque, not a
@@ -547,6 +556,14 @@ const P_HJ_COMPANION: f64 = 0.50;
 /// the P < 4 d desert left empty (Bean et al. 2021).
 const P_HOT_NEPTUNE: f64 = 0.02;
 
+/// Fraction of main-sequence hosts with an ultra-short-period planet
+/// (P = 0.2–1 d, 0.5–3 M⊕). Kepler finds ~0.5–0.7 % of FGK stars hosting one
+/// (Sanchis-Ojeda et al. 2014; Winn et al. 2018); USPs are suppressed around
+/// hot-Jupiter hosts and are not drawn in circumbinary frames. Drawn from a
+/// private stream keyed on the frame, so it adds no draw to the spawner's
+/// shared sequence.
+const P_USP: f64 = 0.007;
+
 /// Chance that a binary has a third star in a hierarchical orbit. About 70 %
 /// of these fit the stability limit, so ~10 % of Sun-like stars end up in a
 /// triple or higher multiple (Raghavan 2010, Tokovinin 2014).
@@ -562,6 +579,12 @@ const OUTER_A_MAX_AU: f64 = 3000.0;
 /// planetary system. Matches `BELT_MIN_TRACERS`, so even a star whose frame
 /// used every other body still shows a ring.
 pub const OUTER_RING_MIN: usize = 3;
+
+/// Fraction of a Kuiper-law belt mass that survives as an outer star's cold
+/// debris ring. A hierarchical companion's disc is truncated by the inner
+/// system, so it keeps only a modest share of the `belt_mass_earth_outer`
+/// value; the ring's tracers are a display sample of that measured mass.
+pub const OUTER_RING_MASS_FRAC: f64 = 0.2;
 
 pub const GIANT_FRACTION: f64 = 0.40;
 
@@ -646,6 +669,14 @@ pub const BIN_PERI_CLEAR: f64 = 2.0;
 
 /// Systems with fewer bodies than this stay single.
 pub const BIN_MIN_BODIES: usize = 6;
+
+/// Fraction of single FGK main-sequence stars with a wide brown-dwarf
+/// companion (10–300 AU, outside the 5-AU brown-dwarf desert). RV and imaging
+/// surveys find roughly 1 % of FGK stars hosting one (Grether & Lineweaver
+/// 2006; Grieves et al. 2021); M dwarfs are about five times rarer, and the
+/// channel is not drawn for primaries above 2 M☉. Drawn on a private stream
+/// keyed on the seed, so the main spawn sequence is untouched.
+const P_BD_COMPANION: f64 = 0.01;
 
 /// S-type planets stay inside this fraction of the Holman–Wiegert limit,
 /// P-type planets outside this multiple of it.

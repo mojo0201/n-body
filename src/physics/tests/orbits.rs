@@ -77,6 +77,29 @@ fn k_binary_ic_respects_stability_limits() {
         }
         stars += 1;
         let Some(bi) = info.binary else { continue };
+        // A wide brown-dwarf companion is a separate, substellar channel: it
+        // must satisfy its own box and must not count toward the *stellar*
+        // binary fraction checked below.
+        if b.kind[bi.companion] == BodyKind::BrownDwarf {
+            assert_eq!(bi.companion, 1);
+            assert!(
+                (BD_M_MIN..=BD_M_MAX).contains(&b.m[1]),
+                "seed {seed}: BD companion mass {}",
+                b.m[1]
+            );
+            assert!(
+                (10.0..=300.0 * 1.001).contains(&bi.a_au),
+                "seed {seed}: wide BD a {}",
+                bi.a_au
+            );
+            assert!(bi.ecc < 0.61, "seed {seed}: wide BD e {}", bi.ecc);
+            let peri = bi.a_au * au * (1.0 - bi.ecc);
+            assert!(
+                peri >= BIN_PERI_CLEAR * (b.r[0] + b.r[1]) * 0.999,
+                "seed {seed}: wide BD periastron"
+            );
+            continue;
+        }
         bins += 1;
 
         assert_eq!(bi.companion, 1);

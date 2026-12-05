@@ -754,6 +754,43 @@ pub(in crate::physics) fn spawn_comets(
     }
 }
 
+/// Spawn Jupiter-family comets (JFCs): the short-period, low-inclination tail
+/// of the scattered Kuiper population (Levison & Duncan 1997; Nesvorný 2018).
+///
+/// A JFC orbit is 3–6 AU with e = 0.2–0.6, so it stays near the giant planets
+/// instead of the Oort cloud the long-period comets come from. They are a
+/// separate channel from `spawn_comets`: the caller hands a **private** stream
+/// and only body budget that belts, long-period comets and background debris
+/// did not use, so no existing draw moves and no system exceeds its ceiling.
+pub(in crate::physics) fn spawn_jupiter_family_comets(
+    b: &mut Bodies,
+    centre: (f64, f64, f64, f64, f64),
+    snow_line_au: f64,
+    window: (f64, f64),
+    budget: usize,
+    rng: &mut XorShift,
+) {
+    if budget == 0 {
+        return;
+    }
+    // About one per system, capped at two: the observed JFC inventory is a
+    // handful of active nuclei per star, not a belt.
+    let n = poisson(rng, 1.0).min(2).min(budget);
+    for _ in 0..n {
+        // Log-uniform 3–6 AU: the Jupiter-to-Jupiter-Saturn region where the
+        // 3:1 and 2:1 resonances hand KBOs to the giant planets.
+        let a_au = 3.0 * 2f64.powf(rng.next_f64());
+        let e = 0.2 + 0.4 * rng.next_f64();
+        // Keep both perihelion and apohelion inside the stable window.
+        if a_au * (1.0 - e) < window.0 || a_au * (1.0 + e) > window.1 {
+            continue;
+        }
+        // A JFC nucleus: 1e-11 to 1e-9 M⊕ (roughly 1–10 km).
+        let m = sample_mass_power_law(rng, 1e-11, 1e-9, 1.8);
+        spawn_belt_body(b, centre, a_au, e, m, BodyOrigin::Comet, snow_line_au, rng);
+    }
+}
+
 /// The two scattered populations that live *between* the belts and the planets:
 /// Centaurs (escaped Kuiper-belt objects on wide, eccentric, icy orbits between
 /// Jupiter and Neptune) and near-Earth objects (rocky fragments whose perihelion

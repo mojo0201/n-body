@@ -30,6 +30,146 @@ pub(in crate::physics) fn migrate_giant_history(
     apply_giant_migration_pass(b, placed);
 }
 
+/// Run the scattering end-state after the migration pass, if the host is old
+/// enough and wins its gate. Both gates draw from the same private stream, so
+/// no main-spawn draw moves.
+pub(in crate::physics) fn scatter_giant_history(
+    b: &mut Bodies,
+    placed: &mut [(usize, f64, f64)],
+    age_gyr: f64,
+    rng: &mut XorShift,
+) {
+    if age_gyr <= EARLY_MAX_AGE_GYR || rng.next_f64() >= P_SCATTER_HISTORY {
+        return;
+    }
+    apply_giant_scatter_pass(b, placed, rng);
+}
+
+/// The unconditional scattering pass; separated from the gate so unit tests
+/// can drive it directly.
+///
+/// Each giant outside 0.1 AU gets a Rayleigh kick in eccentricity (added to
+/// its current value, capped at 0.8) and in inclination (up to 40°, on a
+/// fresh node), with the semi-major axis held. The new orbit is rebuilt about
+/// the host in the frame's reference plane — the pass runs before the frame
+/// is rotated onto its disc — and every moon is moved by its giant's Δ state,
+/// so its relative orbit is unchanged. A layout whose orbits cross, or that
+/// fails `giant_layout_is_stable`, is rolled back exactly.
+pub(in crate::physics) fn apply_giant_scatter_pass(
+    b: &mut Bodies,
+    placed: &mut [(usize, f64, f64)],
+    rng: &mut XorShift,
+) {
+    let mut giants: Vec<(usize, f64, f64)> = placed
+        .iter()
+        .filter(|&&(_, m, _)| m >= GIANT_MASS)
+        .map(|&(i, m, a)| (i, m, a))
+        .collect();
+    if giants.is_empty() {
+        return;
+    }
+    giants.sort_by(|a, b| a.2.total_cmp(&b.2));
+    b.refresh_parent_cache();
+    let mut hosts: Vec<usize> = Vec::with_capacity(giants.len());
+    for &(i, _, _) in &giants {
+        match b.parent_cache.get(i).copied().flatten() {
+            Some(h) if h < b.len() && is_host_kind(b.kind[h]) => hosts.push(h),
+            _ => return,
+        }
+    }
+    let moons: Vec<Vec<usize>> = giants
+        .iter()
+        .map(|&(g, _, _)| {
+            (0..b.len())
+                .filter(|&i| b.parent_cache.get(i).copied().flatten() == Some(g))
+                .collect()
+        })
+        .collect();
+    let au = au_in_gm();
+    let chain_a = placed
+        .iter()
+        .filter(|&&(_, m, _)| m < GIANT_MASS)
+        .map(|&(_, _, a)| a)
+        .fold(0.0f64, f64::max);
+    let floor_au = giants
+        .iter()
+        .zip(&hosts)
+        .map(|(_, &h)| 3.0 * b.r[h] / au)
+        .fold(0.05f64, f64::max)
+        .max(1.2 * chain_a);
+    let mut shift: Vec<Option<([f64; 3], [f64; 3])>> = Vec::with_capacity(giants.len());
+    let mut new_e: Vec<f64> = Vec::with_capacity(giants.len());
+    for (k, &(i, _, _)) in giants.iter().enumerate() {
+        let h = hosts[k];
+        let o = orbit_info(b, i, h);
+        let a_au = o.semi_major / au;
+        // Hot Jupiters are tidally circularised; a scattering kick there would
+        // undo the migration history's most robust result.
+        if !o.bound || !(a_au > 0.1) {
+            shift.push(None);
+            new_e.push(o.ecc);
+            continue;
+        }
+        let e = (o.ecc + sample_rayleigh(rng, 0.12)).min(0.8);
+        let inc = sample_rayleigh(rng, 10f64.to_radians()).min(40f64.to_radians());
+        let node = rng.next_f64() * std::f64::consts::TAU;
+        let omega = rng.next_f64() * std::f64::consts::TAU;
+        let mean_anom = rng.next_f64() * std::f64::consts::TAU;
+        let nu = true_anomaly(solve_kepler(mean_anom, e), e);
+        let (rx, ry, rz, rvx, rvy, rvz) =
+            kepler_state_incl(G * (b.m[h] + b.m[i]), o.semi_major, e, nu, omega, inc, node);
+        let old_p = [b.x[i], b.y[i], b.z[i]];
+        let old_v = [b.vx[i], b.vy[i], b.vz[i]];
+        let p = [b.x[h] + rx, b.y[h] + ry, b.z[h] + rz];
+        let v = [b.vx[h] + rvx, b.vy[h] + rvy, b.vz[h] + rvz];
+        (b.x[i], b.y[i], b.z[i]) = (p[0], p[1], p[2]);
+        (b._px[i], b._py[i], b._pz[i]) = (p[0], p[1], p[2]);
+        (b.vx[i], b.vy[i], b.vz[i]) = (v[0], v[1], v[2]);
+        shift.push(Some((
+            [p[0] - old_p[0], p[1] - old_p[1], p[2] - old_p[2]],
+            [v[0] - old_v[0], v[1] - old_v[1], v[2] - old_v[2]],
+        )));
+        new_e.push(e);
+    }
+    // Validate: Hill-stable spacing *and* no two giant orbits crossing.
+    let host_m = hosts.iter().map(|&h| b.m[h]).sum::<f64>() / hosts.len() as f64;
+    let layout_ok = giant_layout_is_stable(&giants, host_m, floor_au)
+        && !giants.windows(2).enumerate().any(|(k, _)| {
+            let a1 = giants[k].2;
+            let a2 = giants[k + 1].2;
+            !(a1 * (1.0 + new_e[k]) < a2 * (1.0 - new_e[k + 1]))
+        });
+    if !layout_ok {
+        for (k, &(i, _, _)) in giants.iter().enumerate() {
+            if let Some((dp, dv)) = shift[k] {
+                (b.x[i], b.y[i], b.z[i]) = (b.x[i] - dp[0], b.y[i] - dp[1], b.z[i] - dp[2]);
+                (b._px[i], b._py[i], b._pz[i]) = (b.x[i], b.y[i], b.z[i]);
+                (b.vx[i], b.vy[i], b.vz[i]) = (b.vx[i] - dv[0], b.vy[i] - dv[1], b.vz[i] - dv[2]);
+            }
+        }
+        b.parent_cache_valid = false;
+        return;
+    }
+    // Moons follow their giant rigidly; semi-major axes are unchanged, so
+    // `placed` needs no update.
+    for (k, &(_, _, _)) in giants.iter().enumerate() {
+        if let Some((dp, dv)) = shift[k] {
+            for &m in &moons[k] {
+                b.x[m] += dp[0];
+                b.y[m] += dp[1];
+                b.z[m] += dp[2];
+                b._px[m] = b.x[m];
+                b._py[m] = b.y[m];
+                b._pz[m] = b.z[m];
+                b.vx[m] += dv[0];
+                b.vy[m] += dv[1];
+                b.vz[m] += dv[2];
+            }
+        }
+    }
+    b.parent_cache_valid = false;
+}
+
 /// The unconditional pass; separated from the gate so unit tests can drive it
 /// directly.
 pub(in crate::physics) fn apply_giant_migration_pass(

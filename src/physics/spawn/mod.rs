@@ -796,6 +796,9 @@ pub(super) fn population_sigma_deg(origin: BodyOrigin, a_au: f64) -> Option<f64>
         BodyOrigin::Centaur => 11.0,
         BodyOrigin::NearEarth => 8.0,
         BodyOrigin::Comet if a_au > 200.0 => return None,
+        // Jupiter-family comets are a low-inclination population; the
+        // long-period cloud keeps the wider 12° spread.
+        BodyOrigin::Comet if a_au < 10.0 => 8.0,
         BodyOrigin::Comet => 12.0,
         _ => 5.0,
     })
@@ -1227,6 +1230,28 @@ pub(in crate::physics) fn spawn_system_opts(
             remaining -= 1;
         }
     }
+    // A wide brown-dwarf companion is a separate channel from a stellar one:
+    // the BD desert rules out close orbits, and the 1 % rate is an independent
+    // population. Drawn from a private stream keyed on the seed, so a system
+    // without the channel keeps its exact main-spawn sequence.
+    if binary.is_none() && kind == BodyKind::Star && remaining >= BIN_MIN_BODIES {
+        let m_sun = b.m[prim] / M_SUN_ME;
+        let p_bd = if m_sun < 0.5 {
+            P_BD_COMPANION * 0.2
+        } else if m_sun <= 2.0 {
+            P_BD_COMPANION
+        } else {
+            0.0
+        };
+        let mut bd_rng = XorShift::new(seed ^ 0x4244_434F_4D50);
+        let prim_age = b.age_gyr[prim];
+        if bd_rng.next_f64() < p_bd
+            && let Some(bi) = spawn_substellar_companion(b, prim, prim_age, &mut bd_rng)
+        {
+            remaining -= 1;
+            binary = Some(bi);
+        }
+    }
     // Hierarchical third (and fourth) star: planned now, so that its slot is
     // taken out of the budget and the planets stay inside its stability
     // limit; placed after the planets, around the whole inner system.
@@ -1298,7 +1323,7 @@ pub(in crate::physics) fn spawn_system_opts(
         // spawn draw moves and the ring's layout cannot shift the frame's.
         let frame_budget = outer_budget.saturating_sub(OUTER_RING_MIN);
         let mut frame_rng = XorShift::new(disc_key as u128 ^ 0x4652_414D);
-        let (used, outer_ir) = spawn_outer_star_system(
+        let (used, outer_ir, frame_hi_au) = spawn_outer_star_system(
             b,
             star,
             s,
@@ -1311,7 +1336,15 @@ pub(in crate::physics) fn spawn_system_opts(
         let ring_n = outer_budget.saturating_sub(used);
         if ring_n >= 2 {
             let mut ring_rng = XorShift::new(tilt_key(&[s.a_au, s.ecc, s.m]) as u128 ^ 0x5249_4E47);
-            spawn_outer_star_debris(b, star, disc_normal, r_hill_gm, ring_n, &mut ring_rng);
+            belt_ir_expected += spawn_outer_star_debris(
+                b,
+                star,
+                disc_normal,
+                r_hill_gm,
+                frame_hi_au,
+                ring_n,
+                &mut ring_rng,
+            );
         }
     }
 

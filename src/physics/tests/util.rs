@@ -1583,8 +1583,9 @@ fn x_surface_climate_adds_internal_heat() {
     assert!(heating_flux_s(1e-3, 1e17).is_finite());
 }
 
-/// The star-formation history must be weighted towards old field stars while
-/// keeping a young tail, and never exceed the age of the universe.
+/// The star-formation history must reproduce the broad local field: a median
+/// near 5 Gyr, a young tail below 1 Gyr, a thick-disk tail beyond 10 Gyr, and
+/// nothing older than the universe.
 #[test]
 fn x_spawned_ages_follow_the_field_distribution() {
     let mut ages: Vec<f64> = Vec::new();
@@ -1598,7 +1599,9 @@ fn x_spawned_ages_follow_the_field_distribution() {
     }
     ages.sort_by(|a, b| a.partial_cmp(b).unwrap());
     let med = ages[ages.len() / 2];
-    assert!((8.0..=12.0).contains(&med), "median age {med}");
+    let old = ages.iter().filter(|&&a| a > 10.0).count() as f64 / ages.len() as f64;
+    assert!((3.5..=6.5).contains(&med), "median age {med}");
     assert!(ages[0] < 1.0, "no young tail: min {}", ages[0]);
+    assert!((0.10..=0.25).contains(&old), "thick-disk fraction {old}");
     assert!(*ages.last().unwrap() <= AGE_UNIVERSE_GYR + 1e-9);
 }
