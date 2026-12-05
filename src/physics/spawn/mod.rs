@@ -21,7 +21,8 @@ pub use cluster::*;
 pub(super) use history::*;
 pub(super) use systems::*;
 
-/// Add a moon in a circular orbit around the planet at index `i`.
+/// Add a moon in a circular orbit around the planet at index `i`, near the
+/// planet's equatorial plane.
 pub fn spawn_moon(b: &mut Bodies, i: usize, rng: &mut XorShift) -> Option<usize> {
     if !matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet) {
         return None;
@@ -45,14 +46,9 @@ pub fn spawn_moon(b: &mut Bodies, i: usize, rng: &mut XorShift) -> Option<usize>
     let a = a_lo * (a_hi / a_lo).powf(rng.next_f64());
     let angle = rng.next_f64() * TAU;
     let m_moon = b.m[i] * 10f64.powf(-4.0 + rng.next_f64() * 2.0);
-    // Moons orbit near their planet's own orbital plane.
-    let n = orbit_normal(
-        b,
-        i,
-        [
-            b.x[host], b.y[host], b.z[host], b.vx[host], b.vy[host], b.vz[host],
-        ],
-    );
+    // Moons orbit near the planet's equatorial plane: its stored pole when it
+    // has one, otherwise the mean regular-satellite plane, then the orbit.
+    let n = satellite_plane_normal(b, i);
     let tilt = tilt_rayleigh(tilt_key(&[angle, a]), 3.0);
     let moon = push_circular_about(b, i, n, tilt, a, angle, m_moon, BodyKind::Planet);
     // The moon inherits the parent planet's class: the Moon is Rocky,
@@ -208,10 +204,11 @@ pub const RING_DEFAULT_MASS_FRAC: f64 = 1e-4;
 pub const RING_WARN_MASS_FRAC: f64 = 1e-3;
 
 /// Add a ring of up to 30 particles between 1.4 and 2.6 planet radii, with the
-/// edit panel's default mass. Logs the event, since the panel path is a user
-/// action; `add_ring_with` stays silent for the preset path.
+/// edit panel's default mass, in the planet's equatorial plane. Logs the event,
+/// since the panel path is a user action; `add_ring_with` stays silent for the
+/// preset path.
 pub fn add_ring(b: &mut Bodies, i: usize, n: usize, rng: &mut XorShift) -> Vec<usize> {
-    let out = add_ring_with(
+    let out = add_ring_with_satellite_plane(
         b,
         i,
         n,
@@ -236,6 +233,10 @@ pub fn add_ring(b: &mut Bodies, i: usize, n: usize, rng: &mut XorShift) -> Vec<u
 /// panel wants something visible. Draws come from the caller's stream; a preset
 /// passes a private one, since `place_preset_planet`'s draw order is a
 /// reproducibility contract.
+///
+/// This is the old orbital-plane entry point. New callers should use
+/// `add_ring_with_satellite_plane` so the ring follows the planet's equator;
+/// `add_ring_with_tilt` exists for a preset that explicitly overrides it.
 pub fn add_ring_with(
     b: &mut Bodies,
     i: usize,
@@ -245,13 +246,64 @@ pub fn add_ring_with(
     r_out: f64,
     rng: &mut XorShift,
 ) -> Vec<usize> {
+    add_ring_with_tilt(b, i, n, mass_frac, r_in, r_out, (0.0, 0.0), rng)
+}
+
+/// Ring on an explicit plane relative to the planet's orbital plane.
+pub(super) fn add_ring_with_tilt(
+    b: &mut Bodies,
+    i: usize,
+    n: usize,
+    mass_frac: f64,
+    r_in: f64,
+    r_out: f64,
+    tilt: (f64, f64),
+    rng: &mut XorShift,
+) -> Vec<usize> {
+    let ring_n = planet_orbital_normal(b, i);
+    add_ring_about(b, i, n, mass_frac, r_in, r_out, ring_n, tilt, rng)
+}
+
+/// Ring in the planet's equatorial plane: its stored pole, then the mean
+/// regular-satellite plane, then the orbital plane.
+pub(super) fn add_ring_with_satellite_plane(
+    b: &mut Bodies,
+    i: usize,
+    n: usize,
+    mass_frac: f64,
+    r_in: f64,
+    r_out: f64,
+    rng: &mut XorShift,
+) -> Vec<usize> {
+    let ring_n = satellite_plane_normal(b, i);
+    add_ring_about(b, i, n, mass_frac, r_in, r_out, ring_n, (0.0, 0.0), rng)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add_ring_about(
+    b: &mut Bodies,
+    i: usize,
+    n: usize,
+    mass_frac: f64,
+    r_in: f64,
+    r_out: f64,
+    ring_n: [f64; 3],
+    tilt: (f64, f64),
+    rng: &mut XorShift,
+) -> Vec<usize> {
     let mut out = Vec::new();
     if !matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet) {
         return out;
     }
     // A degenerate band or a non-positive mass is a preset typo; the caller
     // reports it, this just refuses to build nonsense.
-    if !(r_in > 0.0) || !(r_out > r_in) || !(mass_frac > 0.0) || !mass_frac.is_finite() {
+    if !(r_in > 0.0)
+        || !(r_out > r_in)
+        || !(mass_frac > 0.0)
+        || !mass_frac.is_finite()
+        || !tilt.0.is_finite()
+        || !tilt.1.is_finite()
+    {
         return out;
     }
     let n = n.clamp(1, 30).min(MAX_BODIES.saturating_sub(b.len()));
@@ -266,18 +318,11 @@ pub fn add_ring_with(
     // The `w = sqrt(r / r0)` weights are cheap to recompute; storing
     // them in a second `Vec` only bought an allocation.
     let wsum: f64 = radii.iter().map(|&r| (r / r0).sqrt()).sum();
-    // Rings lie in the planet's orbital plane.
-    let ring_n = match find_parent(b, i).or_else(|| primary_index(b)) {
-        Some(h) if h != i => {
-            orbit_normal(b, i, [b.x[h], b.y[h], b.z[h], b.vx[h], b.vy[h], b.vz[h]])
-        }
-        _ => [0.0, 0.0, 1.0],
-    };
     for &r in &radii {
         let w = (r / r0).sqrt();
         let m = m_total * w / wsum;
         let angle = rng.next_f64() * TAU;
-        let k = push_circular_about(b, i, ring_n, (0.0, 0.0), r, angle, m, BodyKind::Planet);
+        let k = push_circular_about(b, i, ring_n, tilt, r, angle, m, BodyKind::Planet);
         b.origin[k] = BodyOrigin::ImpactDebris;
         // Rings are icy — Saturn's is > 95 % water ice by mass.
         b.class[k] = BodyClass::Icy;
@@ -602,6 +647,9 @@ pub(in crate::physics) fn orient_system(temp: &mut Bodies, key: u64) {
         (temp.x[i], temp.y[i], temp.z[i]) = (p[0], p[1], p[2]);
         (temp._px[i], temp._py[i], temp._pz[i]) = (p[0], p[1], p[2]);
         (temp.vx[i], temp.vy[i], temp.vz[i]) = (v[0], v[1], v[2]);
+        if let Some(pole) = temp.pole[i] {
+            temp.pole[i] = Some(rot(pole));
+        }
     }
 }
 
@@ -630,6 +678,73 @@ pub(super) fn orbit_normal(b: &Bodies, i: usize, c: [f64; 6]) -> [f64; 3] {
     } else {
         [0.0, 0.0, 1.0]
     }
+}
+
+/// Normalise a vector, or `None` for a zero / non-finite one.
+fn unit3(v: [f64; 3]) -> Option<[f64; 3]> {
+    let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    if len.is_finite() && len > 0.0 {
+        Some([v[0] / len, v[1] / len, v[2] / len])
+    } else {
+        None
+    }
+}
+
+/// Unit normal of a planet's orbit about its host (+z when no host exists).
+pub(super) fn planet_orbital_normal(b: &Bodies, planet: usize) -> [f64; 3] {
+    match find_parent(b, planet).or_else(|| primary_index(b)) {
+        Some(h) if h != planet => orbit_normal(
+            b,
+            planet,
+            [b.x[h], b.y[h], b.z[h], b.vx[h], b.vy[h], b.vz[h]],
+        ),
+        _ => [0.0, 0.0, 1.0],
+    }
+}
+
+/// Plane that a new regular satellite or ring should follow.
+///
+/// Priority: the planet's stored spin pole; the mass-weighted mean orbit normal
+/// of its regular satellites and ring particles (which keeps a v4 save, whose
+/// bodies have no pole, visually unchanged); the planet's orbital plane.
+pub(in crate::physics) fn satellite_plane_normal(b: &Bodies, planet: usize) -> [f64; 3] {
+    if let Some(pole) = b.pole[planet]
+        && let Some(n) = unit3(pole)
+    {
+        return n;
+    }
+    let c = [
+        b.x[planet],
+        b.y[planet],
+        b.z[planet],
+        b.vx[planet],
+        b.vy[planet],
+        b.vz[planet],
+    ];
+    let mut sum = [0.0; 3];
+    let mut weight = 0.0;
+    for k in 0..b.len() {
+        if k == planet
+            || b.dead[k]
+            || b.origin[k] == BodyOrigin::IrregularMoon
+            || !matches!(b.kind[k], BodyKind::Planet | BodyKind::DwarfPlanet)
+            || find_parent(b, k) != Some(planet)
+        {
+            continue;
+        }
+        let n = orbit_normal(b, k, c);
+        let w = b.m[k].max(0.0);
+        for (s, n) in sum.iter_mut().zip(n) {
+            *s += w * n;
+        }
+        weight += w;
+    }
+    if weight > 0.0
+        && let Some(n) = unit3(sum)
+    {
+        return n;
+    }
+    planet_orbital_normal(b, planet)
 }
 
 /// Two unit vectors spanning the plane with unit normal `n`; for `n = +z`
@@ -784,6 +899,9 @@ pub(super) fn rotate_frame_to_normal(
         b.vx[i] = hvx + v[0];
         b.vy[i] = hvy + v[1];
         b.vz[i] = hvz + v[2];
+        if let Some(pole) = b.pole[i] {
+            b.pole[i] = Some(rot(pole));
+        }
     }
 }
 
@@ -898,7 +1016,53 @@ pub(super) fn spawn_planet(
         b.bulk_density[i] = draw_planet_density(rng, b.class[i], m, flux);
     }
     b.r[i] = b.radius_now(i);
+    draw_planet_pole(b, i, centre);
     i
+}
+
+/// Give a newly spawned planet a spin pole drawn from a private, id-seeded
+/// stream, so the main spawn sequence is untouched.
+///
+/// The distribution is a broad stand-in for the observed spin–orbit angles:
+/// most planets are near-aligned, a substantial tail is strongly tilted, and a
+/// small isotropic component covers retrograde poles. Rocky planets are the
+/// most ordered (the Solar System's terrestrial tilts are 0–25°), gas giants
+/// have the widest tail (Uranus is the local 98° example), and ice giants sit
+/// between them. `tilt_rayleigh` / `tilt_isotropic` fold in the global
+/// inclination scale, so a scale of 0 leaves every pole along its orbit normal.
+fn draw_planet_pole(b: &mut Bodies, i: usize, centre: (f64, f64, f64, f64, f64)) {
+    let n = orbit_normal(b, i, [centre.0, centre.1, 0.0, centre.2, centre.3, 0.0]);
+    let key = tilt_key(&[b.id[i] as f64, b.m_init[i]]);
+    let u = tilt_rng(key ^ 0x504F_4C45).next_f64();
+    let tilt = if b.m_init[i] >= 50.0 {
+        // Gas giants: a 30 % broad tail, with a small isotropic component.
+        if u < 0.55 {
+            tilt_rayleigh(key ^ 0xA1, 10.0)
+        } else if u < 0.85 {
+            tilt_rayleigh(key ^ 0xA2, 30.0)
+        } else {
+            tilt_isotropic(key ^ 0xA3)
+        }
+    } else if b.m_init[i] >= 10.0 {
+        // Ice giants / sub-Neptunes.
+        if u < 0.50 {
+            tilt_rayleigh(key ^ 0xB1, 10.0)
+        } else if u < 0.80 {
+            tilt_rayleigh(key ^ 0xB2, 25.0)
+        } else {
+            tilt_isotropic(key ^ 0xB3)
+        }
+    } else {
+        // Rocky planets.
+        if u < 0.75 {
+            tilt_rayleigh(key ^ 0xC1, 8.0)
+        } else if u < 0.95 {
+            tilt_rayleigh(key ^ 0xC2, 25.0)
+        } else {
+            tilt_isotropic(key ^ 0xC3)
+        }
+    };
+    b.pole[i] = Some(tilted_normal(n, tilt));
 }
 
 /// Approximate stellar flux in S⊕ at `a_au`, inferred from the snow-line

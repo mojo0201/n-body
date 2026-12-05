@@ -1002,6 +1002,7 @@ fn am_copy_from_matches_clone() {
         src.dtl[i] = 10.0 + f;
         src.rung[i] = (i % 7) as u8;
         src.spin[i] = 11.0 + f;
+        src.pole[i] = Some([0.6, 0.0, 0.8]);
         src.dead[i] = i % 3 == 0;
     }
     src.time = 12.5;
@@ -1027,6 +1028,7 @@ fn am_copy_from_matches_clone() {
         assert_eq!(dst.dtl[i], src.dtl[i], "dtl {i}");
         assert_eq!(dst.rung[i], src.rung[i], "rung {i}");
         assert_eq!(dst.spin[i], src.spin[i], "spin {i}");
+        assert_eq!(dst.pole[i], src.pole[i], "pole {i}");
         assert_eq!(dst.dead[i], src.dead[i], "dead {i}");
         assert_eq!(dst.m[i], src.m[i], "m {i}");
         assert_eq!(dst.r[i], src.r[i], "r {i}");

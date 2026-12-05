@@ -489,6 +489,122 @@ fn moon_schema_round_trips() {
     assert_eq!(preset.planets[0].moons[0].name, "m1");
 }
 
+/// The Solar System preset carries the measured axial tilts, and each stored
+/// pole is the stated angle away from that planet's orbital normal.
+#[test]
+fn solar_planets_have_measured_obliquities() {
+    let mut b = Bodies::with_capacity(0);
+    spawn_solar_system(&mut b);
+    for (name, expected) in [
+        ("Mercury", 0.034),
+        ("Venus", 177.4),
+        ("Earth", 23.44),
+        ("Mars", 25.19),
+        ("Jupiter", 3.13),
+        ("Saturn", 26.73),
+        ("Uranus", 97.77),
+        ("Neptune", 28.32),
+        ("Pluto", 122.53),
+        ("Chariklo", 57.8),
+    ] {
+        let i = find_named(&b, name).unwrap_or_else(|| panic!("missing {name}"));
+        let pole = b.pole[i].unwrap_or_else(|| panic!("{name} has no pole"));
+        let n = planet_orbital_normal(&b, i);
+        let dot = (pole[0] * n[0] + pole[1] * n[1] + pole[2] * n[2]).clamp(-1.0, 1.0);
+        let got = dot.acos().to_degrees();
+        assert!(
+            (got - expected).abs() < 0.1,
+            "{name}: obliquity {got:.3}°, expected {expected}°"
+        );
+    }
+}
+
+/// Rings in the Solar System preset follow their planet's equatorial plane,
+/// not the planet's orbital plane. This is the regression test for Saturn
+/// (26.7°) and Uranus (97.8°) being drawn nearly flat.
+#[test]
+fn solar_rings_follow_planet_poles() {
+    let mut b = Bodies::with_capacity(0);
+    spawn_solar_system(&mut b);
+    for name in ["Jupiter", "Saturn", "Uranus", "Neptune", "Chariklo"] {
+        let p = find_named(&b, name).unwrap_or_else(|| panic!("missing {name}"));
+        let pole = b.pole[p].unwrap_or_else(|| panic!("{name} has no pole"));
+        let c = [b.x[p], b.y[p], b.z[p], b.vx[p], b.vy[p], b.vz[p]];
+        let mut sum = [0.0; 3];
+        let mut count = 0usize;
+        for k in 0..b.len() {
+            if b.origin[k] == BodyOrigin::ImpactDebris && find_parent(&b, k) == Some(p) {
+                let n = orbit_normal(&b, k, c);
+                for (s, n) in sum.iter_mut().zip(n) {
+                    *s += n;
+                }
+                count += 1;
+            }
+        }
+        assert!(count > 0, "{name} has no ring particles");
+        let len = (sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]).sqrt();
+        assert!(len > 0.0);
+        let mean = [sum[0] / len, sum[1] / len, sum[2] / len];
+        let dot = (mean[0] * pole[0] + mean[1] * pole[1] + mean[2] * pole[2]).clamp(-1.0, 1.0);
+        assert!(
+            dot > 0.9999,
+            "{name} ring is {:.2}° from its pole",
+            dot.acos().to_degrees()
+        );
+    }
+}
+
+/// `RingPreset` accepts an explicit inclination, and that override wins over
+/// the planet's pole. This keeps the schema usable for a deliberately
+/// non-equatorial ring while the default follows the pole.
+#[test]
+fn ring_preset_can_override_the_planet_pole() {
+    let json = r#"{
+        "name": "Ring fixture",
+        "star": { "mass_earth": 332946.0, "age_gyr": 4.6, "metallicity": 0.0 },
+        "planets": [
+            { "name": "p", "a_au": 1.0, "e": 0.0, "m_earth": 1.0,
+              "obliquity_deg": 20.0,
+              "rings": { "particles": 4, "mass_frac": 1e-10, "r_in": 1.5,
+                         "r_out": 2.0, "inc_deg": 60.0, "node_deg": 0.0 } }
+        ]
+    }"#;
+    let preset: SystemPreset = serde_json::from_str(json).expect("parse");
+    let ring = preset.planets[0].rings.as_ref().expect("rings");
+    assert_eq!(ring.inc_deg, Some(60.0));
+    assert_eq!(ring.node_deg, Some(0.0));
+
+    let mut b = Bodies::with_capacity(0);
+    let warnings = spawn_from_preset(&mut b, &preset);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let p = find_named(&b, "p").expect("planet");
+    let pole = b.pole[p].expect("pole");
+    let orbit = planet_orbital_normal(&b, p);
+    let pole_dot = (pole[0] * orbit[0] + pole[1] * orbit[1] + pole[2] * orbit[2]).clamp(-1.0, 1.0);
+    assert!((pole_dot.acos().to_degrees() - 20.0).abs() < 0.1);
+
+    let c = [b.x[p], b.y[p], b.z[p], b.vx[p], b.vy[p], b.vz[p]];
+    let mut sum = [0.0; 3];
+    let mut count = 0usize;
+    for k in 0..b.len() {
+        if b.origin[k] == BodyOrigin::ImpactDebris && find_parent(&b, k) == Some(p) {
+            let n = orbit_normal(&b, k, c);
+            for (s, n) in sum.iter_mut().zip(n) {
+                *s += n;
+            }
+            count += 1;
+        }
+    }
+    assert_eq!(count, 4);
+    let len = (sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]).sqrt();
+    let mean = [sum[0] / len, sum[1] / len, sum[2] / len];
+    let dot = (mean[0] * orbit[0] + mean[1] * orbit[1] + mean[2] * orbit[2]).clamp(-1.0, 1.0);
+    assert!(
+        (dot.acos().to_degrees() - 60.0).abs() < 0.1,
+        "explicit ring tilt was not applied"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Names on bodies
 // ---------------------------------------------------------------------------
@@ -1687,6 +1803,7 @@ fn spawn_solar_systems_1_is_equivalent_to_single() {
     for i in 0..a.len() {
         assert!((a.x[i] - b.x[i]).abs() < 1e-6, "x[{i}]");
         assert!((a.y[i] - b.y[i]).abs() < 1e-6, "y[{i}]");
+        assert_eq!(a.pole[i], b.pole[i], "append_system lost pole[{i}]");
     }
 }
 

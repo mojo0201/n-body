@@ -573,7 +573,7 @@ fn j_compact_remaps_parent_cache() {
 /// Every per-body column survives `push`, `compact` and `copy_from` with the
 /// same length.
 ///
-/// `Bodies` is a struct of 32 parallel vectors, and an index into one is an
+/// `Bodies` is a struct of 33 parallel vectors, and an index into one is an
 /// index into all of them. `assert_columns_consistent` runs after each of the
 /// three in debug builds, so a column a future edit forgets to push, copy or
 /// truncate trips at the edit rather than as a wrong mass, a stale name or an
@@ -585,22 +585,26 @@ fn j_columns_stay_aligned_across_push_compact_and_copy() {
     for k in 0..6 {
         b.push(k as f64, 0.0, 0.0, 0.0, 1.0 + k as f64, BodyKind::Planet);
     }
+    b.pole[1] = Some([0.6, 0.0, 0.8]);
+    b.pole[3] = Some([0.0, 1.0, 0.0]);
     b.assert_columns_consistent();
     assert_eq!(b.len(), 6);
 
     // Drop a body from the middle and one from the end: `compact` has to
-    // truncate all 32 columns, not only the ones the step loop reads.
+    // truncate all 33 columns, not only the ones the step loop reads.
     b.dead[2] = true;
     b.dead[5] = true;
     b.compact();
     b.assert_columns_consistent();
     assert_eq!(b.len(), 4);
     assert_eq!(b.m[2], 4.0, "compaction moved the wrong body into slot 2");
+    assert_eq!(b.pole[2], Some([0.0, 1.0, 0.0]), "compact lost the pole");
 
     let mut dst = Bodies::with_capacity(1);
     dst.copy_from(&b);
     dst.assert_columns_consistent();
     assert_eq!(dst.len(), b.len());
+    assert_eq!(dst.pole, b.pole, "copy_from lost the pole column");
     assert_eq!(dst.id, b.id, "copy_from lost the id column");
 }
 
@@ -744,6 +748,7 @@ fn frame_rotation_is_rigid_and_preserves_every_orbit() {
     );
 
     // Planar frame: exactly a no-op, body for body.
+    b.pole[probe] = Some([0.0, 0.0, 1.0]);
     let snapshot: Vec<[f64; 6]> = (0..b.len())
         .map(|i| [b.x[i], b.y[i], b.z[i], b.vx[i], b.vy[i], b.vz[i]])
         .collect();
@@ -756,6 +761,7 @@ fn frame_rotation_is_rigid_and_preserves_every_orbit() {
             "body {i} moved in the flat no-op"
         );
     }
+    assert_eq!(b.pole[probe], Some([0.0, 0.0, 1.0]));
 
     let normal = {
         let v = [0.3f64, -0.4, 0.5];
@@ -781,6 +787,16 @@ fn frame_rotation_is_rigid_and_preserves_every_orbit() {
         fixed,
         "the rotation touched a body before the frame"
     );
+    // The probe's pole was local +z, so it must rotate with the frame.
+    let pole = b.pole[probe].expect("probe pole");
+    for k in 0..3 {
+        assert!(
+            (pole[k] - want[k]).abs() < 1e-12,
+            "pole[{k}] = {} (want {})",
+            pole[k],
+            want[k]
+        );
+    }
     // The frame's local +z now points along `want`.
     let d = [
         b.x[probe] - b.x[host],
@@ -3493,10 +3509,28 @@ fn spawned_regular_moons_are_hill_separated() {
                 .filter(|&i| {
                     b.kind[i] == BodyKind::Planet
                         && find_parent(&b, i) == Some(giant)
-                        && orbit_info(&b, i, giant).inc < std::f64::consts::FRAC_PI_2
+                        && b.origin[i] != BodyOrigin::IrregularMoon
                 })
                 .map(|i| {
                     let o = orbit_info(&b, i, giant);
+                    if let Some(pole) = b.pole[giant] {
+                        let c = [
+                            b.x[giant],
+                            b.y[giant],
+                            b.z[giant],
+                            b.vx[giant],
+                            b.vy[giant],
+                            b.vz[giant],
+                        ];
+                        let n = orbit_normal(&b, i, c);
+                        let dot =
+                            (pole[0] * n[0] + pole[1] * n[1] + pole[2] * n[2]).clamp(-1.0, 1.0);
+                        assert!(
+                            dot > 0.94,
+                            "seed {seed}: regular moon {i} is {:.1}° from giant {giant}'s pole",
+                            dot.acos().to_degrees()
+                        );
+                    }
                     (o.semi_major, b.m[i])
                 })
                 .collect();
@@ -3550,6 +3584,123 @@ fn m_spawn_system_zero_body_count_still_spawns_primary() {
     spawn_system(&mut b, 0, 1);
     assert_eq!(b.len(), 1);
     assert!(is_host_kind(b.kind[0]));
+}
+
+/// Spawned planets carry a spin pole, most are near their orbit normal, and the
+/// tail reaches strongly tilted and retrograde orientations. The draw is from a
+/// private stream, so this is independent of the shared spawn RNG.
+#[test]
+fn m_spawned_planets_have_a_pole_and_a_tilted_tail() {
+    let au = au_in_gm();
+    let mut b = Bodies::with_capacity(64);
+    b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let centre = (0.0, 0.0, 0.0, 0.0, M_SUN_ME);
+    let mut rng = XorShift::new(17);
+    let mut angles = Vec::new();
+    for k in 0..48 {
+        let m = match k % 3 {
+            0 => 100.0,
+            1 => 20.0,
+            _ => 1.0,
+        };
+        let i = spawn_planet(
+            &mut b,
+            centre,
+            (1.0 + 0.1 * k as f64) * au,
+            0.05,
+            m,
+            BodyKind::Planet,
+            2.7,
+            &mut rng,
+        );
+        let pole = b.pole[i].expect("a spawned planet must have a pole");
+        let n = orbit_normal(&b, i, [centre.0, centre.1, 0.0, centre.2, centre.3, 0.0]);
+        let dot = (pole[0] * n[0] + pole[1] * n[1] + pole[2] * n[2]).clamp(-1.0, 1.0);
+        angles.push(dot.acos().to_degrees());
+    }
+    assert!(angles.iter().all(|a| a.is_finite()));
+    assert!(
+        angles.iter().filter(|&&a| a < 5.0).count() >= 4,
+        "too few near-aligned poles: {angles:?}"
+    );
+    assert!(
+        angles.iter().any(|&a| a > 25.0),
+        "no strongly tilted pole: {angles:?}"
+    );
+}
+
+/// A moon and a ring added to a planet follow its stored pole, not the
+/// planet's orbital plane.
+#[test]
+fn m_spawn_moon_and_ring_follow_the_planet_pole() {
+    let au = au_in_gm();
+    let mut b = Bodies::with_capacity(32);
+    b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let p = b.push(5.0 * au, 0.0, 0.0, 10.0, 317.8, BodyKind::Planet);
+    b.class[p] = BodyClass::Icy;
+    b.bulk_density[p] = 1.0;
+    b.r[p] = b.radius_now(p);
+    b.pole[p] = Some([0.6, 0.0, 0.8]);
+
+    let mut rng = XorShift::new(3);
+    let moon = spawn_moon(&mut b, p, &mut rng).expect("moon should spawn");
+    let c = [b.x[p], b.y[p], b.z[p], b.vx[p], b.vy[p], b.vz[p]];
+    let n_moon = orbit_normal(&b, moon, c);
+    let dot_moon = (n_moon[0] * 0.6 + n_moon[2] * 0.8).clamp(-1.0, 1.0);
+    assert!(
+        dot_moon > 0.95,
+        "moon plane is {:.1}° from the pole",
+        dot_moon.acos().to_degrees()
+    );
+
+    let ring = add_ring(&mut b, p, 8, &mut rng);
+    assert_eq!(ring.len(), 8);
+    for k in ring {
+        let n = orbit_normal(&b, k, c);
+        let dot = (n[0] * 0.6 + n[2] * 0.8).clamp(-1.0, 1.0);
+        assert!(dot > 0.9999, "ring particle is not in the equatorial plane");
+    }
+}
+
+/// Without a stored pole, a planet's satellite plane comes from its regular
+/// moons; with a pole, the pole wins.
+#[test]
+fn m_satellite_plane_prefers_pole_then_existing_moons() {
+    let au = au_in_gm();
+    let mut b = Bodies::with_capacity(8);
+    b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let p = b.push(5.0 * au, 0.0, 0.0, 10.0, 317.8, BodyKind::Planet);
+    b.bulk_density[p] = 1.0;
+    b.r[p] = b.radius_now(p);
+
+    let c = [b.x[p], b.y[p], b.z[p], b.vx[p], b.vy[p], b.vz[p]];
+    let orbit = planet_orbital_normal(&b, p);
+    let before = satellite_plane_normal(&b, p);
+    let dot = (before[0] * orbit[0] + before[1] * orbit[1] + before[2] * orbit[2]).abs();
+    assert!(dot > 0.9999, "a planet with no moons must use its orbit");
+
+    let mut rng = XorShift::new(9);
+    let moon = spawn_moon(&mut b, p, &mut rng).expect("moon should spawn");
+    let moon_n = orbit_normal(&b, moon, c);
+    let from_moon = satellite_plane_normal(&b, p);
+    let dot = (from_moon[0] * moon_n[0] + from_moon[1] * moon_n[1] + from_moon[2] * moon_n[2])
+        .clamp(-1.0, 1.0);
+    assert!(dot > 0.9999, "the existing moon's plane was not used");
+
+    b.pole[p] = Some([0.0, 0.6, 0.8]);
+    let from_pole = satellite_plane_normal(&b, p);
+    assert!((from_pole[1] - 0.6).abs() < 1e-12 && (from_pole[2] - 0.8).abs() < 1e-12);
+}
+
+/// The irregular-moon tilt is 120–160° at the realistic scale and exactly
+/// coplanar when inclinations are disabled.
+#[test]
+fn m_irregular_tilt_respects_the_inclination_scale() {
+    assert_eq!(irregular_tilt(0.0, 0.37), 0.0);
+    let lo = irregular_tilt(1.0, 0.0);
+    let hi = irregular_tilt(1.0, 1.0);
+    assert!((lo - (std::f64::consts::PI - 20f64.to_radians())).abs() < 1e-12);
+    assert!((hi - (std::f64::consts::PI - 60f64.to_radians())).abs() < 1e-12);
 }
 
 // ===========================================================================

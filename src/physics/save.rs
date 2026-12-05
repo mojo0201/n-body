@@ -35,13 +35,17 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const SAVE_FORMAT: &str = "nbody-rust-save";
 /// Bump when the layout changes in a way old code cannot read.
 ///
+/// Version 5 added the per-body `pole` (equatorial spin axis). Version 4
+/// files load unchanged with `pole = None`, so their satellites and rings fall
+/// back to the mean regular-satellite plane, then the orbital plane.
+///
 /// Version 4 added the `damocloid`, `active_asteroid`, `interstellar_comet`
 /// and `irregular_moon` origins. Version 3 files load unchanged (no field was
 /// added or reordered, and they cannot contain the new strings); the bump
 /// exists so a *v3* build rejects a v4 file through the version check instead
 /// of failing on an unknown origin string. Version 3 added `centaur` and
 /// `near_earth`; version 2 files still load.
-pub const SAVE_VERSION: u32 = 4;
+pub const SAVE_VERSION: u32 = 5;
 /// Folder for save files, relative to the working directory.
 pub const SAVE_DIR: &str = "saves";
 /// End of every save file name.
@@ -130,6 +134,10 @@ pub struct BodySave {
     pub dtl: Option<f64>,
     pub bulk_density: f64,
     pub spin: f64,
+    /// Equatorial spin pole in world coordinates (version 5). Absent in older
+    /// saves and for bodies that never had one.
+    #[serde(default)]
+    pub pole: Option<[f64; 3]>,
     pub age_gyr: f64,
     pub m_init: f64,
     pub rung: u8,
@@ -348,6 +356,9 @@ fn capture_bodies(b: &Bodies) -> Result<(Vec<BodySave>, Vec<usize>), String> {
                 b.m_init[i],
             ],
         )?;
+        if let Some(pole) = b.pole[i] {
+            need_finite(&format!("body #{}", b.id[i]), &pole)?;
+        }
         remap[i] = bodies.len();
         bodies.push(capture_body(b, i));
     }
@@ -373,6 +384,7 @@ fn capture_body(b: &Bodies, i: usize) -> BodySave {
         dtl: b.dtl[i].is_finite().then_some(b.dtl[i]),
         bulk_density: b.bulk_density[i],
         spin: b.spin[i],
+        pole: b.pole[i],
         age_gyr: b.age_gyr[i],
         m_init: b.m_init[i],
         rung: b.rung[i],
@@ -557,6 +569,9 @@ fn restore_bodies(nb: &mut Bodies, s: &SimSave) -> Result<(), String> {
                 bs.m_init,
             ],
         )?;
+        if let Some(pole) = bs.pole {
+            need_finite(&what, &pole)?;
+        }
         if bs.m < 0.0 || bs.r < 0.0 {
             return Err(format!("{what} has a mass or radius that is not valid"));
         }
@@ -585,6 +600,16 @@ fn restore_body(nb: &mut Bodies, bs: &BodySave) -> Result<(), String> {
     nb.dtl[i] = bs.dtl.filter(|v| v.is_finite()).unwrap_or(f64::INFINITY);
     nb.bulk_density[i] = bs.bulk_density;
     nb.spin[i] = bs.spin;
+    nb.pole[i] = match bs.pole {
+        Some(p) => {
+            let len = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
+            if !(len > 0.0) {
+                return Err(format!("body #{} has a zero pole", bs.id));
+            }
+            Some([p[0] / len, p[1] / len, p[2] / len])
+        }
+        None => None,
+    };
     nb.age_gyr[i] = bs.age_gyr;
     nb.m_init[i] = bs.m_init;
     nb.rung[i] = bs.rung.min(MAX_RUNG);
@@ -888,6 +913,20 @@ mod tests {
             assert_eq!(a.z[i].to_bits(), c.z[i].to_bits());
             assert_eq!(a.vz[i].to_bits(), c.vz[i].to_bits());
             assert_eq!(a.m[i].to_bits(), c.m[i].to_bits());
+            match (a.pole[i], c.pole[i]) {
+                (Some(p), Some(q)) => {
+                    for k in 0..3 {
+                        assert!(
+                            (p[k] - q[k]).abs() < 1e-12,
+                            "pole[{i}][{k}] {} -> {}",
+                            p[k],
+                            q[k]
+                        );
+                    }
+                }
+                (None, None) => {}
+                (p, q) => panic!("pole[{i}] changed presence: {p:?} -> {q:?}"),
+            }
         }
         assert!(c.next_id >= a.next_id);
         assert_eq!(a.rng.s, c.rng.s);
@@ -960,6 +999,27 @@ mod tests {
         let mut c = Bodies::with_capacity(0);
         restore_save(&mut c, &file).unwrap();
         assert_eq!(c.len(), n);
+    }
+
+    /// A version 4 file has no `pole` key at all. It must load with every pole
+    /// unset, which makes satellite/ring placement fall back to the old
+    /// mean-plane/orbital-plane behaviour.
+    #[test]
+    fn version_4_files_still_load_without_poles() {
+        let mut a = Bodies::with_capacity(64);
+        spawn_solar_system(&mut a);
+        let file = capture_save(&a, test_app()).unwrap();
+        let mut v = serde_json::to_value(&file).unwrap();
+        v["version"] = serde_json::json!(4);
+        for body in v["sim"]["bodies"].as_array_mut().unwrap() {
+            body.as_object_mut().unwrap().remove("pole");
+        }
+        let old: SaveFile = serde_json::from_value(v).unwrap();
+        let n = a.len();
+        let mut c = Bodies::with_capacity(0);
+        restore_save(&mut c, &old).unwrap();
+        assert_eq!(c.len(), n);
+        assert!(c.pole.iter().all(Option::is_none));
     }
 
     #[test]

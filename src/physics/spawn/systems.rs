@@ -105,6 +105,13 @@ pub(in crate::physics) fn moon_hill_floor(
     a_prev * (1.0 + 2.0 * k) / (1.0 - 2.0 * k)
 }
 
+/// Tilt of a captured irregular moon relative to its planet's equator:
+/// 120–160° at `scale = 1`, and exactly coplanar at `scale = 0`.
+pub(in crate::physics) fn irregular_tilt(scale: f64, u: f64) -> f64 {
+    let base = std::f64::consts::PI - (20.0 + 40.0 * u.clamp(0.0, 1.0)).to_radians();
+    base * scale.clamp(0.0, 1.0)
+}
+
 /// Semi-major axis of the next giant in a stable multi-giant system.
 ///
 /// The observed 1.5–2.2 spacing is kept as the base, but the orbit may never
@@ -703,9 +710,9 @@ pub(in crate::physics) fn spawn_ms_frame(
             prev_a = a_moon;
             prev_m = m_moon;
             let angle = rng.next_f64() * std::f64::consts::TAU;
-            let c6 = [fr.centre.0, fr.centre.1, 0.0, fr.centre.2, fr.centre.3, 0.0];
-            let n_orb = orbit_normal(b, giant_idx, c6);
-            // Regular satellites of giants sit within ~1-2 degrees of the equator.
+            // Regular satellites of giants sit within ~1-2 degrees of the
+            // planet's equator, which is the stored pole for a spawned planet.
+            let n_orb = satellite_plane_normal(b, giant_idx);
             let tilt = tilt_rayleigh(tilt_key(&[angle, a_moon]), 1.5);
             let moon_idx = push_circular_about(
                 b,
@@ -728,14 +735,13 @@ pub(in crate::physics) fn spawn_ms_frame(
         if rng.next_f64() < 0.10 && moons_spawned < moon_budget_limit {
             let a_irr = (r_hill * (0.15 + 0.20 * rng.next_f64())).max(a_hi_m * 1.5);
             let angle = rng.next_f64() * std::f64::consts::TAU;
-            // Retrograde: tilt past 90°.
+            // Retrograde: tilt past 90°, about the giant's equatorial plane.
             let tilt = (
-                std::f64::consts::PI - 20f64.to_radians() - 40f64.to_radians() * rng.next_f64(),
+                irregular_tilt(inclination_scale(), rng.next_f64()),
                 rng.next_f64() * std::f64::consts::TAU,
             );
             let m_irr = m_p * 10f64.powf(-6.0 + rng.next_f64());
-            let c6 = [fr.centre.0, fr.centre.1, 0.0, fr.centre.2, fr.centre.3, 0.0];
-            let n_orb = orbit_normal(b, giant_idx, c6);
+            let n_orb = satellite_plane_normal(b, giant_idx);
             let moon_idx = push_circular_about(
                 b,
                 giant_idx,
@@ -746,6 +752,7 @@ pub(in crate::physics) fn spawn_ms_frame(
                 m_irr,
                 BodyKind::Planet,
             );
+            b.origin[moon_idx] = BodyOrigin::IrregularMoon;
             b.class[moon_idx] = b.class[giant_idx];
             b.bulk_density[moon_idx] = draw_density(rng, b.class[moon_idx]);
             b.r[moon_idx] = b.radius_now(moon_idx);
@@ -783,9 +790,9 @@ pub(in crate::physics) fn spawn_ms_frame(
         let a_moon = a_lo_m * (a_hi_m / a_lo_m).powf(mrng.next_f64());
         let angle = mrng.next_f64() * std::f64::consts::TAU;
         let m_moon = pm * 10f64.powf(-2.5 + mrng.next_f64() * 1.0);
-        let c6 = [fr.centre.0, fr.centre.1, 0.0, fr.centre.2, fr.centre.3, 0.0];
-        let n_orb = orbit_normal(b, pi, c6);
-        // Giant-impact moons start close to the planet's orbital plane (the Moon: 5 degrees).
+        // Giant-impact moons start close to the planet's equatorial plane
+        // (the Moon: 5 degrees from the ecliptic, not Earth's equator).
+        let n_orb = satellite_plane_normal(b, pi);
         let tilt = tilt_rayleigh(tilt_key(&[angle, a_moon]), 4.0);
         let moon_idx =
             push_circular_about(b, pi, n_orb, tilt, a_moon, angle, m_moon, BodyKind::Planet);

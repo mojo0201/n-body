@@ -1567,6 +1567,11 @@ pub struct Bodies {
     pub rung: Vec<u8>,
     pub dtl: Vec<f64>,
     pub spin: Vec<f64>,
+    /// Optional spin pole in world coordinates, as a unit vector. Planets draw
+    /// one at spawn; presets may declare it with `obliquity_deg`. `None` means
+    /// "not set" (stars, debris, old saves), and satellite/ring placement falls
+    /// back to the mean regular-satellite plane, then the orbital plane.
+    pub pole: Vec<Option<[f64; 3]>>,
     pub disrupting: Vec<bool>,
     pub coalesce_counter: Vec<u32>,
     pub parent_cache: Vec<Option<usize>>,
@@ -1649,6 +1654,7 @@ impl Bodies {
             rung: Vec::with_capacity(n),
             dtl: Vec::with_capacity(n),
             spin: Vec::with_capacity(n),
+            pole: Vec::with_capacity(n),
             disrupting: Vec::with_capacity(n),
             coalesce_counter: Vec::with_capacity(n),
             parent_cache: Vec::with_capacity(n),
@@ -1732,6 +1738,7 @@ impl Bodies {
         self.rung.clone_from(&src.rung);
         self.dtl.clone_from(&src.dtl);
         self.spin.clone_from(&src.spin);
+        self.pole.clone_from(&src.pole);
         self.disrupting.clone_from(&src.disrupting);
         self.coalesce_counter.clone_from(&src.coalesce_counter);
         self.flashes.clone_from(&src.flashes);
@@ -1782,7 +1789,7 @@ impl Bodies {
 
     /// Every per-body column has the same length.
     ///
-    /// The state is 32 parallel vectors indexed by body, and all but one of
+    /// The state is 33 parallel vectors indexed by body, and all but one of
     /// them have to agree on `len()`. A forgotten `push` — or a `compact` that
     /// skips a column — does not fail where it happens: it surfaces later as a
     /// wrong mass, a missing name, or an index panic deep in the force loop,
@@ -1800,7 +1807,7 @@ impl Bodies {
     /// are what `debug_assertions` gates.
     pub fn assert_columns_consistent(&self) {
         let n = self.x.len();
-        let columns: [(&str, usize); 30] = [
+        let columns: [(&str, usize); 31] = [
             ("y", self.y.len()),
             ("vx", self.vx.len()),
             ("vy", self.vy.len()),
@@ -1825,6 +1832,7 @@ impl Bodies {
             ("rung", self.rung.len()),
             ("dtl", self.dtl.len()),
             ("spin", self.spin.len()),
+            ("pole", self.pole.len()),
             ("disrupting", self.disrupting.len()),
             ("coalesce_counter", self.coalesce_counter.len()),
             ("age_gyr", self.age_gyr.len()),
@@ -1875,6 +1883,7 @@ impl Bodies {
         self.rung.push(MAX_RUNG);
         self.dtl.push(f64::INFINITY);
         self.spin.push(0.0);
+        self.pole.push(None);
         self.disrupting.push(false);
         self.coalesce_counter.push(0);
         self.parent_cache.push(None);
@@ -1989,6 +1998,7 @@ impl Bodies {
                 self.rung[write] = self.rung[read];
                 self.dtl[write] = self.dtl[read];
                 self.spin[write] = self.spin[read];
+                self.pole[write] = self.pole[read];
                 self.disrupting[write] = self.disrupting[read];
                 self.coalesce_counter[write] = self.coalesce_counter[read];
                 self.parent_cache[write] = self.parent_cache[read];
@@ -2025,6 +2035,7 @@ impl Bodies {
         self.rung.truncate(write);
         self.dtl.truncate(write);
         self.spin.truncate(write);
+        self.pole.truncate(write);
         self.disrupting.truncate(write);
         self.coalesce_counter.truncate(write);
         self.parent_cache.truncate(write);

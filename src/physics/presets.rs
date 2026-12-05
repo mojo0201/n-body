@@ -1217,6 +1217,17 @@ pub struct PlanetPreset {
     /// Longitude of the ascending node, degrees. Default 0.
     #[serde(default)]
     pub node_deg: f64,
+    /// Axial tilt to the planet's orbital plane, degrees. 0 puts the pole
+    /// along the orbit normal; values above 90 are retrograde. Absent means
+    /// no stored pole: its moons keep their own `inc_deg` and a ring follows
+    /// the regular-satellite plane, or the orbital plane when there are no
+    /// regular satellites.
+    #[serde(default)]
+    pub obliquity_deg: Option<f64>,
+    /// Azimuth of the axial tilt about the orbit normal, degrees. Default 0.
+    /// Only meaningful with `obliquity_deg`.
+    #[serde(default)]
+    pub pole_node_deg: Option<f64>,
     pub a_au: f64,
     pub e: f64,
     pub m_earth: f64,
@@ -1267,6 +1278,14 @@ pub struct RingPreset {
     /// Outer edge, in planet radii.
     #[serde(default = "default_ring_r_outer")]
     pub r_out: f64,
+    /// Explicit ring-plane inclination to the planet's orbital plane, degrees.
+    /// Absent follows the planet's stored pole (then its regular-satellite
+    /// plane, then the orbital plane). A value above 90 is retrograde.
+    #[serde(default)]
+    pub inc_deg: Option<f64>,
+    /// Node of an explicit ring tilt, degrees. Default 0.
+    #[serde(default)]
+    pub node_deg: Option<f64>,
 }
 
 fn default_ring_particles() -> usize {
@@ -1725,9 +1744,51 @@ fn place_preset_planet(
         .unwrap_or_else(|| draw_density(&mut b.rng, cls));
     b.bulk_density[idx] = rho;
     b.r[idx] = b.radius_now(idx);
+    place_preset_pole(b, p, idx, circumbinary, warnings);
 
     place_preset_moons(b, p, idx, host.index, circumbinary, warnings);
     place_preset_rings(b, p, idx, ctx.phase_seed, warnings);
+}
+
+/// Store a preset planet's spin pole, if it declares an obliquity.
+///
+/// The tilt is measured from the planet's orbital plane. For a circumbinary
+/// planet the local frame is the reference `z = 0` plane, matching the way
+/// `place_preset_moons` treats its orbit.
+fn place_preset_pole(
+    b: &mut Bodies,
+    p: &PlanetPreset,
+    idx: usize,
+    circumbinary: bool,
+    warnings: &mut Vec<String>,
+) {
+    let Some(obliquity) = p.obliquity_deg else {
+        return;
+    };
+    if !obliquity.is_finite() {
+        warnings.push(format!(
+            "preset: {} declares a non-finite obliquity; ignoring it",
+            p.name
+        ));
+        return;
+    }
+    let node = p.pole_node_deg.unwrap_or(0.0);
+    if !node.is_finite() {
+        warnings.push(format!(
+            "preset: {} declares a non-finite pole node; using 0",
+            p.name
+        ));
+    }
+    let normal = if circumbinary {
+        [0.0, 0.0, 1.0]
+    } else {
+        planet_orbital_normal(b, idx)
+    };
+    let node = if node.is_finite() { node } else { 0.0 };
+    b.pole[idx] = Some(tilted_normal(
+        normal,
+        (obliquity.to_radians(), node.to_radians()),
+    ));
 }
 
 /// Spawn the ring a preset declares, from a private stream.
@@ -1771,15 +1832,28 @@ fn place_preset_rings(
         }
     }
     let mut rng = XorShift::new(ring_seed(&p.name, phase_seed));
-    let parts = add_ring_with(
-        b,
-        idx,
-        ring.particles,
-        ring.mass_frac,
-        ring.r_in,
-        ring.r_out,
-        &mut rng,
-    );
+    let parts = if let Some(inc) = ring.inc_deg {
+        add_ring_with_tilt(
+            b,
+            idx,
+            ring.particles,
+            ring.mass_frac,
+            ring.r_in,
+            ring.r_out,
+            (inc.to_radians(), ring.node_deg.unwrap_or(0.0).to_radians()),
+            &mut rng,
+        )
+    } else {
+        add_ring_with_satellite_plane(
+            b,
+            idx,
+            ring.particles,
+            ring.mass_frac,
+            ring.r_in,
+            ring.r_out,
+            &mut rng,
+        )
+    };
     if parts.is_empty() && ring.particles > 0 && ring.mass_frac > 0.0 && ring.r_out > ring.r_in {
         warnings.push(format!("preset: {} rings were not spawned", p.name));
     }
@@ -1808,7 +1882,9 @@ fn planet_class(m_earth: f64, origin: BodyOrigin, a_au: f64, snow_line_au: f64) 
     }
 }
 
-/// Place a planet's moons in its orbital plane (plus any preset tilt).
+/// Place a planet's moons in its orbital plane (plus any preset tilt). A
+/// regular moon's preset `inc_deg` stays orbit-relative; a planet's own
+/// `obliquity_deg` is what makes its rings equatorial.
 ///
 /// Moons are placed outward-in (the presets list them by increasing `a`), and
 /// each one sees the heaviest moon already placed inside its orbit as part of
@@ -2046,6 +2122,7 @@ pub(super) fn append_system(dst: &mut Bodies, src: &Bodies, cx: f64, cy: f64) ->
         dst.age_gyr[idx] = src.age_gyr[i];
         dst.m_init[idx] = src.m_init[i];
         dst.spin[idx] = src.spin[i];
+        dst.pole[idx] = src.pole[i];
         dst.imm[idx] = src.imm[i];
         dst.rlof[idx] = src.rlof[i];
         dst.coalesce_counter[idx] = src.coalesce_counter[i];
