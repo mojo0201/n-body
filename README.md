@@ -326,13 +326,23 @@ every later draw.
   deep gaps Jupiter does.
 - The two populations *between* the belts and the planets are Centaurs (icy
   escaped KBOs, log-uniform 5–30 AU, e ≤ 0.7) and near-Earth objects (rocky,
-  0.6–1.3 AU, e ≤ 0.6 — the population Yarkovsky is measured on, and the only
-  new origin in its allow-list). The spawner fills them from whatever body
-  budget the architecture left unused and from a private stream seeded from the
-  system seed, so no existing draw moves and no system exceeds its requested
-  body count; single-star systems only, since a 5–30 AU orbit is not stable
-  beside a companion. A preset can author either with
-  `"origin": "centaur"` / `"neo"`.
+  0.6–1.3 AU, e ≤ 0.6 — the population Yarkovsky is measured on, and active
+  asteroids are the other rocky origin in its allow-list). The spawner fills
+  them from whatever body budget the architecture left unused and from a
+  private stream seeded from the system seed, so no existing draw moves and
+  no system exceeds its requested body count; single-star systems only,
+  since a 5–30 AU orbit is not stable beside a companion. A preset can author
+  either with `"origin": "centaur"` / `"neo"`.
+- Four more origins are available to presets and the spawn menu:
+  **Damocloid** (dark Halley-type asteroid), **active asteroid** (main-belt
+  body with a coma; it feeds the same tail/dust path as a comet),
+  **interstellar comet** (an icy 2I/Borisov-like visitor) and **irregular
+  moon** (a captured retrograde moon declared inside a preset planet's
+  `moons` array with `"origin": "irregular_moon"`). The panel's Spawn row
+  injects an interstellar object or a rogue planet into the live system.
+  The three new preset files are `damocloid.json`, `active_asteroid.json`
+  and `irregular_moon.json`; the canonical names are accepted by the preset
+  parser and by saves (format version 4).
 - Rings are up to 30 icy particles in the planet's orbital plane (`add_ring`:
   the panel's slider spawns 1e-4 of the planet's mass over 1.4–2.6 R_p — visible
   but ~4000× Saturn's 2.6e-8). A preset declares the measured ring instead, in
