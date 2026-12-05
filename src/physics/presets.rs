@@ -243,7 +243,10 @@ fn fit_truncated_belt(spec: &mut BeltSpec, win: &RadialWindow) {
     // semi-major axis.
     let lo = win.snow_line_au.max(win.lo_au);
     let hi = win.hi_au.min(win.snow_line_au * 40.0);
-    if !(hi > 1.2 * lo) {
+    // 1.05, not 1.2: an S-type companion zone can be only a few AU wide, and a
+    // narrow annulus is still a belt. The old 1.2 floor left exactly the
+    // smallest companion zones with no debris at all.
+    if !(hi > 1.05 * lo) {
         return;
     }
     let mass = if spec.outer_mass > 0.0 {

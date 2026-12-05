@@ -695,7 +695,7 @@ pub(in crate::physics) fn spawn_binary_planets(
             a_lo_au: inner_s,
             a_hi_au: a_hi_host,
             hj_floor_au: (2.5 * r_host_au).max(0.005),
-            occ_scale: BIN_OCC_S * (bi.a_au / 200.0).clamp(0.1, 1.0),
+            occ_scale: s_type_occurrence_scale(bi.a_au),
             m_star: b.m[host],
             age_gyr: b.age_gyr[host],
         };
@@ -723,16 +723,22 @@ pub(in crate::physics) fn spawn_binary_planets(
         let comp_share = ((remaining as f64) * b.m[other] / mt) as usize;
         let comp_budget = comp_share.min(remaining / 2);
         // Same room rule as the host's `s_ok`: a compact system needs three
-        // inner edges inside its zone. Eccentric pairs shrink both zones
-        // (`hw_critical_s` folds in `e`), which is correct — a 0.2 AU zone
-        // still holds an M dwarf's whole chain.
-        let comp_ok = a_hi_2 >= 3.0 * inner_2 && comp_budget >= BIN_MIN_BODIES;
+        // inner edges inside its zone. Eccentric pairs and inclined discs
+        // shrink both zones (`hw_critical_s` folds in `e`, the Kozai guard
+        // folds in the tilt), which is correct — a 0.2 AU zone still holds an
+        // M dwarf's whole chain.
+        //
+        // Any non-zero budget spawns a frame: 1–3 bodies cannot hold a chain,
+        // but they still support a belt or a single planet, and a companion
+        // that co-formed with the pair should not be a bare star merely
+        // because the slider is low.
+        let comp_any = a_hi_2 >= 3.0 * inner_2 && comp_budget > 0;
 
         let host_start = b.len();
         spawn_ms_frame(
             b,
             &fr,
-            remaining - if comp_ok { comp_budget } else { 0 },
+            remaining - if comp_any { comp_budget } else { 0 },
             rng,
         );
         let host_end = b.len();
@@ -742,7 +748,7 @@ pub(in crate::physics) fn spawn_binary_planets(
         // and the rotation is a rigid turn about the host.
         embed_frame_at_host(b, host, host_start, host_end);
         rotate_frame_to_normal(b, host, host_start, host_end, [0.0, 0.0, 1.0], host_tilt);
-        if comp_ok {
+        if comp_any {
             let fr2 = Frame {
                 centre: (b.x[other], b.y[other], b.vx[other], b.vy[other], b.m[other]),
                 m_class_sun: b.m[other] / M_SUN_ME,
@@ -754,8 +760,9 @@ pub(in crate::physics) fn spawn_binary_planets(
                 a_hi_au: a_hi_2,
                 hj_floor_au: (2.5 * r_other_au).max(0.005),
                 // The pair suppresses planet formation for both components
-                // equally, so the companion inherits the host's factor.
-                occ_scale: BIN_OCC_S * (bi.a_au / 200.0).clamp(0.1, 1.0),
+                // equally, so the companion uses the same separation-dependent
+                // factor as the host.
+                occ_scale: s_type_occurrence_scale(bi.a_au),
                 m_star: b.m[other],
                 age_gyr: b.age_gyr[other],
             };

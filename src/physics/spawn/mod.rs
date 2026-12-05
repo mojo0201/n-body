@@ -512,6 +512,17 @@ pub(super) fn tilt_isotropic(key: u64) -> (f64, f64) {
     (inc, r.next_f64() * TAU)
 }
 
+/// Planet-occurrence suppression for one component of an S-type pair.
+///
+/// A companion inside ~10 AU roughly halves the occurrence of hot and warm
+/// Jupiters; by ~100 AU the companion is too far to affect the disc and the
+/// rate matches that of single stars (Wang et al. 2014; the Kepler binary
+/// samples). This replaces the old `(a/200).clamp(0.1, 1.0)` ramp, which made
+/// a 20 AU companion 10× less likely to host planets than a single star.
+pub fn s_type_occurrence_scale(a_b_au: f64) -> f64 {
+    BIN_OCC_S + (1.0 - BIN_OCC_S) * ((a_b_au - 10.0) / 90.0).clamp(0.0, 1.0)
+}
+
 /// Disc tilt of one component of a binary relative to the pair's orbital plane.
 ///
 /// The law is separation-dependent (see the `DISC_*` constants): aligned for

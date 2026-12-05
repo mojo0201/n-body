@@ -146,7 +146,9 @@ every later draw.
   (200 seeds at 600 bodies, early evolution off): primaries follow a Kroupa
   (2001) IMF over [0.08, 50] M☉ with the two-piece branch weight taken from the
   integral itself (61.4 % below 0.5 M☉, median 0.33 M☉); ~25 % of systems have a
-  stellar companion, a few percent of those circumbinary (`CBP_OCC_MAX`);
+  stellar companion (planet occurrence on each component is halved inside
+  ~10 AU and returns to the single-star rate by ~100 AU), a few percent of
+  those circumbinary (`CBP_OCC_MAX`);
   ~1 % of FGK hosts get a hot Jupiter and half of those keep a distant giant
   beyond 1 AU (Knutson 2014); ~2 % of chain-free hosts get a 5–20 M⊕ Neptune at
   0.04–0.15 AU, clear of the P < 4 d desert; ~6 % of systems host a giant,

@@ -1652,7 +1652,7 @@ fn spawn_wide_binaries_populate_both_stars() {
     eprintln!(
         "wide pairs {wide}: {wide_populated} have bodies on both stars \
          ({companion_planets} companion planets, all bound and inside their zone); \
-         close pairs {}: {} populated (suppressed by `occ_scale`)",
+         close pairs {}: {} populated (mild close-pair suppression)",
         close_populated.0, close_populated.1
     );
     assert!(wide >= 20, "only {wide} wide pairs in 300 seeds");
@@ -1665,6 +1665,79 @@ fn spawn_wide_binaries_populate_both_stars() {
         wide_populated * 20 >= wide * 17,
         "second star had no bodies in {}/{wide} wide pairs",
         wide - wide_populated
+    );
+    // Close pairs keep the mild 0.5 floor, not the old 10× suppression: at
+    // least half still have bodies on the companion.
+    assert!(
+        close_populated.1 * 2 >= close_populated.0,
+        "close pairs populated only {}/{}",
+        close_populated.1,
+        close_populated.0
+    );
+}
+
+/// A companion that co-formed with the pair is not systematically starved when
+/// the body budget is small: with only three bodies reserved for each frame,
+/// both the host's and the companion's frame still produce bodies for a
+/// substantial share of pairs. (A given frame can legitimately come up empty:
+/// a 3-body budget holds no chain and a narrow S-type zone may leave no belt.)
+#[test]
+fn low_budget_companions_still_get_a_frame() {
+    let au = au_in_gm();
+    const TRIALS: usize = 20;
+    let (mut host_any, mut comp_any) = (0usize, 0usize);
+    for trial in 0..TRIALS {
+        let a_b_au = 20.0 + trial as f64;
+        let mut b = Bodies::with_capacity(16);
+        let s1 = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+        let s2 = push3(
+            &mut b,
+            [a_b_au * au, 0.0, 0.0],
+            [0.0, 0.0, 0.0],
+            M_SUN_ME,
+            BodyKind::Star,
+        );
+        b.age_gyr[s1] = 4.6;
+        b.age_gyr[s2] = 4.6;
+        b.set_mass(s1, M_SUN_ME);
+        b.set_mass(s2, M_SUN_ME);
+        let mut bi = BinaryInfo {
+            companion: s2,
+            period_days: 10_000.0,
+            a_au: a_b_au,
+            ecc: 0.0,
+            mass_ratio: 1.0,
+            arch: BinaryArch::STypePrimary,
+            a_crit_au: 0.0,
+        };
+        let mut rng = XorShift::new(11 + trial as u128 * 101);
+        spawn_binary_planets(&mut b, s1, &mut bi, 6, f64::INFINITY, &mut rng);
+        assert!(b.len() <= 2 + 6, "trial {trial}: {} bodies", b.len());
+        let populated = |star: usize| {
+            let other = if star == s1 { s2 } else { s1 };
+            (2..b.len()).any(|i| {
+                if is_host_kind(b.kind[i]) {
+                    return false;
+                }
+                match find_parent(&b, i) {
+                    Some(p) if is_host_kind(b.kind[p]) => p == star,
+                    // Parentless debris belongs to the nearer star.
+                    _ => dist3(&b, i, body_ref3(&b, star)) < dist3(&b, i, body_ref3(&b, other)),
+                }
+            })
+        };
+        let host = if bi.arch == BinaryArch::STypePrimary {
+            s1
+        } else {
+            s2
+        };
+        let comp = if host == s1 { s2 } else { s1 };
+        host_any += populated(host) as usize;
+        comp_any += populated(comp) as usize;
+    }
+    assert!(
+        host_any * 4 >= TRIALS && comp_any * 4 >= TRIALS,
+        "low-budget frames populated: host {host_any}/{TRIALS}, companion {comp_any}/{TRIALS}"
     );
 }
 
@@ -1831,6 +1904,20 @@ fn inclined_s_type_pair_survives_early_evolution() {
         return;
     }
     panic!("no young wide S-type pair in 2000 seeds - adjust the seed range");
+}
+
+/// S-type occurrence suppression is a mild, separation-dependent ramp: half
+/// the single-star rate at ≤10 AU, 75 % at 55 AU, and no suppression from
+/// 100 AU out. A failure means the old 10×-at-20-AU ramp is back.
+#[test]
+fn binary_suppression_is_mild_for_wide_pairs() {
+    assert!((s_type_occurrence_scale(0.0) - 0.5).abs() < 1e-12);
+    assert!((s_type_occurrence_scale(10.0) - 0.5).abs() < 1e-12);
+    assert!((s_type_occurrence_scale(55.0) - 0.75).abs() < 1e-12);
+    assert!((s_type_occurrence_scale(100.0) - 1.0).abs() < 1e-12);
+    assert!((s_type_occurrence_scale(300.0) - 1.0).abs() < 1e-12);
+    assert!(s_type_occurrence_scale(20.0) > 0.5);
+    assert!(s_type_occurrence_scale(20.0) < s_type_occurrence_scale(50.0));
 }
 
 /// A tertiary or quaternary star is a component of the multiple too, so it gets

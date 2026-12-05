@@ -642,9 +642,11 @@ pub const BIN_S_TYPE_ABOVE_AU: f64 = 20.0;
 /// treated as orbiting the pair as a whole.
 pub const CIRCUMBINARY_FACTOR: f64 = 3.0;
 
-/// Rough planet-occurrence suppression in binaries (S-type, P-type). Order of
-/// magnitude only.
-pub const BIN_OCC_S: f64 = 0.8;
+/// Occurrence suppression for one component of an S-type pair at zero
+/// separation (the close-pair floor). `s_type_occurrence_scale` ramps it to
+/// 1 by ~100 AU; the old `(a/200).clamp(0.1, 1.0)` suppressed a 20 AU pair by
+/// 10×, which the binary-planet surveys do not support.
+pub const BIN_OCC_S: f64 = 0.5;
 
 pub const BIN_OCC_P: f64 = 0.6;
 
