@@ -62,6 +62,59 @@ pub(in crate::physics) fn debris_belt_occurrence_fraction(m_sun: f64, age_gyr: f
     ((0.78 + young) * mass_factor).min(0.95)
 }
 
+/// Expected detection probability of a debris belt's infrared excess.
+///
+/// A survey-yield proxy, not radiative transfer. The belt's planetesimal mass
+/// is converted to dust at a fixed cascade ratio, the grains are put at the
+/// blow-out size `s = 3 L*/(16π G M* c ρ)`, and the blackbody cross-section
+/// `A = 3 M_dust/(4 ρ s)` gives `f = A/(4π a²)`. An excess is called
+/// detectable around a flux ratio `f = 5e-5` with a 0.5-dex soft edge.
+/// The constants are fitted so the *old solar-type* rate lands at the observed
+/// ~20 % IR-excess yield, while the spawner's intrinsic belt occurrence is
+/// ~78 % — the two numbers are different quantities and the census reports
+/// both.
+///
+/// `outer_mass_earth` is the belt's planetesimal mass (M⊕), `l_star_sun` /
+/// `m_star_sun` the host's luminosity and mass in solar units, and
+/// `a_belt_au` the belt's representative radius. Returns 0 for non-positive
+/// inputs.
+pub fn debris_excess_detectability(
+    outer_mass_earth: f64,
+    l_star_sun: f64,
+    m_star_sun: f64,
+    a_belt_au: f64,
+) -> f64 {
+    if !(outer_mass_earth > 0.0 && l_star_sun > 0.0 && m_star_sun > 0.0 && a_belt_au > 0.0)
+        || !outer_mass_earth.is_finite()
+    {
+        return 0.0;
+    }
+    // Dust mass as a fraction of the planetesimal mass (collision cascade).
+    const DUST_TO_PLANETESIMAL: f64 = 1e-4;
+    // Icy grain bulk density, kg/m³.
+    const GRAIN_DENSITY: f64 = 1000.0;
+    // 24-μm excess threshold and the soft edge in dex. The threshold is
+    // fitted to the observed old-star yield given the spawner's belt-mass
+    // distribution; it sits in the range WISE/Spitzer reach for old field
+    // stars.
+    const F_THRESHOLD: f64 = 5e-5;
+    const EDGE_DEX: f64 = 0.5;
+    let m_dust = outer_mass_earth * 5.9722e24 * DUST_TO_PLANETESIMAL;
+    let l_w = l_star_sun * 3.828e26;
+    let m_kg = m_star_sun * 1.989e30;
+    let s_blow = 3.0 * l_w
+        / (16.0 * std::f64::consts::PI * 6.6743e-11 * m_kg * 2.997_924_58e8 * GRAIN_DENSITY);
+    if !(s_blow.is_finite() && s_blow > 0.0) {
+        return 0.0;
+    }
+    let area = 3.0 * m_dust / (4.0 * GRAIN_DENSITY * s_blow);
+    let a_m = a_belt_au * 1.495_978_707e11;
+    let f = area / (4.0 * std::f64::consts::PI * a_m * a_m);
+    let dex = (f.max(1e-30).log10() - F_THRESHOLD.log10()) / EDGE_DEX;
+    let t = dex.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 /// Median inner (asteroid-like) belt mass in Earth masses, with a
 /// log-normal scatter. Calibrated so a solar analogue at 4.6 Gyr has
 /// ~5×10⁻⁴ M⊕ — the real asteroid belt. The `(1 + t/0.3 Gyr)⁻¹`

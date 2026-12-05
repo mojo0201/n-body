@@ -426,7 +426,8 @@ pub(in crate::physics) fn outer_star_hill(b: &Bodies, star: usize) -> f64 {
 /// minimum; the ring receives whatever this function leaves. A star whose
 /// Hill sphere leaves less than three inner edges of room gets no planets —
 /// the material there really is circumbinary/interstellar, which the ring
-/// models. Returns the number of bodies added.
+/// models. Returns the number of bodies added and the frame's belt
+/// detectability proxy.
 pub(in crate::physics) fn spawn_outer_star_system(
     b: &mut Bodies,
     star: usize,
@@ -435,9 +436,9 @@ pub(in crate::physics) fn spawn_outer_star_system(
     disc_normal: [f64; 3],
     budget: usize,
     rng: &mut XorShift,
-) -> usize {
+) -> (usize, f64) {
     if budget == 0 || b.dead[star] {
-        return 0;
+        return (0, 0.0);
     }
     let au = au_in_gm();
     let r_hill_au = r_hill_gm / au;
@@ -451,7 +452,7 @@ pub(in crate::physics) fn spawn_outer_star_system(
     let p0 = compact_period_p0(rng);
     let zone_lo = inner_edge_au(p0, b.m[star], r_star_au);
     if !(zone_hi >= 3.0 * zone_lo) {
-        return 0;
+        return (0, 0.0);
     }
     let fr = Frame {
         centre: (b.x[star], b.y[star], b.vx[star], b.vy[star], b.m[star]),
@@ -466,11 +467,11 @@ pub(in crate::physics) fn spawn_outer_star_system(
         age_gyr: b.age_gyr[star],
     };
     let start = b.len();
-    spawn_ms_frame(b, &fr, budget, rng);
+    let belt_ir = spawn_ms_frame(b, &fr, budget, rng);
     let end = b.len();
     embed_frame_at_host(b, star, start, end);
     rotate_frame_to_normal(b, star, start, end, disc_normal, (0.0, 0.0));
-    end - start
+    (end - start, belt_ir)
 }
 
 /// Radial window (AU) of an outer star's debris ring.
@@ -585,7 +586,7 @@ pub(in crate::physics) fn spawn_binary_planets(
     remaining: usize,
     a_outer_limit_au: f64,
     rng: &mut XorShift,
-) {
+) -> f64 {
     let au = au_in_gm();
     let comp = bi.companion;
     let (m1, m2) = (b.m[prim], b.m[comp]);
@@ -676,7 +677,9 @@ pub(in crate::physics) fn spawn_binary_planets(
         };
         // No circumbinary planets are known around binaries with P < ~7 d.
         if bi.period_days >= 7.0 {
-            spawn_ms_frame(b, &fr, remaining, rng);
+            spawn_ms_frame(b, &fr, remaining, rng)
+        } else {
+            0.0
         }
     } else {
         bi.arch = if host == prim {
@@ -735,7 +738,7 @@ pub(in crate::physics) fn spawn_binary_planets(
         let comp_any = a_hi_2 >= 3.0 * inner_2 && comp_budget > 0;
 
         let host_start = b.len();
-        spawn_ms_frame(
+        let mut belt_ir = spawn_ms_frame(
             b,
             &fr,
             remaining - if comp_any { comp_budget } else { 0 },
@@ -767,7 +770,7 @@ pub(in crate::physics) fn spawn_binary_planets(
                 age_gyr: b.age_gyr[other],
             };
             let other_start = b.len();
-            spawn_ms_frame(b, &fr2, comp_budget, &mut comp_rng);
+            belt_ir += spawn_ms_frame(b, &fr2, comp_budget, &mut comp_rng);
             let other_end = b.len();
             embed_frame_at_host(b, other, other_start, other_end);
             rotate_frame_to_normal(
@@ -779,5 +782,6 @@ pub(in crate::physics) fn spawn_binary_planets(
                 other_tilt,
             );
         }
+        belt_ir
     }
 }

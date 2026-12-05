@@ -103,6 +103,9 @@ struct Census {
     n_belt_chain: usize,
     n_belt_giant: usize,
     n_belt_neither: usize,
+    belt_ir_expected: f64,
+    n_single_old: usize,
+    belt_ir_old: f64,
 }
 
 impl Census {
@@ -296,6 +299,18 @@ impl Census {
             } else {
                 self.n_belt_neither += has_belt as usize;
             }
+            // Intrinsic belts vs what a 24-μm excess survey would detect.
+            // The spawner carries the belt model mass out in `SystemInfo`, so
+            // this does not depend on the body-count slider (the tracers in
+            // `Bodies` are a budget-dependent display sample).
+            self.belt_ir_expected += info.belt_ir_expected;
+            // The survey comparison is for old solar-type stars; young systems
+            // still have their bright birth disk and are reported separately.
+            let m_host = b.m[host] / M_SUN_ME;
+            if b.age_gyr[host] > EARLY_MAX_AGE_GYR && (0.5..=1.5).contains(&m_host) {
+                self.n_single_old += 1;
+                self.belt_ir_old += info.belt_ir_expected;
+            }
         }
     }
 }
@@ -399,6 +414,12 @@ fn main() {
         pct(c.n_belt_both + c.n_belt_chain, c.n_chain),
         pct(c.n_belt_both + c.n_belt_giant, c.n_giant_host),
         pct(c.n_belt_neither, neither)
+    );
+    println!(
+        "IR excess {:.0}% of old solar-type singles (proxy for a 24-μm excess survey; {:.0}% of all singles); belts intrinsic in {:.0}% of systems",
+        100.0 * c.belt_ir_old / c.n_single_old.max(1) as f64,
+        100.0 * c.belt_ir_expected / c.n_single.max(1) as f64,
+        pct(c.n_belt_systems, n)
     );
     println!(
         "planets   {:.2}/system  hosts with >=1: {:.1}%   terrestrial {:.2}  neptune {:.2}  giant {:.2}",

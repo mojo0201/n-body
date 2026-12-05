@@ -153,7 +153,10 @@ every later draw.
   beyond 1 AU (Knutson 2014); ~2 % of chain-free hosts get a 5–20 M⊕ Neptune at
   0.04–0.15 AU, clear of the P < 4 d desert; ~6 % of systems host a giant,
   boosted 10^(2[Fe/H]) for metal-rich hosts; and a planetesimal belt survives
-  around ~80 % of old stars and ~90 % of young ones. Chains space neighbours by
+  around ~80 % of old stars and ~90 % of young ones. That is the *intrinsic*
+  rate; the IR-excess proxy (`debris_excess_detectability`) yields ~23 % of
+  old solar-type systems, the observed survey rate, because most belts are
+  too faint to detect. Chains space neighbours by
   a 1.4–2.2 period ratio, floored at 8 mutual Hill radii. The channels are
   correlated where the data say they are: a cold giant host is about 1.5× as
   likely to keep an inner chain (P(chain|giant) ≈ 0.53 versus ≈ 0.40 overall),
@@ -272,6 +275,17 @@ every later draw.
   never pin, so every seed keeps its exact layout. The Solar System's own budget
   is 1400, which puts it at 1533 bodies and ~10 steps/s; the belt is shared
   300 main belt / 1020 Kuiper / 50 Trojan / 30 Hilda.
+- A belt's *physical* mass comes from the belt model
+  (`belt_mass_earth`, `belt_mass_earth_outer`); the tracers only sample it, so
+  the body-count slider changes how finely a belt is resolved, not how massive
+  it is. Detection is modelled separately in `debris_excess_detectability`:
+  the planetesimal mass is converted to a dust cross-section at the blow-out
+  size, and the resulting 24-μm flux ratio is compared with a survey
+  threshold. Most belts are intrinsic but undetectable — ~80 % of old stars
+  keep one, while the proxy yields ~23 % of old solar-type systems, matching
+  IR-excess surveys. The spawner carries the per-system probability out in
+  `SystemInfo.belt_ir_expected`, and `spawn_census` prints the intrinsic rate
+  beside the proxy yield.
 - A system carries a Poisson handful of evolved comets (mean 2.5, capped at 8)
   with semi-major axes of 20–500 AU — the ecliptic and Halley-type populations.
   The Oort cloud proper is not modelled: it lies beyond the culling radius.

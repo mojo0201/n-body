@@ -1123,6 +1123,10 @@ pub struct BinaryInfo {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SystemInfo {
     pub binary: Option<BinaryInfo>,
+    /// Expected IR-excess detection probability of the system's debris belts
+    /// (sum over every stellar component's outer belt): a survey-yield proxy,
+    /// `0` when no belt was spawned.
+    pub belt_ir_expected: f64,
 }
 
 /// Probability that a main-sequence star of mass `m_sun` (solar masses) has a
@@ -1271,10 +1275,10 @@ pub(in crate::physics) fn spawn_system_opts(
         if per >= 2 { per } else { 0 }
     };
     remaining -= outer_budget * outer_stars.len();
-    match binary.as_mut() {
+    let mut belt_ir_expected = match binary.as_mut() {
         Some(bi) => spawn_binary_planets(b, prim, bi, remaining, a_outer_limit_au, &mut rng),
         None => spawn_architecture(b, prim, remaining, &mut rng),
-    }
+    };
     let prim_age_now = b.age_gyr[prim];
     for s in &outer_stars {
         let (star, normal) = place_outer_star(b, s, prim_age_now, &mut rng);
@@ -1294,7 +1298,7 @@ pub(in crate::physics) fn spawn_system_opts(
         // spawn draw moves and the ring's layout cannot shift the frame's.
         let frame_budget = outer_budget.saturating_sub(OUTER_RING_MIN);
         let mut frame_rng = XorShift::new(disc_key as u128 ^ 0x4652_414D);
-        let used = spawn_outer_star_system(
+        let (used, outer_ir) = spawn_outer_star_system(
             b,
             star,
             s,
@@ -1303,6 +1307,7 @@ pub(in crate::physics) fn spawn_system_opts(
             frame_budget,
             &mut frame_rng,
         );
+        belt_ir_expected += outer_ir;
         let ring_n = outer_budget.saturating_sub(used);
         if ring_n >= 2 {
             let mut ring_rng = XorShift::new(tilt_key(&[s.a_au, s.ecc, s.m]) as u128 ^ 0x5249_4E47);
@@ -1354,7 +1359,10 @@ pub(in crate::physics) fn spawn_system_opts(
     dust::init_fields(b, None);
     // Names come last and draw from their own stream, so nothing else changes.
     names::name_system(b, seed);
-    SystemInfo { binary }
+    SystemInfo {
+        binary,
+        belt_ir_expected,
+    }
 }
 
 /// Spawn a rogue planet inbound from `0.9 × CULL_DIST`.

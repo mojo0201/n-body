@@ -44,6 +44,11 @@ and are never carried by `copy_from`.
 - `spawn_ms_frame` and `spawn_belt_body` take a **2D** centre `(x, y, vx, vy, m)`. A frame about a star off the reference plane (the tertiary of a hierarchy) is built there, then `embed_frame_at_host` adds the star's z and vz and `rotate_frame_to_normal` turns the whole frame onto its disc plane. Rings use the 3D helpers (`push_circular_about`, `kepler_state_incl`) directly.
 - Extra systems, rings and belts draw from a private stream keyed on the pair or the star (`XorShift::new(tilt_key(&[...]) ^ salt)`); they must never take a draw from the main spawn stream.
 
+## Belts and detectability
+
+- Belt mass is a model quantity (`spawn::belts::belt_mass_earth`, `belt_mass_earth_outer`); the tracers only sample it, so the body-count slider never changes how massive a belt is. Never feed a tracer sum back into an occurrence or detection model.
+- `debris_excess_detectability` is a survey-yield proxy: planetesimal mass -> dust cross-section at the blow-out size -> 24-micron flux ratio -> soft-threshold probability. It is not radiative transfer. `spawn_ms_frame` returns each frame's probability from the spec mass and a mass-weighted geometric mean radius, and `SystemInfo.belt_ir_expected` sums it. The intrinsic belt occurrence (~78 % at 4.6 Gyr) and the detectable yield (~23 % of old solar-type systems) are different numbers: `belt_detectability_matches_ir_excess_surveys` pins the latter, `debris_excess_proxy_is_monotone_and_finite` pins the shape.
+
 ## Migration history
 
 - Old giant hosts get `spawn::history::migrate_giant_history`: each giant's orbit shrinks by `MIGRATION_HISTORY_TIME / migration_timescale` (clamped to 10–30 %), scaling the relative state (`r → f·r`, `v → v/√f`) so eccentricity and phase are preserved. The result is kept only if `giant_layout_is_stable` holds (ascending semi-major axes, at least 5 mutual Hill radii apart, above the outer chain planet and the host floor); otherwise the state is restored. Moons follow their giant rigidly (position and velocity shifts), which preserves their relative orbits exactly. Young hosts are skipped — they get the live early-evolution pass instead.

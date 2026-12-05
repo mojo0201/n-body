@@ -1339,6 +1339,72 @@ fn spawn_compact_and_giant_coexist() {
     assert!(both > 20, "systems with a chain and a giant: {}", both);
 }
 
+/// The IR-excess proxy must reproduce the observed old solar-type yield even
+/// though the spawner's intrinsic belt occurrence is much higher: the model
+/// produces a belt around ~78 % of old stars, but only its massive tail is
+/// bright enough for a 24-μm excess survey (~20 % observed).
+#[test]
+fn belt_detectability_matches_ir_excess_surveys() {
+    const N: u128 = 2000;
+    let mut expected = 0.0;
+    let mut belt_hosts = 0usize;
+    for seed in 0..N {
+        let (b, belt_ir) = solar_mass_system_at_proxy(seed, 60, 4.6);
+        if (1..b.len()).any(|i| b.origin[i].is_belt()) {
+            belt_hosts += 1;
+        }
+        expected += belt_ir;
+    }
+    let per_system = expected / N as f64;
+    let per_belt = expected / belt_hosts.max(1) as f64;
+    let intrinsic = belt_hosts as f64 / N as f64;
+    eprintln!(
+        "IR excess: {:.0}% of old solar-type systems, {:.0}% of belt hosts ({belt_hosts}/{N} belts)",
+        100.0 * per_system,
+        100.0 * per_belt
+    );
+    assert!(
+        (0.12..=0.30).contains(&per_system),
+        "old IR-excess yield {per_system}"
+    );
+    assert!(
+        per_belt > per_system,
+        "the conditional rate must exceed the unconditional one"
+    );
+    // The intrinsic belt rate is a different quantity: ~78% at 4.6 Gyr, so
+    // most belts are too faint for the proxy's survey threshold.
+    assert!(
+        (0.60..=0.90).contains(&intrinsic),
+        "intrinsic belt occurrence {intrinsic}"
+    );
+}
+
+/// Sanity checks on the detectability proxy: monotone in belt mass, easier for
+/// a closer belt, and zero for invalid inputs.
+#[test]
+fn debris_excess_proxy_is_monotone_and_finite() {
+    let p = |m: f64| debris_excess_detectability(m, 1.0, 1.0, 30.0);
+    assert!(
+        p(0.001) < 0.05,
+        "a trace belt is not detectable: {}",
+        p(0.001)
+    );
+    assert!(p(0.03) < p(0.3), "mass must help");
+    assert!(p(3.0) > 0.9, "a massive belt is detectable: {}", p(3.0));
+    assert!(
+        debris_excess_detectability(0.1, 1.0, 1.0, 5.0)
+            > debris_excess_detectability(0.1, 1.0, 1.0, 50.0),
+        "a closer belt must be easier to detect"
+    );
+    assert_eq!(debris_excess_detectability(0.0, 1.0, 1.0, 30.0), 0.0);
+    assert_eq!(debris_excess_detectability(f64::NAN, 1.0, 1.0, 30.0), 0.0);
+    assert_eq!(debris_excess_detectability(1.0, 0.0, 1.0, 30.0), 0.0);
+    for m in [1e-6, 1e-3, 0.1, 1.0, 100.0] {
+        let v = p(m);
+        assert!(v.is_finite() && (0.0..=1.0).contains(&v), "m {m}: {v}");
+    }
+}
+
 /// The Kuiper belt with a Jupiter at 5.2 AU must carry a mass in the observed
 /// cold-classical range (median ≈ 0.03 M⊕) and the tracer population must
 /// carry a reasonable fraction of that mass. The ±5× band accommodates the

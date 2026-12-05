@@ -180,7 +180,9 @@ pub(super) fn belt_spec_for(
 ) -> BeltSpec {
     let m_sun = m_star / M_SUN_ME;
 
-    // First gate: does this star even have a detectable debris belt?
+    // First gate: does this star even have a debris belt at all? This is the
+    // *intrinsic* (formation) rate, not an IR-detection rate; `spawn_census`
+    // reports the detectable yield separately (`debris_excess_detectability`).
     // Drawn before any geometry to keep the RNG stream independent of the
     // planet-arrangement statistics below.
     let p_belt = debris_belt_occurrence_fraction(m_sun, age_gyr);

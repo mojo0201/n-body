@@ -7,13 +7,15 @@
 
 use super::*;
 
-/// Build the planetary system around one primary.
+/// Build the planetary system around one primary. Returns the expected
+/// IR-excess detection probability of its outer belt (a survey-yield proxy;
+/// `0` for a system with no outer belt).
 pub(in crate::physics) fn spawn_architecture(
     b: &mut Bodies,
     prim: usize,
     remaining: usize,
     rng: &mut XorShift,
-) {
+) -> f64 {
     match b.kind[prim] {
         BodyKind::Star | BodyKind::BrownDwarf => {
             let au = au_in_gm();
@@ -32,12 +34,13 @@ pub(in crate::physics) fn spawn_architecture(
                 m_star: b.m[prim],
                 age_gyr: b.age_gyr[prim],
             };
-            spawn_ms_frame(b, &fr, remaining, rng);
+            spawn_ms_frame(b, &fr, remaining, rng)
         }
         BodyKind::WhiteDwarf | BodyKind::NeutronStar | BodyKind::BlackHole => {
             spawn_evolved_system(b, prim, remaining, rng);
+            0.0
         }
-        _ => {}
+        _ => 0.0,
     }
 }
 
@@ -92,7 +95,7 @@ pub(in crate::physics) fn spawn_ms_frame(
     fr: &Frame,
     remaining: usize,
     rng: &mut XorShift,
-) {
+) -> f64 {
     let au = au_in_gm();
     let m_sun = fr.m_class_sun;
     let inner_au = fr.inner_au;
@@ -669,6 +672,22 @@ pub(in crate::physics) fn spawn_ms_frame(
         a_hi,
         rng,
     );
+    // Survey-yield proxy for this frame's outer belt, using the model's belt
+    // mass and a mass-weighted geometric mean radius (the tracers are a
+    // budget-dependent display sample, not the calibrated mass).
+    let belt_ir = spec.outer.as_ref().map_or(0.0, |outer| {
+        let mass_frac: f64 = outer.populations.iter().map(|p| p.mass_frac).sum();
+        if !(mass_frac > 0.0) {
+            return 0.0;
+        }
+        let a_rep = outer
+            .populations
+            .iter()
+            .map(|p| p.mass_frac * (p.a_lo_au * p.a_hi_au).sqrt())
+            .sum::<f64>()
+            / mass_frac;
+        debris_excess_detectability(spec.outer_mass, fr.lum, fr.m_star / M_SUN_ME, a_rep)
+    });
     let belt_budget = remaining.saturating_sub(base_placed + moons_spawned);
     let len_before = b.len();
     spawn_belts(b, fr.centre, &spec, snow_line_au, belt_budget, rng);
@@ -694,6 +713,7 @@ pub(in crate::physics) fn spawn_ms_frame(
         avail_after_belts.saturating_sub(comet_budget_used),
         rng,
     );
+    belt_ir
 }
 
 /// Stellar remnant (white dwarf, neutron star, or black hole): sometimes a
