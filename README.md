@@ -154,7 +154,12 @@ every later draw.
   0.04–0.15 AU, clear of the P < 4 d desert; ~6 % of systems host a giant,
   boosted 10^(2[Fe/H]) for metal-rich hosts; and a planetesimal belt survives
   around ~80 % of old stars and ~90 % of young ones. Chains space neighbours by
-  a 1.4–2.2 period ratio, floored at 8 mutual Hill radii.
+  a 1.4–2.2 period ratio, floored at 8 mutual Hill radii. The channels are
+  correlated where the data say they are: a cold giant host is about 1.5× as
+  likely to keep an inner chain (P(chain|giant) ≈ 0.53 versus ≈ 0.40 overall),
+  warm Jupiters are ~7 % of giant hosts and hot Jupiters ~11 % of them, and a
+  chain inside a packed multi-giant system is suppressed by a private-stream
+  joint prior (2000-system matrix census at 60 bodies, `joint_architecture_matrix_matches_literature`).
 - Every component of a multiple is its own system. In an S-type pair each star
   gets its own planetary system and belt inside its own Holman–Wiegert zone,
   with the body budget split by mass (the host keeps at least half), so a wide

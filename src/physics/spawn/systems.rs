@@ -166,6 +166,26 @@ pub(in crate::physics) fn spawn_ms_frame(
     }
     .min(max_planets_here.saturating_sub(n_compact));
 
+    // ---- Joint prior ----
+    // The channels above are independent Bernoulli decisions. This pass
+    // enforces the one joint cell they cannot express: a compact chain inside
+    // a packed multi-giant system. Suppress most of that overlap, on a private
+    // stream keyed on the frame so the main spawn stream is untouched.
+    if n_compact > 0 && n_giants >= 2 {
+        let key = tilt_key(&[
+            fr.centre.0,
+            fr.centre.1,
+            fr.inner_au,
+            fr.m_star,
+            b.metallicity,
+            fr.age_gyr,
+        ]);
+        let mut joint_rng = XorShift::new(key as u128 ^ 0x4A4F_494E);
+        if joint_rng.next_f64() >= P_KEEP_CHAIN_MULTI_GIANT {
+            n_giants = 1;
+        }
+    }
+
     // Hot Jupiters: ~1 % of FGK hosts, ~0.1 % of M dwarfs, and mostly lone
     // (Steffen 2012). Decided up front so the slot is removed from every later
     // budget (compact chain, giants, moons).
@@ -326,10 +346,10 @@ pub(in crate::physics) fn spawn_ms_frame(
     // ---- Warm Jupiter (~10 % of giant hosts, never with a hot Jupiter) ----
     // Real systems (WASP-107, WASP-117) put one giant at 0.1–1 AU with
     // moderate eccentricity — inside the snow line.
-    // About 10 % of giant hosts, not 10 % of all hosts.
-    // Warm Jupiters anti-correlate with close-in super-Earth chains (Kepler +
-    // RV): 10 % of giant hosts generally, 3 % when a chain is present.
-    let p_warm = if n_compact > 0 { 0.03 } else { 0.10 };
+    // About 14 % of giant hosts, 4 % when a chain is present. RV surveys put
+    // warm Jupiters at ~1 % of FGK hosts, i.e. roughly one in eight giant
+    // hosts; the chain anti-correlation (Kepler + RV) cuts that further.
+    let p_warm = if n_compact > 0 { 0.04 } else { 0.14 };
     let has_warm =
         has_giant && rng.next_f64() < p_warm && n_compact + n_giants < max_planets_here && !has_hj;
     let mut placed_w = 0usize;

@@ -514,6 +514,13 @@ const P_COMPACT_CHAIN: f64 = 0.40;
 /// field system can have.
 const P_UNSTABLE_GIANTS: f64 = 0.20;
 
+/// Probability of keeping a compact chain together with a packed multi-giant
+/// system. The channels are otherwise independent, but no observed system
+/// combines a Kepler chain with a young, unstable packed-giant configuration;
+/// the joint prior keeps only a quarter of that overlap. Drawn from a private
+/// stream keyed on the frame, so no main-spawn draw moves.
+const P_KEEP_CHAIN_MULTI_GIANT: f64 = 0.25;
+
 /// Fraction of hot-Jupiter hosts with a distant giant companion. Roughly half
 /// of hot Jupiters have a massive outer companion (Knutson et al. 2014); the
 /// companion itself may be a star or brown dwarf, and this places the

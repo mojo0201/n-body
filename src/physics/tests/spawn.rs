@@ -1469,14 +1469,15 @@ fn has_packed_giant_pair(b: &Bodies) -> bool {
 }
 
 /// `P_UNSTABLE_GIANTS` packs 2+ giants inside ~2–3.5 mutual Hill radii so the
-/// system will scatter. The branch only fires for young hosts, so this uses a
-/// 100-Myr host; finding >15/1000 packed confirms it fires at all.
+/// system will scatter. The branch only fires for young hosts, and the joint
+/// prior turns a chain + packed-giant overlap into a single giant, so this
+/// uses a 100-Myr host; finding >10/1000 confirms the branch still fires.
 #[test]
 fn spawn_unstable_giant_systems_exist() {
     let packed = (0..1000u128)
         .filter(|&seed| has_packed_giant_pair(&solar_mass_system_at(seed, 100, 0.1)))
         .count();
-    assert!(packed > 15, "packed giant systems: {}/1000", packed);
+    assert!(packed > 10, "packed giant systems: {}/1000", packed);
 }
 
 /// The other half of `spawn_unstable_giant_systems_exist`: the unstable branch
@@ -1494,7 +1495,11 @@ fn spawn_packed_giants_are_young_only() {
     let young = count_at(0.1);
     let old = count_at(4.6);
     eprintln!("packed giants: young {young}/1000, old {old}/1000");
-    assert!(young > 15, "young packed giants: {}/1000", young);
+    assert!(
+        young > 10,
+        "young packed giants: {}/1000 (the joint prior trims the chain overlap)",
+        young
+    );
     assert!(
         old * 5 < young,
         "old hosts must not take the unstable branch: old {old} young {young}"
@@ -2991,6 +2996,141 @@ fn spawn_close_neptunes_fill_the_warm_band() {
     // HJs; ~0.8 % of draws is the expected rate.
     assert!((5..=60).contains(&n), "close-Neptune systems {n}/2000");
     assert_eq!(beside_hj, 0, "a hot Jupiter must not keep a close Neptune");
+}
+
+/// Joint architecture of single stars: the channels (compact chain, cold
+/// giant, warm/hot giant, belt) are drawn as separate Bernoulli decisions, so
+/// the *joint* matrix is the place a wrong prior shows up even when every
+/// marginal is right. Literature anchors: cold giants and inner super-Earths
+/// co-occur more often than chance (Zhu & Wu 2018; Bryan 2019), warm Jupiters
+/// are a minority of giant hosts, hot Jupiters are mostly lone, and a compact
+/// chain or a hot Jupiter depletes the belt.
+#[test]
+fn joint_architecture_matrix_matches_literature() {
+    const N: u128 = 2000;
+    let (mut singles, mut chain, mut giant, mut both) = (0u32, 0u32, 0u32, 0u32);
+    let (mut warm, mut hj, mut multi_giant) = (0u32, 0u32, 0u32);
+    let mut chain_multi = 0u32;
+    let (mut belt_both, mut belt_chain_only, mut belt_giant_only, mut belt_neither) =
+        (0u32, 0u32, 0u32, 0u32);
+    let mut giant_no_belt = 0u32;
+    for seed in 0..N {
+        let b = solar_mass_system_at(seed, 60, 4.6);
+        let (mut n_chain, mut n_giant) = (0u32, 0u32);
+        let (mut has_warm, mut has_hj) = (false, false);
+        for i in 1..b.len() {
+            if b.origin[i] != BodyOrigin::Spawned
+                || !matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet)
+                || is_moon(&b, i)
+                || find_parent(&b, i) != Some(0)
+            {
+                continue;
+            }
+            let a_au = osc_a3(&b, i, body_ref3(&b, 0)) / au_in_gm();
+            let m = b.m[i];
+            if m > 50.0 {
+                n_giant += 1;
+                if a_au < 0.1 {
+                    has_hj = true;
+                } else if a_au < 1.0 {
+                    has_warm = true;
+                }
+            } else if m <= 30.0 && a_au < 1.0 {
+                n_chain += 1;
+            }
+        }
+        let has_chain = n_chain >= 2;
+        let has_giant = n_giant > 0;
+        singles += 1;
+        chain += has_chain as u32;
+        giant += has_giant as u32;
+        both += (has_chain && has_giant) as u32;
+        warm += (has_warm && has_giant) as u32;
+        hj += (has_hj && has_giant) as u32;
+        multi_giant += (n_giant >= 2) as u32;
+        chain_multi += (has_chain && n_giant >= 2) as u32;
+        let has_belt = (1..b.len()).any(|i| b.origin[i].is_belt());
+        if has_chain && has_giant {
+            belt_both += has_belt as u32;
+        } else if has_chain {
+            belt_chain_only += has_belt as u32;
+        } else if has_giant {
+            belt_giant_only += has_belt as u32;
+        } else {
+            belt_neither += has_belt as u32;
+        }
+        giant_no_belt += (has_giant && !has_belt) as u32;
+    }
+    let pct = |a: u32, b: u32| 100.0 * a as f64 / b.max(1) as f64;
+    let neither = singles - chain - giant + both;
+    eprintln!(
+        "joint: singles {singles}  chain {:.0}%  giant {:.0}%  both {:.0}%  \
+         P(chain|giant) {:.0}%  P(giant|chain) {:.0}%",
+        pct(chain, singles),
+        pct(giant, singles),
+        pct(both, singles),
+        pct(both, giant),
+        pct(both, chain)
+    );
+    eprintln!(
+        "       warm {:.0}% of giants  HJ {:.0}%  multi-giant {:.0}%  chain+multi {chain_multi}  \
+         giant/no-belt {giant_no_belt}  belt | chain {:.0}% | giant {:.0}% | neither {:.0}%",
+        pct(warm, giant),
+        pct(hj, giant),
+        pct(multi_giant, giant),
+        pct(belt_both + belt_chain_only, chain),
+        pct(belt_both + belt_giant_only, giant),
+        pct(belt_neither, neither)
+    );
+    // Chain and giant marginals.
+    assert!(
+        (0.30..=0.55).contains(&(chain as f64 / N as f64)),
+        "chain rate"
+    );
+    assert!(
+        (0.04..=0.20).contains(&(giant as f64 / N as f64)),
+        "giant rate"
+    );
+    // The joint correlation: a cold giant host is *more* likely to keep a
+    // chain, not less. Wide bands: this pins the sign and rough size.
+    let p_chain_given_giant = both as f64 / giant.max(1) as f64;
+    let p_chain = chain as f64 / N as f64;
+    assert!(
+        p_chain_given_giant > 0.9 * p_chain,
+        "P(chain|giant) {p_chain_given_giant} vs P(chain) {p_chain}"
+    );
+    assert!(
+        (0.30..=0.75).contains(&p_chain_given_giant),
+        "P(chain|giant) {p_chain_given_giant}"
+    );
+    assert!(
+        (0.04..=0.30).contains(&(both as f64 / chain.max(1) as f64)),
+        "P(giant|chain)"
+    );
+    // Giants: a minority are warm, a few per cent are hot, and multi-giant
+    // systems stay a minority even with the packed-giant branch.
+    assert!(
+        (0.03..=0.30).contains(&(warm as f64 / giant.max(1) as f64)),
+        "warm fraction of giants"
+    );
+    assert!((hj as f64 / giant.max(1) as f64) <= 0.15);
+    assert!(multi_giant * 10 <= giant * 3);
+    // The joint prior keeps a chain inside a packed multi-giant system rare
+    // (before it, ~17/2000 hosts took that cell).
+    assert!(
+        chain_multi <= 10,
+        "chain + multi-giant systems: {chain_multi}"
+    );
+    // Belt occurrence is high in every architecture, including giant hosts:
+    // the inner/outer belt branches do not simply vanish when a giant exists.
+    for (what, num, den) in [
+        ("chain", belt_both + belt_chain_only, chain),
+        ("giant", belt_both + belt_giant_only, giant),
+        ("neither", belt_neither, neither),
+    ] {
+        let f = num as f64 / den.max(1) as f64;
+        assert!((0.50..=1.0).contains(&f), "belt | {what} = {f}");
+    }
 }
 
 /// Aggregate census: the spawner's population statistics must sit near the

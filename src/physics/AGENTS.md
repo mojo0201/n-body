@@ -28,6 +28,7 @@ and are never carried by `copy_from`.
 
 - Spawning is seeded; adding a random draw to an existing path changes every system generated after it.
 - New features use a private RNG derived from the object (e.g. a hash of the body id), not the main stream. A draw that is no longer needed is still consumed to preserve numbering (`spawn_trojan` throws away its node longitude but keeps taking it).
+- Joint architecture is calibrated where the channels meet: `spawn_ms_frame` draws the chain and giant channels independently, then a private-stream prior (`P_KEEP_CHAIN_MULTI_GIANT`) suppresses the chain-inside-packed-multi-giant overlap. `joint_architecture_matrix_matches_literature` pins the matrix; retune constants there rather than adding draws to the main stream.
 - Parallel force sums reproduce the serial result: split the j-loop at fixed `DIRECT_CHUNK` boundaries and fold partials in emission order — never `rayon::reduce`. The same rule applies to `potential_energy` and `account_gw_loss`.
 - `pn_pair` and `account_gw_loss` must stay in sync: the same pair set and the same `PN_COUPLING_MIN` distance cutoff. Update both together.
 

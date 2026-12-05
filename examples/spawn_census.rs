@@ -91,6 +91,18 @@ struct Census {
     n_multi_populated: usize,
     n_outer: usize,
     n_outer_planet: usize,
+    n_single: usize,
+    n_chain: usize,
+    n_giant_host: usize,
+    n_chain_giant: usize,
+    n_multi_giant: usize,
+    n_chain_multi: usize,
+    n_warm: usize,
+    n_joint_hj: usize,
+    n_belt_both: usize,
+    n_belt_chain: usize,
+    n_belt_giant: usize,
+    n_belt_neither: usize,
 }
 
 impl Census {
@@ -234,6 +246,57 @@ impl Census {
             });
             self.n_outer_planet += has as usize;
         }
+        // Joint architecture of single-star systems. The channels are drawn
+        // independently, so this matrix is where a wrong joint prior shows.
+        if hosts.len() == 1 {
+            let host = hosts[0];
+            let (mut n_chain, mut n_giant) = (0usize, 0usize);
+            let (mut warm, mut hj) = (false, false);
+            for i in 1..b.len() {
+                if b.origin[i] != BodyOrigin::Spawned
+                    || !matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet)
+                {
+                    continue;
+                }
+                if find_parent(b, i) != Some(host) {
+                    continue;
+                }
+                let Some((a_au, _)) = elements(b, i) else {
+                    continue;
+                };
+                let m = b.m[i];
+                if m > 50.0 {
+                    n_giant += 1;
+                    if a_au < 0.1 {
+                        hj = true;
+                    } else if a_au < 1.0 {
+                        warm = true;
+                    }
+                } else if m <= 30.0 && a_au < 1.0 {
+                    n_chain += 1;
+                }
+            }
+            let has_chain = n_chain >= 2;
+            let has_giant = n_giant > 0;
+            self.n_single += 1;
+            self.n_chain += has_chain as usize;
+            self.n_giant_host += has_giant as usize;
+            self.n_chain_giant += (has_chain && has_giant) as usize;
+            self.n_multi_giant += (n_giant >= 2) as usize;
+            self.n_chain_multi += (has_chain && n_giant >= 2) as usize;
+            self.n_warm += (warm && has_giant) as usize;
+            self.n_joint_hj += (hj && has_giant) as usize;
+            let has_belt = (1..b.len()).any(|i| b.origin[i].is_belt());
+            if has_chain && has_giant {
+                self.n_belt_both += has_belt as usize;
+            } else if has_chain {
+                self.n_belt_chain += has_belt as usize;
+            } else if has_giant {
+                self.n_belt_giant += has_belt as usize;
+            } else {
+                self.n_belt_neither += has_belt as usize;
+            }
+        }
     }
 }
 
@@ -312,6 +375,30 @@ fn main() {
         pct(c.n_outer_planet, c.n_outer),
         c.n_outer_planet,
         c.n_outer
+    );
+    let neither = c
+        .n_single
+        .saturating_sub(c.n_chain + c.n_giant_host)
+        .saturating_add(c.n_chain_giant);
+    println!(
+        "joint     singles {}: chain {:.0}%  giant {:.0}%  both {:.0}%  P(chain|giant) {:.0}%  P(giant|chain) {:.0}%",
+        c.n_single,
+        pct(c.n_chain, c.n_single),
+        pct(c.n_giant_host, c.n_single),
+        pct(c.n_chain_giant, c.n_single),
+        pct(c.n_chain_giant, c.n_giant_host),
+        pct(c.n_chain_giant, c.n_chain)
+    );
+    println!(
+        "          warm {:.0}% of giants  HJ {:.0}%  multi-giant {:.0}% (chain+multi {})  \
+         belt | chain {:.0}% | giant {:.0}% | neither {:.0}%",
+        pct(c.n_warm, c.n_giant_host),
+        pct(c.n_joint_hj, c.n_giant_host),
+        pct(c.n_multi_giant, c.n_giant_host),
+        c.n_chain_multi,
+        pct(c.n_belt_both + c.n_belt_chain, c.n_chain),
+        pct(c.n_belt_both + c.n_belt_giant, c.n_giant_host),
+        pct(c.n_belt_neither, neither)
     );
     println!(
         "planets   {:.2}/system  hosts with >=1: {:.1}%   terrestrial {:.2}  neptune {:.2}  giant {:.2}",
