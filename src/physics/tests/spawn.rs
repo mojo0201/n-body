@@ -2858,7 +2858,13 @@ fn spawn_interstellar_object_is_inbound_and_logged() {
     let mut b = Bodies::with_capacity(2);
     b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
     let n = spawn_interstellar_object(&mut b).expect("ISO should spawn");
-    assert_eq!(b.origin[n], BodyOrigin::Interstellar);
+    assert!(matches!(
+        b.origin[n],
+        BodyOrigin::Interstellar | BodyOrigin::InterstellarComet
+    ));
+    if b.origin[n] == BodyOrigin::InterstellarComet {
+        assert_eq!(b.class[n], BodyClass::Icy, "only an icy ISO can be active");
+    }
     // Full 3D geometry: the arrival direction is isotropic, so the start
     // radius and the inbound test must include z.
     let (dx, dy, dz) = (b.x[n] - b.x[0], b.y[n] - b.y[0], b.z[n] - b.z[0]);

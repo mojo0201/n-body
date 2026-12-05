@@ -877,6 +877,8 @@ pub(super) fn combine_origin(keep: BodyOrigin, kill: BodyOrigin) -> BodyOrigin {
         || (keep.is_comet() && kill.is_comet())
         || (keep == BodyOrigin::Centaur && kill == BodyOrigin::Centaur)
         || (keep == BodyOrigin::NearEarth && kill == BodyOrigin::NearEarth)
+        || (keep == BodyOrigin::Damocloid && kill == BodyOrigin::Damocloid)
+        || (keep == BodyOrigin::IrregularMoon && kill == BodyOrigin::IrregularMoon)
     {
         keep
     } else {

@@ -649,12 +649,14 @@ pub fn body_color(b: &Bodies, i: usize) -> [f32; 3] {
         BodyKind::NeutronStar => [1.0, 0.95, 0.85],
         BodyKind::BlackHole => [1.0, 0.35, 0.35],
         BodyKind::Planet | BodyKind::DwarfPlanet => {
-            // Comets get their own colour regardless of the class
-            // machinery below. Active (close to the host) is pale
-            // cyan-white, matching C2 / dust emission. Dormant (far
-            // out) fades to a dull blue-gray, matching the tarlike
-            // surface of a real comet nucleus.
-            if b.origin[i] == BodyOrigin::Comet {
+            // Interstellar comets get a cyan-white coma, distinct from both the
+            // dormant violet ISO and a solar-system comet's warmer nucleus.
+            if b.origin[i] == BodyOrigin::InterstellarComet {
+                return [0.72, 0.88, 1.00];
+            }
+            // Comets and active asteroids share the activity-driven ramp:
+            // dark, tar-like far out, bright when the coma is on.
+            if b.origin[i].has_coma() {
                 // Smooth blend: dark, tar-like nucleus far out, bright
                 // point (coma core) when active. The square root of the
                 // production rate, because the visible brightness of a coma
@@ -678,6 +680,11 @@ pub fn body_color(b: &Bodies, i: usize) -> [f32; 3] {
             // identifiable at a glance.
             if b.origin[i] == BodyOrigin::RoguePlanet {
                 return [0.90, 0.42, 0.25];
+            }
+            // Damocloids are extinct comet nuclei: darker and browner than a
+            // main-belt asteroid, but not the active cyan of a comet.
+            if b.origin[i] == BodyOrigin::Damocloid {
+                return [0.42, 0.36, 0.30];
             }
             // Spawned planets are coloured from their equilibrium temperature
             // (gas giants by Sudarsky class, rocky worlds from lava to ice).
@@ -840,11 +847,22 @@ pub fn build_comet_tails(b: &Bodies, view: &View3) -> Vec<CometVertex> {
     let z = view.zoom.max(1e-6);
     let vd = view.view_dir();
     for i in 0..b.len() {
-        if b.dead[i] || b.origin[i] != BodyOrigin::Comet {
+        if b.dead[i] || !b.origin[i].has_coma() {
             continue;
         }
-        let Some(h) = b.parent_cache.get(i).copied().flatten() else {
-            continue;
+        // A bound comet/active asteroid has a parent from the cache. An
+        // interstellar comet is unbound and has no parent by design, so its
+        // tail is referenced to the primary star; otherwise 2I/Borisov would
+        // never show a coma as it crossed the inner system.
+        let h = match b.parent_cache.get(i).copied().flatten() {
+            Some(h) => h,
+            None if b.origin[i] == BodyOrigin::InterstellarComet => {
+                let Some(p) = physics::primary_index(b) else {
+                    continue;
+                };
+                p
+            }
+            None => continue,
         };
         if h >= b.len() || !physics::is_host_kind(b.kind[h]) {
             continue;
@@ -941,7 +959,7 @@ impl BodyInstance {
             };
         }
         let zf = zoom.max(1e-6);
-        let rubble = origin != BodyOrigin::Spawned;
+        let rubble = origin != BodyOrigin::Spawned && origin != BodyOrigin::IrregularMoon;
         let min_px: f64 = match kind {
             BodyKind::Star => 3.0,
             BodyKind::BrownDwarf => 2.5,
@@ -949,7 +967,7 @@ impl BodyInstance {
             BodyKind::NeutronStar => 1.5,
             BodyKind::BlackHole => 4.0,
             BodyKind::Planet => {
-                if origin == BodyOrigin::Comet {
+                if origin.has_coma() {
                     // A real nucleus is < 10 km across — sub-pixel at any
                     // zoom that also shows the tail. Keep it at 0.7 px so
                     // it reads as a bright point source, not an asteroid.
@@ -1986,7 +2004,7 @@ impl Renderer {
             // once its tail is too short to draw (see `build_comet_tails`).
             // It is far larger than the (sub-pixel) nucleus and brightens with
             // the production rate.
-            if b.origin[i] == BodyOrigin::Comet
+            if b.origin[i].has_coma()
                 && matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet)
             {
                 let act = comet_activity(b, i);

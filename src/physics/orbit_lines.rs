@@ -300,7 +300,7 @@ fn compute_orbit_segments_inner(
         if i == si {
             continue;
         }
-        if b.origin[i] == BodyOrigin::Comet {
+        if b.origin[i].has_coma() {
             continue;
         }
         if b.origin[i].is_small_body() {
@@ -331,8 +331,9 @@ fn compute_orbit_segments_inner(
             continue;
         }
 
-        // Comets draw only with their own toggle, and are never decimated.
-        let is_comet = b.origin[i] == BodyOrigin::Comet;
+        // Comet-like bodies draw only with their own toggle, and are never
+        // decimated.
+        let is_comet = b.origin[i].has_coma();
         if is_comet && !show_comets {
             continue;
         }

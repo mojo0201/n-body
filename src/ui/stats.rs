@@ -125,7 +125,7 @@ pub(super) fn count_small_body(b: &Bodies, i: usize, s: &mut StatsSnapshot) {
     let o = b.origin[i];
     if o == BodyOrigin::Comet {
         s.comets += 1;
-    } else if o == BodyOrigin::Interstellar {
+    } else if matches!(o, BodyOrigin::Interstellar | BodyOrigin::InterstellarComet) {
         s.interstellar += 1;
     } else if o == BodyOrigin::RoguePlanet {
         s.rogues += 1;
@@ -141,17 +141,22 @@ pub(super) fn count_small_body(b: &Bodies, i: usize, s: &mut StatsSnapshot) {
     }
 }
 
-/// Moons: spawned planets whose parent is a spawned planet. Each moon is
-/// taken out of the bucket it was counted in.
+/// Moons: planets whose parent is another planet. Each moon is taken out of
+/// the bucket it was counted in. An irregular moon is a moon by origin even
+/// though its `BodyOrigin` is not `Spawned`.
 pub(super) fn count_moons(b: &Bodies, s: &mut StatsSnapshot) {
-    let is_spawned_planet = |i: usize| {
+    let is_planet = |i: usize| {
+        matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet)
+            && matches!(b.origin[i], BodyOrigin::Spawned | BodyOrigin::IrregularMoon)
+    };
+    let is_parent_planet = |i: usize| {
         matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet)
             && b.origin[i] == BodyOrigin::Spawned
     };
     let (mut moons_planet, mut moons_dwarf) = (0, 0);
-    for i in (0..b.len()).filter(|&i| is_spawned_planet(i)) {
+    for i in (0..b.len()).filter(|&i| is_planet(i)) {
         if let Some(p) = parent_of(b, i)
-            && is_spawned_planet(p)
+            && is_parent_planet(p)
         {
             match b.kind[i] {
                 BodyKind::Planet => moons_planet += 1,
@@ -179,7 +184,7 @@ pub(super) fn add_mass_and_motion(b: &Bodies, s: &mut StatsSnapshot) {
         match b.kind[i] {
             BodyKind::Planet | BodyKind::DwarfPlanet => {
                 let o = b.origin[i];
-                if o.is_small_body() || o.is_comet() {
+                if o.is_small_body() || o.has_coma() {
                     s.mass_debris += m;
                 } else {
                     s.mass_planets += m;
@@ -251,4 +256,27 @@ pub(super) fn count_habitable(b: &Bodies) -> usize {
             (ho..=hi).contains(&f)
         })
         .count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An irregular moon is counted as a moon, not as a planet: its origin is
+    /// not `Spawned`, but the hierarchy still comes from its parent.
+    #[test]
+    fn irregular_moon_is_counted_as_a_moon() {
+        let mut b = Bodies::with_capacity(3);
+        b.push(0.0, 0.0, 0.0, 0.0, ph::M_SUN_ME, BodyKind::Star);
+        b.push(1.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+        b.push(1.002, 0.0, 0.0, 0.0, 0.01, BodyKind::Planet);
+        b.origin[1] = BodyOrigin::Spawned;
+        b.origin[2] = BodyOrigin::IrregularMoon;
+        b.parent_cache = vec![None, Some(0), Some(1)];
+        b.parent_cache_valid = true;
+
+        let s = compute_stats(&b);
+        assert_eq!(s.moons, Some(1));
+        assert_eq!(s.planets, 1);
+    }
 }

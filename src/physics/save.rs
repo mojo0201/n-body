@@ -35,11 +35,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const SAVE_FORMAT: &str = "nbody-rust-save";
 /// Bump when the layout changes in a way old code cannot read.
 ///
-/// Version 3 added the `centaur` and `near_earth` origins. Version 2 files load
-/// unchanged (no field was added or reordered, and they cannot contain the new
-/// strings); the bump exists so a *v2* build rejects a v3 file through the
-/// version check instead of failing on an unknown origin string.
-pub const SAVE_VERSION: u32 = 3;
+/// Version 4 added the `damocloid`, `active_asteroid`, `interstellar_comet`
+/// and `irregular_moon` origins. Version 3 files load unchanged (no field was
+/// added or reordered, and they cannot contain the new strings); the bump
+/// exists so a *v3* build rejects a v4 file through the version check instead
+/// of failing on an unknown origin string. Version 3 added `centaur` and
+/// `near_earth`; version 2 files still load.
+pub const SAVE_VERSION: u32 = 4;
 /// Folder for save files, relative to the working directory.
 pub const SAVE_DIR: &str = "saves";
 /// End of every save file name.
@@ -228,24 +230,16 @@ name_table!(kind_to_str, kind_from_str, BodyKind, {
     BodyKind::DwarfPlanet => "dwarf_planet",
 });
 
-name_table!(origin_to_str, origin_from_str, BodyOrigin, {
-    BodyOrigin::Spawned => "spawned",
-    BodyOrigin::AsteroidBelt => "asteroid_belt",
-    BodyOrigin::KuiperCold => "kuiper_cold",
-    BodyOrigin::KuiperHot => "kuiper_hot",
-    BodyOrigin::KuiperResonant => "kuiper_resonant",
-    BodyOrigin::KuiperScattered => "kuiper_scattered",
-    BodyOrigin::Trojan => "trojan",
-    BodyOrigin::Hilda => "hilda",
-    BodyOrigin::ImpactDebris => "impact_debris",
-    BodyOrigin::TidalDebris => "tidal_debris",
-    BodyOrigin::BackgroundDebris => "background_debris",
-    BodyOrigin::Comet => "comet",
-    BodyOrigin::Interstellar => "interstellar",
-    BodyOrigin::RoguePlanet => "rogue_planet",
-    BodyOrigin::Centaur => "centaur",
-    BodyOrigin::NearEarth => "near_earth",
-});
+/// The origin table lives on `BodyOrigin` itself, so the save format and the
+/// preset parser cannot drift apart. A new variant is a compile error in
+/// `BodyOrigin::name`; `every_origin_survives_the_round_trip` covers the
+/// reverse direction.
+fn origin_to_str(x: BodyOrigin) -> &'static str {
+    x.name()
+}
+fn origin_from_str(s: &str) -> Result<BodyOrigin, String> {
+    BodyOrigin::from_name(s).ok_or_else(|| format!("unknown BodyOrigin \"{s}\""))
+}
 
 name_table!(class_to_str, class_from_str, BodyClass, {
     BodyClass::C => "c",
@@ -921,6 +915,10 @@ mod tests {
             BodyOrigin::RoguePlanet,
             BodyOrigin::Centaur,
             BodyOrigin::NearEarth,
+            BodyOrigin::Damocloid,
+            BodyOrigin::ActiveAsteroid,
+            BodyOrigin::InterstellarComet,
+            BodyOrigin::IrregularMoon,
         ];
         let mut a = Bodies::with_capacity(origins.len());
         for &o in &origins {
@@ -944,6 +942,20 @@ mod tests {
         spawn_solar_system(&mut a);
         let mut file = capture_save(&a, test_app()).unwrap();
         file.version = 2;
+        let n = a.len();
+        let mut c = Bodies::with_capacity(0);
+        restore_save(&mut c, &file).unwrap();
+        assert_eq!(c.len(), n);
+    }
+
+    /// A version 3 file predates the new small-body origins and must still
+    /// load: everything else about the layout is unchanged.
+    #[test]
+    fn version_3_files_still_load() {
+        let mut a = Bodies::with_capacity(64);
+        spawn_solar_system(&mut a);
+        let mut file = capture_save(&a, test_app()).unwrap();
+        file.version = 3;
         let n = a.len();
         let mut c = Bodies::with_capacity(0);
         restore_save(&mut c, &file).unwrap();

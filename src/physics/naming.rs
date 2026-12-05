@@ -242,6 +242,10 @@ pub fn class_name(b: &Bodies, i: usize) -> Cow<'static, str> {
             BodyOrigin::RoguePlanet => "rogue planet".into(),
             BodyOrigin::Centaur => "Centaur".into(),
             BodyOrigin::NearEarth => "near-Earth object".into(),
+            BodyOrigin::Damocloid => "Damocloid".into(),
+            BodyOrigin::ActiveAsteroid => "active asteroid".into(),
+            BodyOrigin::InterstellarComet => "interstellar comet".into(),
+            BodyOrigin::IrregularMoon => "irregular moon".into(),
             BodyOrigin::Spawned => {
                 if kind == BodyKind::Planet {
                     // The host's light is what a planet's label should say

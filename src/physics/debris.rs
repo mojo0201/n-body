@@ -674,14 +674,16 @@ fn spawn_fragments(b: &mut Bodies, pieces: Vec<Spawn>, bvel: (f64, f64, f64), l_
     }
 }
 
-/// Sublimate ice from comet bodies near their host star.
+/// Sublimate ice from comet-like bodies near their host star.
 ///
-/// A comet (`BodyOrigin::Comet`) is active only when it is inside its
+/// A body with `BodyOrigin::has_coma` is active only when it is inside its
 /// host's snow line AND has `BodyClass::Icy` — an icy body outside the
-/// snow line is dormant, and a rocky body is inert regardless of
-/// distance. Near perihelion the comet loses mass to sublimation;
-/// that mass goes to the nearest dust field. Below `COMET_DEAD_MASS`
-/// the comet is removed — it has exhausted its volatiles.
+/// snow line is dormant, and a rocky body is inert regardless of distance.
+/// Active asteroids are the exception: their exposed ice is why they are
+/// active even though the model classifies their surface as carbonaceous.
+/// Near perihelion the body loses mass to sublimation; that mass goes to the
+/// nearest dust field. Below `COMET_DEAD_MASS` the body is removed — it has
+/// exhausted its volatiles.
 ///
 /// Rate model: `dm = rate × m × dt` with `rate ∝ flux = L / r²`. At
 /// 1 AU from a Sun-like star the loss is `COMET_SUBLIMATE_FLUX_COEFF`
@@ -691,8 +693,8 @@ fn spawn_fragments(b: &mut Bodies, pieces: Vec<Spawn>, bvel: (f64, f64, f64), l_
 /// feature and every downstream test that hashes on belt-body
 /// positions is unaffected.
 pub(super) fn comet_sublimate(b: &mut Bodies, dt: f64) {
-    // Fast path — most steps have no comets at all.
-    if !b.origin.contains(&BodyOrigin::Comet) {
+    // Fast path — most steps have no comet-like bodies at all.
+    if !b.origin.iter().any(|o| o.has_coma()) {
         return;
     }
     let n = b.len();
@@ -718,10 +720,10 @@ pub(super) fn comet_sublimate(b: &mut Bodies, dt: f64) {
     let split_p_unit = COMET_SPLIT_RATE_PER_YR * time_unit_s() / SECONDS_PER_YEAR;
 
     for i in 0..n {
-        if b.dead[i] || b.origin[i] != BodyOrigin::Comet {
+        if b.dead[i] || !b.origin[i].has_coma() {
             continue;
         }
-        if b.class[i] != BodyClass::Icy {
+        if b.class[i] != BodyClass::Icy && b.origin[i] != BodyOrigin::ActiveAsteroid {
             continue;
         }
         if t_now < b.imm[i] {
@@ -868,7 +870,7 @@ fn split_comet(b: &mut Bodies, i: usize) {
     b.z[k] = z + dir.2 * sep;
     b._pz[k] = b.z[k];
     b.vz[k] = vz + dir.2 * kick * mp / m;
-    b.origin[k] = BodyOrigin::Comet;
+    b.origin[k] = b.origin[i];
     b.class[k] = class;
     b.bulk_density[k] = rho;
     b.r[k] = b.radius_now(k);
@@ -955,7 +957,7 @@ pub(super) fn cull_escaped(b: &mut Bodies) {
                 // A rogue is tracked all the way to HARD_CULL_DIST
                 // so the user can watch it cross the outer system.
             }
-            BodyOrigin::Interstellar => {
+            BodyOrigin::Interstellar | BodyOrigin::InterstellarComet => {
                 // ISOs cull at CULL_DIST — same threshold as the
                 // interstellar-object feature established. A real
                 // ISO is unobservable within a few tens of AU;
@@ -991,7 +993,7 @@ pub(super) fn cull_escaped(b: &mut Bodies) {
 
     for i in gone {
         let (kind, text) = match b.origin[i] {
-            BodyOrigin::Interstellar => (
+            BodyOrigin::Interstellar | BodyOrigin::InterstellarComet => (
                 EventKind::Interstellar,
                 format!("{} left the system outbound", tag(b, i)),
             ),

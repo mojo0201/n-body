@@ -168,7 +168,14 @@ pub fn spawn_interstellar_object(b: &mut Bodies) -> Option<usize> {
     };
 
     let i = push3(b, [t.x, t.y, t.z], [t.vx, t.vy, t.vz], m, BodyKind::Planet);
-    b.origin[i] = BodyOrigin::Interstellar;
+    // Icy ISOs are the ones that can show a coma (2I/Borisov); the rest are
+    // dormant, 1I/ʻOumuamua-like objects. The class draw already happened, so
+    // this choice consumes no additional RNG and leaves the stream unchanged.
+    b.origin[i] = if class == BodyClass::Icy {
+        BodyOrigin::InterstellarComet
+    } else {
+        BodyOrigin::Interstellar
+    };
     b.class[i] = class;
     b.bulk_density[i] = draw_density(&mut b.rng, class);
     b.r[i] = b.radius_now(i);
@@ -795,6 +802,13 @@ pub(super) fn population_sigma_deg(origin: BodyOrigin, a_au: f64) -> Option<f64>
         // NEOs have been Kozai-cycled and scattered, so a little wider.
         BodyOrigin::Centaur => 11.0,
         BodyOrigin::NearEarth => 8.0,
+        // Damocloids are retrograde Halley-type orbits: their inclination
+        // distribution is effectively isotropic, not a belt's mid-plane.
+        BodyOrigin::Damocloid => return None,
+        // Active asteroids are main-belt members: the same 7° mid-plane spread.
+        BodyOrigin::ActiveAsteroid => 7.0,
+        // Interstellar comets arrive from any direction.
+        BodyOrigin::InterstellarComet => return None,
         BodyOrigin::Comet if a_au > 200.0 => return None,
         // Jupiter-family comets are a low-inclination population; the
         // long-period cloud keeps the wider 12° spread.
@@ -959,6 +973,17 @@ pub(in crate::physics) fn class_for(origin: BodyOrigin, a_au: f64, snow_line_au:
         // A near-Earth object is a stripped rocky fragment, whatever its
         // distance from the snow line: that is what makes it a NEO.
         BodyOrigin::NearEarth => BodyClass::Rocky,
+        // Damocloids are the dark, extinct nuclei of Halley-type comets; a
+        // carbonaceous surface is the closest taxonomic match in this model.
+        BodyOrigin::Damocloid => BodyClass::C,
+        // Active asteroids are main-belt objects with exposed ice; the dark
+        // carbonaceous class matches the measured albedos (133P, 238P).
+        BodyOrigin::ActiveAsteroid => BodyClass::C,
+        // An icy interstellar visitor like 2I/Borisov.
+        BodyOrigin::InterstellarComet => BodyClass::Icy,
+        // An irregular moon inherits its parent planet's class at placement;
+        // this arm is only the fallback for a body constructed without one.
+        BodyOrigin::IrregularMoon => BodyClass::Icy,
         BodyOrigin::Hilda => BodyClass::C,
         BodyOrigin::ImpactDebris
         | BodyOrigin::TidalDebris

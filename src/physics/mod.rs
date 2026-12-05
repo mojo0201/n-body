@@ -1140,9 +1140,82 @@ pub enum BodyOrigin {
     /// A rocky fragment whose orbit was dragged inside 1.3 AU — the classical
     /// near-Earth object population, and the one Yarkovsky drift acts on.
     NearEarth,
+    /// A dark, icy asteroid on a Halley-type (retrograde, high-eccentricity)
+    /// orbit. The extinct-comet population; preset-authored rather than drawn
+    /// by the procedural spawner.
+    Damocloid,
+    /// A main-belt asteroid with a comet-like dust tail (133P/Elst-Pizarro,
+    /// 238P/Read). Small-body origin, but it feeds the coma/tail path.
+    ActiveAsteroid,
+    /// An interstellar object with a visible coma (2I/Borisov), as opposed to
+    /// the dormant 1I/ʻOumuamua-like `Interstellar` population.
+    InterstellarComet,
+    /// A captured moon on a retrograde or otherwise irregular orbit (Triton,
+    /// Phoebe, ...). Distinguished from an ordinary spawned moon by origin so
+    /// the label and statistics can call it irregular without changing the
+    /// planet/moon hierarchy.
+    IrregularMoon,
 }
 
 impl BodyOrigin {
+    /// Canonical save/preset name. Exhaustive, so a new variant cannot be
+    /// forgotten here (the save format depends on it).
+    #[inline]
+    pub fn name(self) -> &'static str {
+        match self {
+            BodyOrigin::Spawned => "spawned",
+            BodyOrigin::AsteroidBelt => "asteroid_belt",
+            BodyOrigin::KuiperCold => "kuiper_cold",
+            BodyOrigin::KuiperHot => "kuiper_hot",
+            BodyOrigin::KuiperResonant => "kuiper_resonant",
+            BodyOrigin::KuiperScattered => "kuiper_scattered",
+            BodyOrigin::Trojan => "trojan",
+            BodyOrigin::Hilda => "hilda",
+            BodyOrigin::ImpactDebris => "impact_debris",
+            BodyOrigin::TidalDebris => "tidal_debris",
+            BodyOrigin::BackgroundDebris => "background_debris",
+            BodyOrigin::Comet => "comet",
+            BodyOrigin::Interstellar => "interstellar",
+            BodyOrigin::RoguePlanet => "rogue_planet",
+            BodyOrigin::Centaur => "centaur",
+            BodyOrigin::NearEarth => "near_earth",
+            BodyOrigin::Damocloid => "damocloid",
+            BodyOrigin::ActiveAsteroid => "active_asteroid",
+            BodyOrigin::InterstellarComet => "interstellar_comet",
+            BodyOrigin::IrregularMoon => "irregular_moon",
+        }
+    }
+
+    /// Parse a canonical name. Preset aliases (`rogue`, `neo`) are handled by
+    /// the preset parser, which has to keep old files working; saves use only
+    /// the canonical spelling.
+    #[inline]
+    pub fn from_name(s: &str) -> Option<Self> {
+        Some(match s {
+            "spawned" => BodyOrigin::Spawned,
+            "asteroid_belt" => BodyOrigin::AsteroidBelt,
+            "kuiper_cold" => BodyOrigin::KuiperCold,
+            "kuiper_hot" => BodyOrigin::KuiperHot,
+            "kuiper_resonant" => BodyOrigin::KuiperResonant,
+            "kuiper_scattered" => BodyOrigin::KuiperScattered,
+            "trojan" => BodyOrigin::Trojan,
+            "hilda" => BodyOrigin::Hilda,
+            "impact_debris" => BodyOrigin::ImpactDebris,
+            "tidal_debris" => BodyOrigin::TidalDebris,
+            "background_debris" => BodyOrigin::BackgroundDebris,
+            "comet" => BodyOrigin::Comet,
+            "interstellar" => BodyOrigin::Interstellar,
+            "rogue_planet" => BodyOrigin::RoguePlanet,
+            "centaur" => BodyOrigin::Centaur,
+            "near_earth" => BodyOrigin::NearEarth,
+            "damocloid" => BodyOrigin::Damocloid,
+            "active_asteroid" => BodyOrigin::ActiveAsteroid,
+            "interstellar_comet" => BodyOrigin::InterstellarComet,
+            "irregular_moon" => BodyOrigin::IrregularMoon,
+            _ => return None,
+        })
+    }
+
     #[inline]
     pub fn is_belt(self) -> bool {
         matches!(
@@ -1167,15 +1240,34 @@ impl BodyOrigin {
     pub fn is_comet(self) -> bool {
         self == BodyOrigin::Comet
     }
-    /// Belt, rubble, Centaur or near-Earth object — the populations that render,
-    /// track and toggle as debris rather than as planets, and that carry no
-    /// parent of their own. Comets are deliberately excluded: they have their own
-    /// colour ramp and their orbit ring is drawn undecimated (`orbit_lines`).
+    /// Populations that can carry a coma and a dust/ion tail. A comet is the
+    /// obvious case; an active asteroid and an icy interstellar visitor use the
+    /// same sublimation and ribbon path. The exact `is_comet` stays distinct so
+    /// collision grouping and legacy labels do not silently change.
+    #[inline]
+    pub fn has_coma(self) -> bool {
+        matches!(
+            self,
+            BodyOrigin::Comet | BodyOrigin::ActiveAsteroid | BodyOrigin::InterstellarComet
+        )
+    }
+    /// Belt, rubble, Centaur, near-Earth object, Damocloid or active asteroid —
+    /// the populations that render, track and toggle as debris rather than as
+    /// planets, and that carry no parent of their own. Comets are deliberately
+    /// excluded: they have their own colour ramp and their orbit ring is drawn
+    /// undecimated (`orbit_lines`). An irregular moon is a moon, not a small
+    /// body; an interstellar comet is a visitor, not a belt member.
     #[inline]
     pub fn is_small_body(self) -> bool {
         self.is_belt()
             || self.is_rubble()
-            || matches!(self, BodyOrigin::Centaur | BodyOrigin::NearEarth)
+            || matches!(
+                self,
+                BodyOrigin::Centaur
+                    | BodyOrigin::NearEarth
+                    | BodyOrigin::Damocloid
+                    | BodyOrigin::ActiveAsteroid
+            )
     }
 }
 

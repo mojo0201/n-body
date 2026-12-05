@@ -27,8 +27,9 @@ use super::super::*;
 /// and no `PRESET_SOURCES` entry, so it is not loaded; removing it here keeps
 /// the count assertion meaningful. Re-add both the file and the entry to
 /// restore the preset.
-const EXPECTED_SLUGS: [&str; 39] = [
+const EXPECTED_SLUGS: [&str; 42] = [
     "2mass_j1207",
+    "active_asteroid",
     "hot_jupiter",
     "55_cancri",
     "algol",
@@ -36,6 +37,7 @@ const EXPECTED_SLUGS: [&str; 39] = [
     "au_microscopii",
     "beta_pictoris",
     "cygnus_x1",
+    "damocloid",
     "epsilon_eridani",
     "fomalhaut",
     "gaia_bh1",
@@ -46,6 +48,7 @@ const EXPECTED_SLUGS: [&str; 39] = [
     "hd_80606",
     "hl_tau",
     "hr_8799",
+    "irregular_moon",
     "kelt_9",
     "kepler_11",
     "kepler_16",
@@ -1177,6 +1180,169 @@ fn preset_can_author_a_centaur_and_a_near_earth_object() {
     // bucket, but neither is a belt body.
     assert!(b.origin[centaur].is_small_body() && !b.origin[centaur].is_belt());
     assert!(b.origin[neo].is_small_body() && !b.origin[neo].is_belt());
+}
+
+/// Every canonical `BodyOrigin` name is accepted by the preset parser, and
+/// the two legacy aliases still work. A new origin that forgets either the
+/// name table or the parser is caught here.
+#[test]
+fn preset_accepts_every_origin_name() {
+    let origins = [
+        BodyOrigin::Spawned,
+        BodyOrigin::AsteroidBelt,
+        BodyOrigin::KuiperCold,
+        BodyOrigin::KuiperHot,
+        BodyOrigin::KuiperResonant,
+        BodyOrigin::KuiperScattered,
+        BodyOrigin::Trojan,
+        BodyOrigin::Hilda,
+        BodyOrigin::ImpactDebris,
+        BodyOrigin::TidalDebris,
+        BodyOrigin::BackgroundDebris,
+        BodyOrigin::Comet,
+        BodyOrigin::Interstellar,
+        BodyOrigin::RoguePlanet,
+        BodyOrigin::Centaur,
+        BodyOrigin::NearEarth,
+        BodyOrigin::Damocloid,
+        BodyOrigin::ActiveAsteroid,
+        BodyOrigin::InterstellarComet,
+    ];
+    for origin in origins {
+        let json = format!(
+            r#"{{
+                "name": "origins",
+                "star": {{ "name": "S", "mass_earth": 333000.0, "age_gyr": 4.6, "metallicity": 0.0 }},
+                "planets": [
+                    {{ "name": "Body", "a_au": 3.0, "e": 0.1, "m_earth": 1.0, "origin": "{}" }}
+                ]
+            }}"#,
+            origin.name()
+        );
+        let preset: SystemPreset = serde_json::from_str(&json).expect("parse");
+        let mut b = Bodies::with_capacity(0);
+        let warnings = spawn_from_preset_seeded(&mut b, &preset, 3);
+        assert!(warnings.is_empty(), "{}: {warnings:?}", origin.name());
+        let i = find_named(&b, "Body").expect("Body");
+        assert_eq!(b.origin[i], origin, "{}", origin.name());
+    }
+
+    for (alias, origin) in [
+        ("rogue", BodyOrigin::RoguePlanet),
+        ("neo", BodyOrigin::NearEarth),
+    ] {
+        let json = format!(
+            r#"{{
+                "name": "alias",
+                "star": {{ "name": "S", "mass_earth": 333000.0, "age_gyr": 4.6, "metallicity": 0.0 }},
+                "planets": [
+                    {{ "name": "Body", "a_au": 3.0, "e": 0.1, "m_earth": 1.0, "origin": "{alias}" }}
+                ]
+            }}"#
+        );
+        let preset: SystemPreset = serde_json::from_str(&json).expect("parse");
+        let mut b = Bodies::with_capacity(0);
+        let warnings = spawn_from_preset_seeded(&mut b, &preset, 3);
+        assert!(warnings.is_empty(), "{alias}: {warnings:?}");
+        let i = find_named(&b, "Body").expect("Body");
+        assert_eq!(b.origin[i], origin, "alias {alias}");
+    }
+}
+
+/// A preset can author a Damocloid on a Halley-type orbit: dark carbonaceous
+/// class, debris bucket, and the distinct label.
+#[test]
+fn preset_can_author_a_damocloid() {
+    let json = r#"{
+        "name": "damocloid",
+        "star": { "name": "S", "mass_earth": 333000.0, "age_gyr": 4.6, "metallicity": 0.0 },
+        "planets": [
+            { "name": "Damocles", "a_au": 8.0, "e": 0.87, "m_earth": 1e-10, "inc_deg": 120.0, "origin": "damocloid" }
+        ]
+    }"#;
+    let preset: SystemPreset = serde_json::from_str(json).expect("parse");
+    let mut b = Bodies::with_capacity(0);
+    let warnings = spawn_from_preset_seeded(&mut b, &preset, 4);
+    assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
+    let i = find_named(&b, "Damocles").expect("Damocles");
+    assert_eq!(b.origin[i], BodyOrigin::Damocloid);
+    assert_eq!(b.class[i], BodyClass::C);
+    assert!(b.origin[i].is_small_body() && !b.origin[i].is_belt());
+    assert_eq!(class_name(&b, i), "Damocloid");
+}
+
+/// An active asteroid is a small body with a coma: it belongs in the debris
+/// bucket, but it must feed the comet/tail path.
+#[test]
+fn preset_can_author_an_active_asteroid() {
+    let json = r#"{
+        "name": "active_asteroid",
+        "star": { "name": "S", "mass_earth": 333000.0, "age_gyr": 4.6, "metallicity": 0.0 },
+        "planets": [
+            { "name": "Elst-Pizarro", "a_au": 3.16, "e": 0.16, "m_earth": 1e-10, "origin": "active_asteroid" }
+        ]
+    }"#;
+    let preset: SystemPreset = serde_json::from_str(json).expect("parse");
+    let mut b = Bodies::with_capacity(0);
+    let warnings = spawn_from_preset_seeded(&mut b, &preset, 4);
+    assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
+    let i = find_named(&b, "Elst-Pizarro").expect("Elst-Pizarro");
+    assert_eq!(b.origin[i], BodyOrigin::ActiveAsteroid);
+    assert_eq!(b.class[i], BodyClass::C);
+    assert!(b.origin[i].is_small_body());
+    assert!(b.origin[i].has_coma());
+    assert_eq!(class_name(&b, i), "active asteroid");
+}
+
+/// An interstellar comet is an unbound visitor with a coma; it is not a
+/// small body and its label is distinct from the dormant ISO.
+#[test]
+fn preset_can_author_an_interstellar_comet() {
+    let json = r#"{
+        "name": "interstellar_comet",
+        "star": { "name": "S", "mass_earth": 333000.0, "age_gyr": 4.6, "metallicity": 0.0 },
+        "planets": [
+            { "name": "Borisov", "a_au": 3.0, "e": 0.1, "m_earth": 1e-10, "origin": "interstellar_comet" }
+        ]
+    }"#;
+    let preset: SystemPreset = serde_json::from_str(json).expect("parse");
+    let mut b = Bodies::with_capacity(0);
+    let warnings = spawn_from_preset_seeded(&mut b, &preset, 4);
+    assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
+    let i = find_named(&b, "Borisov").expect("Borisov");
+    assert_eq!(b.origin[i], BodyOrigin::InterstellarComet);
+    assert_eq!(b.class[i], BodyClass::Icy);
+    assert!(!b.origin[i].is_small_body());
+    assert!(b.origin[i].has_coma());
+    assert_eq!(class_name(&b, i), "interstellar comet");
+}
+
+/// A moon preset can mark a captured moon as irregular. It stays a moon of its
+/// planet, keeps the parent's class, and gets the irregular label.
+#[test]
+fn preset_moon_can_be_irregular() {
+    let json = r#"{
+        "name": "irregular_moon",
+        "star": { "name": "S", "mass_earth": 333000.0, "age_gyr": 4.6, "metallicity": 0.0 },
+        "planets": [
+            { "name": "Neptune", "a_au": 30.1, "e": 0.009, "m_earth": 17.15, "density_gcc": 1.638,
+              "moons": [
+                { "name": "Triton", "a_au": 0.00237, "e": 0.000016, "m_earth": 0.00359,
+                  "density_gcc": 2.061, "inc_deg": 157.0, "origin": "irregular_moon" }
+              ] }
+        ]
+    }"#;
+    let preset: SystemPreset = serde_json::from_str(json).expect("parse");
+    let mut b = Bodies::with_capacity(0);
+    let warnings = spawn_from_preset_seeded(&mut b, &preset, 4);
+    assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
+    let planet = find_named(&b, "Neptune").expect("Neptune");
+    let moon = find_named(&b, "Triton").expect("Triton");
+    assert_eq!(b.origin[moon], BodyOrigin::IrregularMoon);
+    assert_eq!(find_parent(&b, moon), Some(planet));
+    assert_eq!(b.class[moon], b.class[planet]);
+    assert_eq!(class_name(&b, moon), "irregular moon");
+    assert!(!b.origin[moon].is_small_body());
 }
 
 /// A preset ring spawns its declared particle count, inside its declared band,

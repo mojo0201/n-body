@@ -569,6 +569,15 @@ pub enum Edit {
     Rename(String),
 }
 
+/// A user-triggered visitor spawned into the live system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpawnKind {
+    /// A small interstellar object on an inbound hyperbolic trajectory.
+    Interstellar,
+    /// A gas-giant-mass rogue planet on the same kind of trajectory.
+    Rogue,
+}
+
 /// Accumulated actions for one frame. `Option<T>` means "user requested T
 /// this frame"; `None` means "user said nothing about T" (so the current
 /// value should be preserved). `bool` means "event happened this frame."
@@ -644,13 +653,19 @@ pub struct Actions {
     pub sn_kicks: Option<bool>,
     pub mass_transfer: Option<bool>,
     pub aging_mult: Option<f64>,
+    /// Spawn a visitor into the live system (interstellar object or rogue).
+    pub spawn: Option<SpawnKind>,
 }
 
 impl Actions {
     /// Whether applying these actions edits, steps or saves the bodies, so the
     /// physics step in flight must be finished first.
     pub fn changes_bodies(&self) -> bool {
-        self.edit.is_some() || self.multi_edit.is_some() || self.step_once || self.save.is_some()
+        self.edit.is_some()
+            || self.multi_edit.is_some()
+            || self.step_once
+            || self.save.is_some()
+            || self.spawn.is_some()
     }
 
     /// Only the actions that change how the scene is viewed, not the
@@ -2202,6 +2217,29 @@ fn section_generate(ui: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, act: &
         let random_selected =
             view.preset == crate::Preset::Random && st.loaded_preset_slug.is_none();
         preset_picker(ui, st, view, random_selected, act);
+        // Visitors are available for every preset: they are added to the
+        // current system rather than replacing it.
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("spawn").color(theme().colors.dim()));
+            if ui
+                .button("interstellar object")
+                .on_hover_text(
+                    "send a small interstellar object inbound from the outer cull radius",
+                )
+                .clicked()
+            {
+                act.spawn = Some(SpawnKind::Interstellar);
+            }
+            if ui
+                .button("rogue planet")
+                .on_hover_text(
+                    "send a gas-giant-mass rogue planet inbound from the outer cull radius",
+                )
+                .clicked()
+            {
+                act.spawn = Some(SpawnKind::Rogue);
+            }
+        });
         if random_selected {
             random_system_controls(ui, st, view, act);
         } else {

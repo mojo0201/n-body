@@ -58,6 +58,9 @@ fn is_yarkovsky_origin(o: BodyOrigin) -> bool {
             // bodies: for them sublimation, not re-radiation, dominates, and
             // the model handles that through the comet/dust path instead.
             | BodyOrigin::NearEarth
+            // Active asteroids are main-belt rocks; Yarkovsky still acts on
+            // them even though their dust output is handled by the coma path.
+            | BodyOrigin::ActiveAsteroid
     )
 }
 

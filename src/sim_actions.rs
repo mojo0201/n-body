@@ -90,6 +90,21 @@ impl SimState {
             self.fit(b, vp);
             ui_state.set_pending_seed(self.seed);
         }
+        if let Some(kind) = act.spawn.take() {
+            let added = match kind {
+                SpawnKind::Interstellar => physics::spawn_interstellar_object(b),
+                SpawnKind::Rogue => physics::spawn_rogue_planet(b),
+            };
+            if let Some(i) = added {
+                // The new body needs accelerations and a valid parent cache
+                // before the next frame's renderer reads it.
+                physics::commit_user_edits(b);
+                self.selected = Some(b.id[i]);
+                self.follow = true;
+                self.follow_smooth = None;
+                self.orbit_buf_valid = false;
+            }
+        }
     }
 
     /// Save / load, pause, single step, speed, vsync and orbit-line toggles.

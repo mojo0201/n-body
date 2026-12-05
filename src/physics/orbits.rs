@@ -574,7 +574,7 @@ pub(super) fn find_parent_cached(b: &Bodies, i: usize, ctx: &ParentContext) -> O
     }
     if matches!(
         b.origin[i],
-        BodyOrigin::Interstellar | BodyOrigin::RoguePlanet
+        BodyOrigin::Interstellar | BodyOrigin::InterstellarComet | BodyOrigin::RoguePlanet
     ) {
         return None;
     }
@@ -649,7 +649,7 @@ pub fn find_parent(b: &Bodies, i: usize) -> Option<usize> {
     // primary.
     if matches!(
         b.origin[i],
-        BodyOrigin::Interstellar | BodyOrigin::RoguePlanet
+        BodyOrigin::Interstellar | BodyOrigin::InterstellarComet | BodyOrigin::RoguePlanet
     ) {
         return None;
     }

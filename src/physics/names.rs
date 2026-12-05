@@ -537,6 +537,9 @@ fn name_small_bodies(
             BodyOrigin::Interstellar => unique(used, || {
                 format!("A/{} U{}", range(rng, 2017, 2035), range(rng, 1, 9))
             }),
+            BodyOrigin::InterstellarComet => unique(used, || {
+                format!("C/{} U{}", range(rng, 2017, 2035), range(rng, 1, 9))
+            }),
             _ => {
                 let desig = unique(used, || provisional(rng));
                 if origin.is_belt() && b.m[i] >= PROPER_NAME_MIN_M {

@@ -69,7 +69,7 @@ impl SimState {
         let flashes_active = !b.flashes.is_empty();
         let n_bodies = b.len();
         if timing_log {
-            self.last_comets = b.origin.iter().filter(|&&o| o == BodyOrigin::Comet).count();
+            self.last_comets = b.origin.iter().filter(|&&o| o.has_coma()).count();
             self.last_comet_verts = comet_tail_verts.len();
         }
         self.t_held_accum += t_held0.elapsed().as_secs_f64() * 1e6;

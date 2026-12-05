@@ -1298,6 +1298,11 @@ pub struct MoonPreset {
     pub density_gcc: Option<f64>,
     #[serde(default)]
     pub is_dwarf: bool,
+    /// `"irregular_moon"` marks a captured moon (retrograde/high-inclination).
+    /// Other origins are rejected with a warning: a moon's hierarchy comes from
+    /// its parent, not from a belt label.
+    #[serde(default)]
+    pub origin: Option<String>,
     /// Inclination to the *planet's orbital plane*, degrees. Default 0.
     #[serde(default)]
     pub inc_deg: f64,
@@ -1363,6 +1368,7 @@ macro_rules! embed {
 /// (slug, JSON) pairs in display order.
 const PRESET_SOURCES: &[(&str, &str)] = &[
     ("2mass_j1207", embed!("2mass_j1207")),
+    ("active_asteroid", embed!("active_asteroid")),
     ("hot_jupiter", embed!("51_pegasi_b")),
     ("55_cancri", embed!("55_cancri")),
     ("algol", embed!("algol")),
@@ -1370,6 +1376,7 @@ const PRESET_SOURCES: &[(&str, &str)] = &[
     ("au_microscopii", embed!("au_microscopii")),
     ("beta_pictoris", embed!("beta_pictoris")),
     ("cygnus_x1", embed!("cygnus_x1")),
+    ("damocloid", embed!("damocloid")),
     ("epsilon_eridani", embed!("epsilon_eridani")),
     ("fomalhaut", embed!("fomalhaut")),
     ("gaia_bh1", embed!("gaia_bh1")),
@@ -1380,6 +1387,7 @@ const PRESET_SOURCES: &[(&str, &str)] = &[
     ("hd_80606", embed!("hd_80606")),
     ("hl_tau", embed!("hl_tau")),
     ("hr_8799", embed!("hr_8799")),
+    ("irregular_moon", embed!("irregular_moon")),
     ("kelt_9", embed!("kelt_9")),
     ("kepler_11", embed!("kepler_11")),
     ("kepler_16", embed!("kepler_16")),
@@ -1689,24 +1697,25 @@ fn place_preset_planet(
     if p.is_dwarf {
         apply_dwarf_flag(b, idx, warnings);
     }
+    // `rogue` and `neo` are the old preset spellings; canonical names
+    // (`rogue_planet`, `near_earth`) come from the shared table. A typo'd
+    // origin must not pass for an ordinary planet: `origin` drives the body's
+    // class, its label and which motion the integrator allows it, so
+    // "centuar" would silently spawn a plain planet in the wrong place.
     let origin = match p.origin.as_deref() {
-        Some("comet") => BodyOrigin::Comet,
-        Some("rogue") => BodyOrigin::RoguePlanet,
-        // The two scattered small-body populations. Authored rather than drawn:
-        // the random spawner only fills body budget the architecture left unused.
-        Some("centaur") => BodyOrigin::Centaur,
-        Some("neo") => BodyOrigin::NearEarth,
         None => BodyOrigin::Spawned,
-        // A typo'd origin must not pass for an ordinary planet: `origin` drives
-        // the body's class, its label and which motion the integrator allows it,
-        // so "centuar" would silently spawn a plain planet in the wrong place.
-        Some(other) => {
-            warnings.push(format!(
-                "preset: {} declares unknown origin '{other}'; using a spawned planet",
-                p.name
-            ));
-            BodyOrigin::Spawned
-        }
+        Some("rogue") => BodyOrigin::RoguePlanet,
+        Some("neo") => BodyOrigin::NearEarth,
+        Some(name) => match BodyOrigin::from_name(name) {
+            Some(o) => o,
+            None => {
+                warnings.push(format!(
+                    "preset: {} declares unknown origin '{name}'; using a spawned planet",
+                    p.name
+                ));
+                BodyOrigin::Spawned
+            }
+        },
     };
     b.origin[idx] = origin;
     b.class[idx] = planet_class(p.m_earth, origin, p.a_au, planet_snow_line);
@@ -1864,6 +1873,21 @@ fn place_preset_moons(
         b.name[mi] = Some(moon.name.clone());
         if moon.is_dwarf {
             apply_dwarf_flag(b, mi, warnings);
+        }
+        if let Some(origin) = moon.origin.as_deref() {
+            match BodyOrigin::from_name(origin) {
+                Some(BodyOrigin::IrregularMoon) => b.origin[mi] = BodyOrigin::IrregularMoon,
+                Some(BodyOrigin::Spawned) => {}
+                Some(other) => warnings.push(format!(
+                    "preset: moon {} declares origin '{}'; only 'irregular_moon' is supported for a moon",
+                    moon.name,
+                    other.name()
+                )),
+                None => warnings.push(format!(
+                    "preset: moon {} declares unknown origin '{origin}'; using an ordinary moon",
+                    moon.name
+                )),
+            }
         }
         // Moons inherit the parent planet's class, so Earth's Moon is Rocky
         // but Ganymede is Icy. This matches the physical trend where a
