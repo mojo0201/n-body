@@ -39,8 +39,8 @@ and are never carried by `copy_from`.
 
 ## Multiples
 
-- Every component of a multiple is its own system: in an S-type pair each star gets its own `spawn_ms_frame` inside its own Holman-Wiegert zone (the budget is split by mass, and the host keeps at least half), and every outer star of a hierarchy carries a debris ring of its own, bounded by its Hill radius. A frame's bodies must stay inside `a_hi < a/2` of their star — that is what makes "nearest star" a correct attribution for belt bodies, orbit lines and the spawn tests.
-- `spawn_ms_frame` and `spawn_belt_body` take a **2D** centre `(x, y, vx, vy, m)`. Anything placed about a star on a tilted orbit (the tertiary of a hierarchy) must use the 3D helpers (`push_circular_about`, `kepler_state_incl`) instead; the 2D form drops z and would leave the bodies in the reference plane while their star is hundreds of AU above it.
+- Every component of a multiple is its own system: in an S-type pair each star gets its own `spawn_ms_frame` inside its own Holman-Wiegert zone (the budget is split by mass, and the host keeps at least half), and every outer star of a hierarchy carries a planetary system inside its Hill sphere *and* a debris ring of its own. A frame's bodies must stay inside `a_hi < a/2` of their star — that is what makes "nearest star" a correct attribution for belt bodies, orbit lines and the spawn tests.
+- `spawn_ms_frame` and `spawn_belt_body` take a **2D** centre `(x, y, vx, vy, m)`. A frame about a star off the reference plane (the tertiary of a hierarchy) is built there, then `embed_frame_at_host` adds the star's z and vz and `rotate_frame_to_normal` turns the whole frame onto its disc plane. Rings use the 3D helpers (`push_circular_about`, `kepler_state_incl`) directly.
 - Extra systems, rings and belts draw from a private stream keyed on the pair or the star (`XorShift::new(tilt_key(&[...]) ^ salt)`); they must never take a draw from the main spawn stream.
 
 ## Parent cache

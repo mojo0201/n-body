@@ -157,12 +157,12 @@ every later draw.
   gets its own planetary system and belt inside its own Holman–Wiegert zone,
   with the body budget split by mass (the host keeps at least half), so a wide
   pair shows two populated systems rather than one star with planets and a bare
-  companion. A tertiary or quaternary star of a hierarchy carries a cold debris
-  ring of its own, bounded by its Hill radius. All of it draws from private
-  streams seeded from the pair or the star, so no seed is renumbered. In the
-  200-seed census every star of a multiple carries bodies in 70 % of them, and
-  a pair that once held 1.74 planets/system now holds 2.02.
-  `spawn_census` reports the fraction of multiples where every star has bodies.
+  companion. A tertiary or quaternary star of a hierarchy carries a planetary
+  system of its own inside its Hill sphere (out to 60 AU) *and* a cold debris
+  ring, so every star of a multiple is a system rather than a bare point mass.
+  All of it draws from private streams seeded from the pair or the star, so no
+  seed is renumbered. `spawn_census` reports both the fraction of multiples
+  where every star has bodies and the fraction of outer stars with planets.
 
 **Inclinations**
 - Every orbit is 3D. Each planetary system draws its own flatness (Rayleigh

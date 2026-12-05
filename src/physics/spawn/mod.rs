@@ -1244,18 +1244,20 @@ pub(in crate::physics) fn spawn_system_opts(
     let a_outer_limit_au = outer_stars
         .first()
         .map_or(f64::INFINITY, |s| s.a_au * (1.0 - s.ecc) / 3.5);
-    // A debris ring for each outer star: every component of a multiple keeps
-    // its own proto-planetary material, so a tertiary is not a bare point mass.
-    // Reserved here, before the inner architecture spends the budget, and taken
-    // from the spare above `MAX_PLANETS` so the primary's system keeps every
-    // planet slot it would have had.
-    let ring_budget = if outer_stars.is_empty() {
+    // Every component of a multiple keeps its own proto-planetary material:
+    // each outer star gets a planetary system inside its Hill sphere plus a
+    // debris ring. Reserved here, before the inner architecture spends the
+    // budget, and taken from the spare above `MAX_PLANETS` so the primary's
+    // system keeps every planet slot it would have had. `OUTER_RING_MIN`
+    // tracers are kept for the ring; the rest is the star's frame budget and
+    // whatever the frame does not use flows back to the ring.
+    let outer_budget = if outer_stars.is_empty() {
         0
     } else {
-        let per = (remaining.saturating_sub(MAX_PLANETS) / (10 * outer_stars.len())).min(40);
+        let per = (remaining.saturating_sub(MAX_PLANETS) / (8 * outer_stars.len())).min(40);
         if per >= 2 { per } else { 0 }
     };
-    remaining -= ring_budget * outer_stars.len();
+    remaining -= outer_budget * outer_stars.len();
     match binary.as_mut() {
         Some(bi) => spawn_binary_planets(b, prim, bi, remaining, a_outer_limit_au, &mut rng),
         None => spawn_architecture(b, prim, remaining, &mut rng),
@@ -1263,14 +1265,35 @@ pub(in crate::physics) fn spawn_system_opts(
     let prim_age_now = b.age_gyr[prim];
     for s in &outer_stars {
         let (star, normal) = place_outer_star(b, s, prim_age_now, &mut rng);
-        if ring_budget > 0 {
-            // The ring's own stream, seeded from the star it belongs to: the
-            // main spawn stream is untouched, so no later system is renumbered.
-            // The Hill radius is measured now, before anything else is attached
-            // to the star, so it is the radius about the inner system alone.
-            let r_hill_gm = outer_star_hill(b, star);
+        if outer_budget == 0 {
+            continue;
+        }
+        // Measured now, before anything is attached to the star, so it is the
+        // Hill radius about the inner system alone.
+        let r_hill_gm = outer_star_hill(b, star);
+        // An outer companion's own disc has no reason to share the inner
+        // system's orientation: draw it isotropically about the star's orbital
+        // plane. `tilt_isotropic` folds in the global scale, so a planar
+        // setting still puts the disc in that plane.
+        let disc_key = tilt_key(&[s.a_au, s.ecc, s.m]) ^ 0x4F53_5452;
+        let disc_normal = tilted_normal(normal, tilt_isotropic(disc_key));
+        // The frame and the ring draw from separate private streams: no main
+        // spawn draw moves and the ring's layout cannot shift the frame's.
+        let frame_budget = outer_budget.saturating_sub(OUTER_RING_MIN);
+        let mut frame_rng = XorShift::new(disc_key as u128 ^ 0x4652_414D);
+        let used = spawn_outer_star_system(
+            b,
+            star,
+            s,
+            r_hill_gm,
+            disc_normal,
+            frame_budget,
+            &mut frame_rng,
+        );
+        let ring_n = outer_budget.saturating_sub(used);
+        if ring_n >= 2 {
             let mut ring_rng = XorShift::new(tilt_key(&[s.a_au, s.ecc, s.m]) as u128 ^ 0x5249_4E47);
-            spawn_outer_star_debris(b, star, normal, r_hill_gm, ring_budget, &mut ring_rng);
+            spawn_outer_star_debris(b, star, disc_normal, r_hill_gm, ring_n, &mut ring_rng);
         }
     }
 
@@ -1290,6 +1313,11 @@ pub(in crate::physics) fn spawn_system_opts(
         }
     }
 
+    debug_assert!(
+        b.len() <= body_count.max(1),
+        "spawn produced {} bodies for a budget of {body_count}",
+        b.len()
+    );
     recenter_com(b);
     // Leave a deterministic fraction of *young* systems unrelaxed so their
     // packed giant pairs scatter in the live simulation instead of being

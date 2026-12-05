@@ -89,6 +89,8 @@ struct Census {
     n_bodies: Vec<usize>,
     n_multi: usize,
     n_multi_populated: usize,
+    n_outer: usize,
+    n_outer_planet: usize,
 }
 
 impl Census {
@@ -206,9 +208,31 @@ impl Census {
                         nearest = k;
                     }
                 }
+                // A parented planet belongs to its host even when a very wide
+                // hierarchy makes raw distance marginally favour another star;
+                // parentless debris uses the nearest star.
+                if let Some(p) = find_parent(b, i)
+                    && is_host_kind(b.kind[p])
+                    && let Some(k) = hosts.iter().position(|&h| h == p)
+                {
+                    count[k] += 1;
+                    continue;
+                }
                 count[nearest] += 1;
             }
             self.n_multi_populated += count.iter().all(|&c| c > 0) as usize;
+        }
+        // Each outer star of a hierarchy carries a system of its own, not only
+        // a ring. Attribution is `find_parent`'s (mass-weighted nearest host),
+        // the same call the renderer and the early-evolution pass use.
+        for &s in hosts.iter().skip(2) {
+            self.n_outer += 1;
+            let has = (0..b.len()).any(|i| {
+                b.origin[i] == BodyOrigin::Spawned
+                    && matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet)
+                    && find_parent(b, i) == Some(s)
+            });
+            self.n_outer_planet += has as usize;
         }
     }
 }
@@ -282,6 +306,12 @@ fn main() {
         pct(c.n_multi_populated, c.n_multi),
         c.n_multi_populated,
         c.n_multi
+    );
+    println!(
+        "outer     {:.0}% of outer stars have planets ({}/{})   (each component keeps its own system)",
+        pct(c.n_outer_planet, c.n_outer),
+        c.n_outer_planet,
+        c.n_outer
     );
     println!(
         "planets   {:.2}/system  hosts with >=1: {:.1}%   terrestrial {:.2}  neptune {:.2}  giant {:.2}",

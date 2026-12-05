@@ -537,6 +537,11 @@ const P_QUAD_GIVEN_TRIPLE: f64 = 0.20;
 /// Outermost allowed semi-major axis of a hierarchical star, AU.
 const OUTER_A_MAX_AU: f64 = 3000.0;
 
+/// Fewest ring tracers an outer star keeps when its budget is shared with a
+/// planetary system. Matches `BELT_MIN_TRACERS`, so even a star whose frame
+/// used every other body still shows a ring.
+pub const OUTER_RING_MIN: usize = 3;
+
 pub const GIANT_FRACTION: f64 = 0.40;
 
 pub const ROCKY_A_MIN: f64 = 0.4;

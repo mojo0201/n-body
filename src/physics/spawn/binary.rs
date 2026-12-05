@@ -414,6 +414,65 @@ pub(in crate::physics) fn outer_star_hill(b: &Bodies, star: usize) -> f64 {
     d * (b.m[star] / (3.0 * m_in)).cbrt()
 }
 
+/// Build a planetary system around an outer star of a hierarchy, inside the
+/// star's Hill sphere about the inner system.
+///
+/// `spawn_ms_frame` builds the frame in the reference plane, so the bodies are
+/// re-embedded at the star (`embed_frame_at_host`) and rotated onto the star's
+/// own disc plane (`rotate_frame_to_normal`). Planets, moons and belts then
+/// share one disc. `disc_normal` is the unit normal of that plane.
+///
+/// `budget` is what the caller reserved for this star minus the ring's
+/// minimum; the ring receives whatever this function leaves. A star whose
+/// Hill sphere leaves less than three inner edges of room gets no planets —
+/// the material there really is circumbinary/interstellar, which the ring
+/// models. Returns the number of bodies added.
+pub(in crate::physics) fn spawn_outer_star_system(
+    b: &mut Bodies,
+    star: usize,
+    s: &OuterStar,
+    r_hill_gm: f64,
+    disc_normal: [f64; 3],
+    budget: usize,
+    rng: &mut XorShift,
+) -> usize {
+    if budget == 0 || b.dead[star] {
+        return 0;
+    }
+    let au = au_in_gm();
+    let r_hill_au = r_hill_gm / au;
+    // The Hill radius is the hard ceiling. The star's closest approach to the
+    // inner system caps it again (when the star is at periapsis the planets
+    // must still clear it), and 60 AU keeps the frame inside the same
+    // render/cluster envelope the ring uses.
+    let q_star_au = s.a_au * (1.0 - s.ecc);
+    let zone_hi = (0.40 * r_hill_au).min(0.50 * q_star_au).min(60.0);
+    let r_star_au = (b.r[star] / au).max(1e-5);
+    let p0 = compact_period_p0(rng);
+    let zone_lo = inner_edge_au(p0, b.m[star], r_star_au);
+    if !(zone_hi >= 3.0 * zone_lo) {
+        return 0;
+    }
+    let fr = Frame {
+        centre: (b.x[star], b.y[star], b.vx[star], b.vy[star], b.m[star]),
+        m_class_sun: b.m[star] / M_SUN_ME,
+        lum: luminosity_of(b, star).max(1e-6),
+        inner_au: zone_lo,
+        a_lo_au: zone_lo,
+        a_hi_au: zone_hi,
+        hj_floor_au: (2.5 * r_star_au).max(0.005),
+        occ_scale: 1.0,
+        m_star: b.m[star],
+        age_gyr: b.age_gyr[star],
+    };
+    let start = b.len();
+    spawn_ms_frame(b, &fr, budget, rng);
+    let end = b.len();
+    embed_frame_at_host(b, star, start, end);
+    rotate_frame_to_normal(b, star, start, end, disc_normal, (0.0, 0.0));
+    end - start
+}
+
 /// A cold debris ring about an outer star of a hierarchy, `budget` bodies —
 /// Kuiper-like, at 5–56 AU where the star's Hill radius allows it.
 ///

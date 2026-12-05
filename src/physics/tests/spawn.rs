@@ -1544,6 +1544,14 @@ fn spawn_wide_binaries_populate_both_stars() {
             if i == host || i == other || is_host_kind(b.kind[i]) {
                 continue;
             }
+            let parent = find_parent(&b, i);
+            // A planet of a tertiary belongs to that star, not to the pair,
+            // even when the pair is wide enough that raw distance puts it
+            // (barely) nearer one of the two stars. `find_parent` is the
+            // attribution the renderer and the early-evolution pass use.
+            if matches!(parent, Some(p) if is_host_kind(b.kind[p]) && p != other) {
+                continue;
+            }
             let d_other = dist3(&b, i, ref_other);
             if d_other >= dist3(&b, i, ref_host) {
                 continue;
@@ -1555,9 +1563,13 @@ fn spawn_wide_binaries_populate_both_stars() {
             {
                 continue;
             }
+            if parent != Some(other) {
+                continue;
+            }
             companion_planets += 1;
+            let o = orbit_info(&b, i, other);
             assert!(
-                orbit_info(&b, i, other).bound,
+                o.bound,
                 "seed {seed}: companion planet {i} unbound from star {other}"
             );
             let a = osc_a3(&b, i, ref_other) / au_in_gm();
@@ -1759,9 +1771,10 @@ fn inclined_s_type_pair_survives_early_evolution() {
 }
 
 /// A tertiary or quaternary star is a component of the multiple too, so it gets
-/// a debris ring of its own — before this it was a bare star hundreds of AU
-/// out. The ring must also stay inside the star's Hill sphere, or it would be
-/// picked up by the inner system rather than orbiting its own star.
+/// bodies of its own — a debris ring, and (when its Hill sphere leaves room) a
+/// planetary system, which `spawn_outer_stars_get_their_own_planets` checks.
+/// The bodies counted here stay in the ring window and nearer to this star than
+/// to any other; before this feature an outer star was a bare point mass.
 #[test]
 fn spawn_hierarchy_outer_stars_get_a_ring() {
     let (mut outers, mut ringed) = (0usize, 0usize);
@@ -1791,6 +1804,73 @@ fn spawn_hierarchy_outer_stars_get_a_ring() {
         ringed * 10 >= outers * 9,
         "outer star rings: {ringed}/{outers}"
     );
+}
+
+/// Every star of a multiple carries bodies of its own: an outer star's Hill
+/// sphere now hosts a planetary system, not just a ring. Each such planet must
+/// be bound to its own star, attributed to it by `find_parent` (so the app's
+/// orbit lines and the early-evolution pass agree), and inside the 60 AU frame
+/// envelope.
+#[test]
+fn spawn_outer_stars_get_their_own_planets() {
+    let (mut outers, mut with_planets, mut n_planets) = (0usize, 0usize, 0usize);
+    for seed in 0..600u128 {
+        let mut b = Bodies::with_capacity(200);
+        let _ = spawn_system_opts(&mut b, 200, seed, 0.0);
+        let stars: Vec<usize> = (0..b.len()).filter(|&i| is_host_kind(b.kind[i])).collect();
+        for &s in stars.iter().skip(2) {
+            outers += 1;
+            let mut here = 0usize;
+            for i in 0..b.len() {
+                if is_host_kind(b.kind[i])
+                    || b.origin[i] != BodyOrigin::Spawned
+                    || !matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet)
+                    || is_moon(&b, i)
+                {
+                    continue;
+                }
+                if find_parent(&b, i) != Some(s) {
+                    continue;
+                }
+                let o = orbit_info(&b, i, s);
+                assert!(
+                    o.bound,
+                    "seed {seed}: planet {i} unbound from outer star {s}"
+                );
+                let a = o.semi_major / au_in_gm();
+                assert!(
+                    a > 0.0 && a <= 60.0 * 1.001,
+                    "seed {seed}: outer-star planet {i} at {a} AU"
+                );
+                here += 1;
+            }
+            n_planets += here;
+            with_planets += (here > 0) as usize;
+        }
+    }
+    eprintln!("outer stars {outers}: {with_planets} with planets ({n_planets} planets)");
+    assert!(outers >= 20, "only {outers} outer stars in 600 seeds");
+    assert!(
+        with_planets * 5 >= outers * 2,
+        "only {with_planets}/{outers} outer stars have planets"
+    );
+}
+
+/// The outer-star frames and rings come out of their reserved budget: the
+/// global body-count ceiling still holds at every slider position.
+#[test]
+fn outer_star_frames_respect_the_body_budget() {
+    for count in [60usize, 120, 300] {
+        for seed in 0..80u128 {
+            let mut b = Bodies::with_capacity(count);
+            spawn_system_opts(&mut b, count, seed, 0.0);
+            assert!(
+                b.len() <= count,
+                "count {count} seed {seed}: {} bodies",
+                b.len()
+            );
+        }
+    }
 }
 #[test]
 fn spawn_interstellar_object_is_inbound_and_logged() {
