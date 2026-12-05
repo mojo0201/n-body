@@ -107,9 +107,11 @@ every later draw.
 - Main-sequence winds: a Reimers-type rate (Ṁ ∝ L·R/M, about 2e-14 M☉/yr for
   the Sun) shrinks every star over its life, so its planets drift outward
   adiabatically; a close companion captures a fraction of the wind.
-- System ages follow a two-component star-formation history (70 % old,
-  10 ± 2 Gyr; 30 % young, 2.5 Gyr e-folding), truncated at the age of the
-  universe, so young discs and debris belts are common enough to see.
+- System ages follow a three-component local star-formation history: 65 %
+  thin disk (uniform 0–11 Gyr), 25 % young (2.5 Gyr e-folding, truncated at
+  11 Gyr), and 10 % thick disk (10–13 Gyr). The median is ~5 Gyr, a quarter of
+  systems are younger than 2 Gyr, and the 10 % thick-disk tail is what lets a
+  few Gyr-old giants and old debris belts appear at their observed rates.
 - Giant phases, supernova kicks, white dwarf / brown dwarf cooling, remnants.
 - Spectral class `star_class` runs M..O, with the B/O divide at 16 M☉: an O star
   reads as "O-type star" in the body list and the inspector rather than as its
@@ -137,41 +139,50 @@ every later draw.
   hole, or a parent cache that is stale after an edit) the label falls back to
   the mass class alone.
 - Gas giants in ~70 % of systems carry 2–6 regular moons (the first pair in a
-  2:1 commensurability), and ~10 % of those get a captured, retrograde
+  2:1 commensurability, and neighbouring moons at least four mutual Hill radii
+  apart), and ~10 % of those get a captured, retrograde
   irregular at a few Hill radii. Spawned moons stay inside 0.25 Hill radii
   (`MOON_SPAWN_HILL_FRAC`, half the radius `find_parent` uses to *classify* a
   moon), so the inward migration of the early-evolution pass cannot push one
   outside its planet's Hill reach and silently re-parent it to the star.
 - Spawn statistics, measured with `cargo run --release --example spawn_census`
-  (200 seeds at 600 bodies, early evolution off): primaries follow a Kroupa
+  (300 seeds at 600 bodies, early evolution off): primaries follow a Kroupa
   (2001) IMF over [0.08, 50] M☉ with the two-piece branch weight taken from the
-  integral itself (61.4 % below 0.5 M☉, median 0.33 M☉); ~25 % of systems have a
-  stellar companion (planet occurrence on each component is halved inside
-  ~10 AU and returns to the single-star rate by ~100 AU), a few percent of
-  those circumbinary (`CBP_OCC_MAX`);
+  integral itself (61.4 % below 0.5 M☉, median 0.33 M☉); ~33 % of systems have a
+  companion — a stellar one from `binary_fraction`, or a wide 13–80 M_J brown
+  dwarf at 10–300 AU for ~1 % of FGK singles (the brown-dwarf desert keeps it
+  wide). Planet occurrence on each component of an S-type pair is halved inside
+  ~10 AU and returns to the single-star rate by ~100 AU, and a few percent of
+  close pairs are circumbinary (`CBP_OCC_MAX`);
   ~1 % of FGK hosts get a hot Jupiter and half of those keep a distant giant
   beyond 1 AU (Knutson 2014); ~2 % of chain-free hosts get a 5–20 M⊕ Neptune at
-  0.04–0.15 AU, clear of the P < 4 d desert; ~6 % of systems host a giant,
-  boosted 10^(2[Fe/H]) for metal-rich hosts; and a planetesimal belt survives
-  around ~80 % of old stars and ~90 % of young ones. That is the *intrinsic*
-  rate; the IR-excess proxy (`debris_excess_detectability`) yields ~23 % of
-  old solar-type systems, the observed survey rate, because most belts are
+  0.04–0.15 AU, clear of the P < 4 d desert; ~0.7 % get an ultra-short-period
+  planet (P = 0.2–1 d, 0.5–3 M⊕); ~6 % of systems host a giant, boosted
+  10^(2[Fe/H]) for metal-rich hosts; and a planetesimal belt survives around
+  ~80 % of old stars and ~90 % of young ones. That is the *intrinsic* rate; the
+  IR-excess proxy (`debris_excess_detectability`) yields ~30 % of old
+  solar-type systems, close to the observed survey rate, because most belts are
   too faint to detect. Chains space neighbours by
   a 1.4–2.2 period ratio, floored at 8 mutual Hill radii. The channels are
-  correlated where the data say they are: a cold giant host is about 1.5× as
-  likely to keep an inner chain (P(chain|giant) ≈ 0.53 versus ≈ 0.40 overall),
-  warm Jupiters are ~7 % of giant hosts and hot Jupiters ~11 % of them, and a
-  chain inside a packed multi-giant system is suppressed by a private-stream
-  joint prior (2000-system matrix census at 60 bodies, `joint_architecture_matrix_matches_literature`).
+  correlated where the data say they are: a cold giant host is about twice as
+  likely to keep an inner chain, warm Jupiters appear in a substantial
+  fraction of giant hosts, and a chain inside a packed multi-giant system is
+  suppressed by a private-stream joint prior (2000-system matrix census at 60
+  bodies, `joint_architecture_matrix_matches_literature`). The census now also
+  reports the median system age (~5 Gyr, 6 % under 0.5 Gyr), the median
+  stellar spin period (~44 d), and Jupiter-family versus Oort-cloud comets.
 - Every component of a multiple is its own system. In an S-type pair each star
   gets its own planetary system and belt inside its own Holman–Wiegert zone,
   with the body budget split by mass (the host keeps at least half), so a wide
   pair shows two populated systems rather than one star with planets and a bare
   companion. A tertiary or quaternary star of a hierarchy carries a planetary
   system of its own inside its Hill sphere (out to 60 AU) *and* a cold debris
-  ring (0.15–0.5 Hill radii, with its outer edge capped at 10 snow lines, so an
-  M dwarf's ring stays a few AU out and an A star's can reach 56 AU), so every
-  star of a multiple is a system rather than a bare point mass.
+  ring (0.15–0.5 Hill radii, starting outside the frame's own stability limit,
+  with its outer edge capped at 10 snow lines, so an M dwarf's ring stays a few
+  AU out and an A star's can reach 56 AU). The ring's measured mass is 0.2×
+  `belt_mass_earth_outer` rather than one tracer-mass draw per body, so the
+  body-count slider changes its resolution, not its mass. Every star of a
+  multiple is therefore a system rather than a bare point mass.
   All of it draws from private streams seeded from the pair or the star, so no
   seed is renumbered. `spawn_census` reports both the fraction of multiples
   where every star has bodies and the fraction of outer stars with planets.
@@ -202,7 +213,12 @@ every later draw.
 
 **Tides and spin**
 - Planets and moons have spin (day length lazily initialised: 10 h giants, 24 h
-  others). Every bound pair runs a tide in *both* directions: the host's bulge
+  others). Stars are spawned with a rotation period from the Skumanich law,
+  `P ≈ 25 d · √(age / 4.6 Gyr)` with a mass dependence (M dwarfs slower,
+  massive stars faster) and a 0.12-dex scatter: the Sun gets ~24 d, a 100-Myr
+  star ~3.6 d, a 10-Gyr star ~38 d. Brown dwarfs start at 0.5–2 d. The spin
+  comes from a private stream keyed on the body, and it is a scalar about +z
+  (no obliquity). Every bound pair runs a tide in *both* directions: the host's bulge
   takes angular momentum from the orbit into the host's spin (inward migration
   while the host rotates slower than the orbit, outward while it spins faster),
   and the planet's bulge despins it toward corotation — tidal locking — and
@@ -255,6 +271,13 @@ every later draw.
   happened before an old disk dispersed; young systems are skipped because they
   get the live early-evolution pass instead. It is an end-state proxy, not a
   formation simulation: no in-situ growth and no N-body integration.
+- After that, `P_SCATTER_HISTORY` (25 %) of old giant hosts get a **scattering
+  end-state**: a Rayleigh kick in eccentricity (capped at 0.8) and inclination
+  (up to 40°), at fixed semi-major axis, with each moon moved rigidly by its
+  giant's Δ state. The kick is kept only if the layout remains Hill-stable and
+  no two giant orbits cross; otherwise every giant is restored exactly. Hot
+  Jupiters inside 0.1 AU are never kicked. This is what makes old field giants
+  eccentric without an N-body integration.
 
 **Small bodies**
 - Yarkovsky transverse acceleration for belt, Trojan, Hilda, debris and
@@ -289,6 +312,17 @@ every later draw.
 - A system carries a Poisson handful of evolved comets (mean 2.5, capped at 8)
   with semi-major axes of 20–500 AU — the ecliptic and Halley-type populations.
   The Oort cloud proper is not modelled: it lies beyond the culling radius.
+  A separate private-stream channel adds 0–2 **Jupiter-family comets** at
+  3–6 AU with e = 0.2–0.6 and an 8° inclination spread, using only body budget
+  that belts, long-period comets and background debris left unused. The census
+  prints the two families separately.
+- A giant-free system with a cold Neptune (10–50 M⊕ beyond the snow line) gets
+  a **Neptune-sculpted** small-body architecture rather than a sparse one: the
+  Kuiper belt starts at the Neptune's 3:2 resonance and the 2:1 resonance sits
+  inside it, the scattered tail's pericentre is tied to the Neptune's orbit,
+  and the asteroid belt ends at 60 % of the Neptune's semi-major axis. Trojans
+  and Kirkwood gaps are omitted: a Neptune-mass perturber does not carve the
+  deep gaps Jupiter does.
 - The two populations *between* the belts and the planets are Centaurs (icy
   escaped KBOs, log-uniform 5–30 AU, e ≤ 0.7) and near-Earth objects (rocky,
   0.6–1.3 AU, e ≤ 0.6 — the population Yarkovsky is measured on, and the only
@@ -434,10 +468,10 @@ body count while building it, so its cap holds for whatever the preset contains
 
 ```
 cargo run --release --bin nbody-rust       # the app
-cargo test --lib                           # 746 headless physics tests
+cargo test --lib                           # 786 headless physics tests
 cargo clippy --all-targets -- -D warnings  # what CI enforces
 scripts/ci.sh                              # the whole gate
-scripts/ci-slow.sh                         # the 14 ignored tests, ~27 min
+scripts/ci-slow.sh                         # the 15 ignored tests, ~27 min
 ```
 
 - The tests live in `src/physics/tests/`, one module per area: forces and the
@@ -451,9 +485,9 @@ scripts/ci-slow.sh                         # the 14 ignored tests, ~27 min
   headless CLI contract (`--n 0` → exit 2, `--min-ratio` fail/pass, `--json`,
   `--quiet --json` prints exactly one line, a `--solar` smoke run), builds every
   example, and checks `scripts/sweep.sh`'s TSV shape.
-- Fourteen tests are `#[ignore]`d: together they take ~23 min serially, and each
+- Fifteen tests are `#[ignore]`d: together they take ~27 min serially, and each
   saturates every core while it runs, so they cannot share the machine with
-  anything else. Five are spawn-statistics sweeps running 1 000–4 000 full
+  anything else. Six are spawn-statistics sweeps running 1 000–4 000 full
   `spawn_system` draws (each draw runs the early-evolution integrator), one
   integrates the solar preset 10 000 steps to keep the Moon bound to Earth, and
   eight are long integration/smoke runs — the solar preset with its belts,
@@ -473,9 +507,10 @@ scripts/ci-slow.sh                         # the 14 ignored tests, ~27 min
 ## Not yet modelled
 
 - **Spin axes.** `spin` is a scalar angular momentum about +z: no obliquity,
-  precession or YORP. Tides assume the spin axis is aligned with the orbit
-  normal, which is exact for prograde, low-inclination orbits and off by cos i
-  otherwise.
+  precession or YORP. Stellar rotation *is* initialized (Skumanich law, see
+  Tides and spin), but the axis is aligned with the reference plane. Tides
+  assume the spin axis is aligned with the orbit normal, which is exact for
+  prograde, low-inclination orbits and off by cos i otherwise.
 - **Live instabilities (partly).** Most spawned architectures are relaxed in the
   sandboxed `early_evolution` pass at spawn time. About 12 % of systems are left
   unrelaxed on purpose, so their packed giants scatter (eject, merge) in the

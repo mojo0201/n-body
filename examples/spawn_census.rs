@@ -106,6 +106,12 @@ struct Census {
     belt_ir_expected: f64,
     n_single_old: usize,
     belt_ir_old: f64,
+    n_usp: usize,
+    n_jfc: usize,
+    n_lpc: usize,
+    n_bd_comp: usize,
+    ages: Vec<f64>,
+    spins_days: Vec<f64>,
 }
 
 impl Census {
@@ -128,9 +134,20 @@ impl Census {
             self.n_bin += 1;
             self.bin_period.push(bi.period_days);
             self.bin_q.push(bi.mass_ratio);
+            if b.kind[bi.companion] == BodyKind::BrownDwarf {
+                self.n_bd_comp += 1;
+            }
             match bi.arch {
                 BinaryArch::PType => self.n_p += 1,
                 _ => self.n_s += 1,
+            }
+        }
+        if b.kind[0] == BodyKind::Star {
+            let age = b.age_gyr[0];
+            self.ages.push(age);
+            let p_days = spin_period_s(b, 0) / 86_400.0;
+            if p_days.is_finite() && p_days > 0.0 {
+                self.spins_days.push(p_days);
             }
         }
         let m_sun = b.m[0] / M_SUN_ME;
@@ -146,6 +163,13 @@ impl Census {
             }
             if b.origin[i] == BodyOrigin::Comet {
                 self.n_comets += 1;
+                // Jupiter-family comets are the short-period tail (a < 10 AU);
+                // the rest are the Oort-cloud population.
+                if elements(b, i).is_some_and(|(a, e)| a < 10.0 && e < 0.8) {
+                    self.n_jfc += 1;
+                } else {
+                    self.n_lpc += 1;
+                }
                 continue;
             }
             if b.origin[i] != BodyOrigin::Spawned {
@@ -167,9 +191,17 @@ impl Census {
             };
             self.a_all.push(a);
             let m = b.m[i];
+            let m_host = b.m[parent].max(1.0) / M_SUN_ME;
+            let p_days = 365.25 * (a * a * a / m_host).sqrt();
             if m < 5.0 {
                 self.n_terr += 1;
                 self.e_terr.push(e);
+                // A USP is defined by period, not by an absolute semi-major
+                // axis: a 2-day chain planet around a 0.1 M☉ star sits inside
+                // 0.02 AU without being an ultra-short-period planet.
+                if p_days < 1.05 {
+                    self.n_usp += 1;
+                }
             } else if m < 50.0 {
                 self.n_nep += 1;
                 self.e_nep.push(e);
@@ -183,6 +215,8 @@ impl Census {
                     self.n_hj += 1;
                     let outer = (1..b.len()).any(|j| {
                         j != i
+                            && b.kind[j] == BodyKind::Planet
+                            && b.origin[j] == BodyOrigin::Spawned
                             && b.m[j] > 50.0
                             && ((b.x[j] - b.x[0]).powi(2) + (b.y[j] - b.y[0]).powi(2)).sqrt() / au
                                 > 1.0
@@ -338,6 +372,10 @@ fn main() {
     let (mut nb, mut ms) = (c.n_bodies.clone(), c.m_star.clone());
     let (mut bp, mut bq) = (c.bin_period.clone(), c.bin_q.clone());
     let (mut et, mut en, mut eg) = (c.e_terr.clone(), c.e_nep.clone(), c.e_giant.clone());
+    let (mut ages, mut spins) = (c.ages.clone(), c.spins_days.clone());
+    let (med_age, med_spin) = (median(&mut ages), median(&mut spins));
+    let young_age = c.ages.iter().filter(|&&a| a < 0.5).count();
+    let thick_age = c.ages.iter().filter(|&&a| a > 10.0).count();
     let below = ms.iter().filter(|&&m| m < 0.5).count();
     let above = ms.iter().filter(|&&m| m > 1.0).count();
     let med_bodies = median_usize(&mut nb);
@@ -374,10 +412,16 @@ fn main() {
         pct(above, ms.len())
     );
     println!(
-        "binary    {:.1}% of systems  S {} P {}  median P {med_p:.3e} d  median q {med_q:.2}",
+        "binary    {:.1}% of systems  S {} P {}  BD companions {}  median P {med_p:.3e} d  median q {med_q:.2}",
         pct(c.n_bin, n),
         c.n_s,
-        c.n_p
+        c.n_p,
+        c.n_bd_comp
+    );
+    println!(
+        "age       median {med_age:.1} Gyr  <0.5: {:.0}%  >10: {:.0}%   median spin {med_spin:.1} d",
+        pct(young_age, c.ages.len()),
+        pct(thick_age, c.ages.len())
     );
     println!(
         "multiple  every star carries bodies in {:.0}% of them ({}/{})   (each component keeps its own disc)",
@@ -440,10 +484,11 @@ fn main() {
         "e         terrestrial {med_et:.2}  neptune {med_en:.2}  giant {med_eg:.2}   (observed ~0.05 / ~0.10 / ~0.20)"
     );
     println!(
-        "hot       HJ {:.2}% of FGK, {:.0}% with a distant giant   Neptunes <0.15 AU {:.1}% of hosts (chains + channel)   CBP systems {}/{}",
+        "hot       HJ {:.2}% of FGK, {:.0}% with a distant giant   Neptunes <0.15 AU {:.1}% of hosts (chains + channel)   USPs {:.2}% of hosts   CBP systems {}/{}",
         pct(c.n_hj, c.n_fgk_hosts),
         pct(c.n_hj_companion, c.n_hj),
         pct(c.n_hot_nep, n),
+        pct(c.n_usp, n),
         c.n_p,
         c.n_bin
     );
@@ -453,9 +498,11 @@ fn main() {
         c.n_moons as f64 / c.n_giant.max(1) as f64
     );
     println!(
-        "belts     {:.0}% of systems   {:.0} belt bodies/system   comets {:.2}/system",
+        "belts     {:.0}% of systems   {:.0} belt bodies/system   comets {:.2}/system (JFC {:.2}, LPC {:.2})",
         pct(c.n_belt_systems, n),
         c.belt_bodies as f64 / n as f64,
-        c.n_comets as f64 / n as f64
+        c.n_comets as f64 / n as f64,
+        c.n_jfc as f64 / n as f64,
+        c.n_lpc as f64 / n as f64
     );
 }

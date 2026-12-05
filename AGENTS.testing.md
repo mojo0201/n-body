@@ -8,7 +8,7 @@ deterministic. For how to *write* a test and enumerate its cases, see
 
 ## Commands
 
-- `cargo test --lib` — 746 tests; 14 are `#[ignore]`d.
+- `cargo test --lib` — 786 tests; 15 are `#[ignore]`d.
 - `cargo test --lib physics::tests::<module>::<name>` — one test.
 - `scripts/ci-slow.sh` — the 14 slow tests, each in its own process, timed
   against a recorded table (~27 min). Each saturates the rayon pool, so never
