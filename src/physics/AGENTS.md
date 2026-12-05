@@ -12,7 +12,7 @@ changing them.
 
 ## The `Bodies` struct-of-arrays invariant
 
-`Bodies` (`mod.rs`) stores every per-body value in a parallel `Vec`; all ~30
+`Bodies` (`mod.rs`) stores every per-body value in a parallel `Vec`; all ~33
 columns must have equal length. Adding a column means touching every one of
 these hand-written lists, or you will silently break it:
 
@@ -20,6 +20,9 @@ these hand-written lists, or you will silently break it:
 - `Bodies::push`
 - `Bodies::compact` (both the copy loop and the truncate loop)
 - `Bodies::copy_from` (note: it intentionally drops `parent_cache` and clears the `pn_*`/`fx_*` scratch caches)
+- `Bodies::assert_columns_consistent`
+- `presets::append_system`
+- `save::BodySave` plus `capture_body` / `restore_body`
 
 Derived caches (`parent_cache`, `pn_order`/`pn_x0`, `fx_*`) are rebuilt lazily
 and are never carried by `copy_from`.
@@ -30,6 +33,7 @@ and are never carried by `copy_from`.
 - New features use a private RNG derived from the object (e.g. a hash of the body id), not the main stream. A draw that is no longer needed is still consumed to preserve numbering (`spawn_trojan` throws away its node longitude but keeps taking it).
 - Joint architecture is calibrated where the channels meet: `spawn_ms_frame` draws the chain and giant channels independently, then a private-stream prior (`P_KEEP_CHAIN_MULTI_GIANT`) suppresses the chain-inside-packed-multi-giant overlap. `joint_architecture_matrix_matches_literature` pins the matrix; retune constants there rather than adding draws to the main stream.
 - New sub-populations are private-stream channels layered on the same frame: ultra-short-period planets (`P_USP`, 0.2–1 d, 0.5–3 M⊕, suppressed in circumbinary frames via `Frame::p_type` and around hot Jupiters) and Jupiter-family comets (`spawn_jupiter_family_comets`, 3–6 AU, e 0.2–0.6, only leftover body budget). A USP occupies a planet slot (`max_planets_here` is reduced by one) and pushes the chain's inner edge clear of it.
+- Every spawned planet carries an optional world-space spin pole (`Bodies::pole`). `spawn_planet` draws it from a private `tilt_key(id, m_init)` stream (no main-stream draw); presets pin it with `PlanetPreset::obliquity_deg` / `pole_node_deg`. `satellite_plane_normal` resolves a regular moon's or ring's plane in this order: stored pole, mass-weighted mean regular-satellite/ring normal, orbital normal. Preserve the pole in `push`, `compact`, `copy_from`, `append_system`, `rotate_frame_to_normal`, `orient_system` and save/restore; a frame rotation must rotate the pole too.
 - The age mix is a three-component SFH in `sample_system_age`: 65 % thin disk uniform 0–11 Gyr, 25 % young 2.5-Gyr exponential, 10 % thick disk 10–13 Gyr. It is a deliberate re-baseline of every seeded system (the old Gaussian branch consumed one more draw); do not "restore" the old 70/30 mix without re-running the census, `census_matches_literature`, `g_ic_random_architecture_sane` and the wide-binary population test.
 - Parallel force sums reproduce the serial result: split the j-loop at fixed `DIRECT_CHUNK` boundaries and fold partials in emission order — never `rayon::reduce`. The same rule applies to `potential_energy` and `account_gw_loss`.
 - `pn_pair` and `account_gw_loss` must stay in sync: the same pair set and the same `PN_COUPLING_MIN` distance cutoff. Update both together.
@@ -69,10 +73,11 @@ and are never carried by `copy_from`.
 ## Save format
 
 - Types live in `save.rs`; `serde_json`'s `float_roundtrip` gives bit-exact floats on load. `capture_save` refuses NaN. `restore_save` is all-or-nothing and rebuilds `compute_accel` plus the parent cache.
+- Version 5 added `BodySave::pole`; version 4 files load with `pole = None`. Bump `SAVE_VERSION` for any further layout change and keep the older-version load test alongside the round-trip test.
 - Process-wide physics switches (physical mode, gas disk, early evolution, inclination scale) are captured into `AppSave` on save and reapplied on load. Add a new such global to both paths, with `#[serde(default)]` on the field, or old saves silently lose it.
 
 ## Tests
 
-- One module per area under `src/physics/tests/` (798 tests; 15 `#[ignore]`d and slow).
+- One module per area under `src/physics/tests/` (806 tests; 15 `#[ignore]`d and slow).
 - The physical/accelerated switch is process-global: flip it in a test only through the `SimMode` guard (`src/physics/tests/shared.rs`), which serialises and restores it on drop.
 - Add regression tests next to the code they pin (forces, orbits, spawn, presets, save); the fuzz smoke test is the canonical place for broad no-panic checks.

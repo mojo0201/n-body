@@ -209,6 +209,20 @@ every later draw.
   default (realistic), 0 makes every orbit coplanar, which is what
   `examples/baseline.rs` pins. There is no UI control for it yet; the dock only
   *reports* the inclination of the selected body.
+- Every spawned planet also carries a spin pole (`Bodies::pole`, a world-space
+  unit vector). Random planets draw their obliquity from a private stream keyed on
+  the body id and initial mass: most are near their orbit normal, with a broad
+  tilted tail and a small isotropic component (gas giants widest, rocky
+  planets narrowest). Regular moons and rings follow that equatorial plane;
+  irregular moons keep their own captured retrograde orbits. A preset can pin
+  the pole with `"obliquity_deg"` (and `"pole_node_deg"`), and a ring can
+  override it with `"inc_deg"`/`"node_deg"`.
+- The Solar System preset carries measured obliquities: Mercury 0.034°, Venus
+  177.4°, Earth 23.44°, Mars 25.19°, Jupiter 3.13°, Saturn 26.73°, Uranus
+  97.77°, Neptune 28.32°, Pluto 122.53° and Chariklo 57.8°. This is what puts
+  Saturn's rings at 26.7° and Uranus' at 97.8° instead of nearly flat. Pole
+  nodes default to 0, matching the preset moons' `node_deg` convention; the
+  measured magnitudes are what the ring/moon alignment pins.
 - The octree, osculating elements, moon orbits, orbit lines and the timeline are
   all 3D; nothing is projected onto the ecliptic.
 
@@ -218,8 +232,10 @@ every later draw.
   `P ≈ 25 d · √(age / 4.6 Gyr)` with a mass dependence (M dwarfs slower,
   massive stars faster) and a 0.12-dex scatter: the Sun gets ~24 d, a 100-Myr
   star ~3.6 d, a 10-Gyr star ~38 d. Brown dwarfs start at 0.5–2 d. The spin
-  comes from a private stream keyed on the body, and it is a scalar about +z
-  (no obliquity). Every bound pair runs a tide in *both* directions: the host's bulge
+  *magnitude* comes from a private stream keyed on the body; the separate
+  `Bodies::pole` carries obliquity for satellite and ring geometry. Tides still
+  use the scalar spin about +z, so a strongly tilted planet's tidal torque is
+  not yet projected onto its true axis. Every bound pair runs a tide in *both* directions: the host's bulge
   takes angular momentum from the orbit into the host's spin (inward migration
   while the host rotates slower than the orbit, outward while it spins faster),
   and the planet's bulge despins it toward corotation — tidal locking — and
@@ -342,15 +358,16 @@ every later draw.
   injects an interstellar object or a rogue planet into the live system.
   The three new preset files are `damocloid.json`, `active_asteroid.json`
   and `irregular_moon.json`; the canonical names are accepted by the preset
-  parser and by saves (format version 4).
-- Rings are up to 30 icy particles in the planet's orbital plane (`add_ring`:
+  parser and by saves (format version 5).
+- Rings are up to 30 icy particles in the planet's equatorial plane (`add_ring`:
   the panel's slider spawns 1e-4 of the planet's mass over 1.4–2.6 R_p — visible
   but ~4000× Saturn's 2.6e-8). A preset declares the measured ring instead, in
   planet radii: `"rings": { "particles": 30, "mass_frac": 2.6e-8, "r_in": 1.24,
-  "r_out": 2.33 }`. The particles come from their own seeded stream, so a ring
-  never renumbers a preset's phases, and an over-heavy ring (> 1e-3 M_p), one
-  starting inside the planet, or one that would contain a declared moon raises a
-  warning. `solar_system.json` gives all four giants their rings: Saturn's
+  "r_out": 2.33 }`; an optional `"inc_deg"`/`"node_deg"` overrides the
+  planet's pole for a deliberately non-equatorial ring. The particles come from
+  their own seeded stream, so a ring never renumbers a preset's phases, and an
+  over-heavy ring (> 1e-3 M_p), one starting inside the planet, or one that
+  would contain a declared moon raises a warning. `solar_system.json` gives all four giants their rings: Saturn's
   bright main rings at their real mass, and Jupiter's, Uranus' and Neptune's
   tenuous ones as faint dust bands (Neptune's five named rings as one, without
   the transient Adams-ring arcs). Jupiter's band stops at 2.4 planet radii, just
@@ -479,7 +496,7 @@ body count while building it, so its cap holds for whatever the preset contains
 
 ```
 cargo run --release --bin nbody-rust       # the app
-cargo test --lib                           # 798 headless physics tests
+cargo test --lib                           # 806 headless physics tests
 cargo clippy --all-targets -- -D warnings  # what CI enforces
 scripts/ci.sh                              # the whole gate
 scripts/ci-slow.sh                         # the 15 ignored tests, ~27 min
@@ -517,11 +534,12 @@ scripts/ci-slow.sh                         # the 15 ignored tests, ~27 min
 
 ## Not yet modelled
 
-- **Spin axes.** `spin` is a scalar angular momentum about +z: no obliquity,
-  precession or YORP. Stellar rotation *is* initialized (Skumanich law, see
-  Tides and spin), but the axis is aligned with the reference plane. Tides
-  assume the spin axis is aligned with the orbit normal, which is exact for
-  prograde, low-inclination orbits and off by cos i otherwise.
+- **Spin dynamics.** Random planets have a stored pole (and presets can pin it),
+  but it is static: no precession, no YORP, and no tidal realignment. `spin` is
+  still a scalar angular momentum about +z, so tides assume the spin axis is
+  aligned with the orbit normal — exact for a prograde, low-obliquity planet
+  and increasingly wrong for a Uranus-like tilt. Stellar rotation is
+  initialized from the Skumanich law, but stars have no stored pole.
 - **Live instabilities (partly).** Most spawned architectures are relaxed in the
   sandboxed `early_evolution` pass at spawn time. About 12 % of systems are left
   unrelaxed on purpose, so their packed giants scatter (eject, merge) in the
@@ -529,8 +547,9 @@ scripts/ci-slow.sh                         # the 15 ignored tests, ~27 min
 - **Hydrodynamics.** Gas-disk migration is a 1D torque prescription (Type I/II),
   with no disk self-gravity or gap-opening feedback, and fragmentation is a
   debris model with a Roche limit, not a hydrocode.
-- **Yarkovsky obliquity.** The spin sense is a hidden ± derived from the body id,
-  so there is no seasonal Yarkovsky and no YORP spin-up.
+- **Yarkovsky obliquity.** The stored pole does not feed Yarkovsky yet: the spin
+  sense is still a hidden ± derived from the body id, so there is no seasonal
+  Yarkovsky and no YORP spin-up.
 - **Interior structure of compact objects.** Remnant radii come from closed-form
   mass–radius laws, not an equation of state: white dwarfs interpolate a
   measured/model table (`WD_R_TABLE`, 0.2–1.4 M☉) and neutron stars a mild
