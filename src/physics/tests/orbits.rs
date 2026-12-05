@@ -50,10 +50,11 @@ fn k_hw_formulas_match_published_values() {
 /// binaries, so 600 seeds leave only ~4 circumbinary systems — too few for the
 /// `n_p > 0` coverage check to be reliable.
 ///
-/// Two intentional skips: moons orbit a planet (their `osc_a` about the
-/// star is not a stability quantity), and third stars orbit the whole
-/// inner system (not just the binary barycentre). Both would produce
-/// false negatives if not excluded.
+/// Three intentional skips: moons orbit a planet (their `osc_a` about the
+/// star is not a stability quantity), planets orbiting a third star are not
+/// part of this binary's architecture, and third stars orbit the whole inner
+/// system (not just the binary barycentre). All would produce false negatives
+/// if not excluded.
 #[test]
 #[ignore = "1 200 spawns of 60 bodies; ~50 s, and saturates the rayon pool. Run with -- --ignored"]
 fn k_binary_ic_respects_stability_limits() {
@@ -176,6 +177,12 @@ fn k_binary_ic_respects_stability_limits() {
                     {
                         continue;
                     }
+                    // A planet orbiting a third star is not part of this
+                    // binary's P-type architecture. The new triple/quad
+                    // spawner makes this common enough to matter.
+                    if !matches!(find_parent(&b, i), Some(p) if p == 0 || p == 1) {
+                        continue;
+                    }
                     let a = osc_a3(&b, i, bary);
                     assert!(
                         a >= lim * 0.999,
@@ -207,6 +214,11 @@ fn k_binary_ic_respects_stability_limits() {
                         || !matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet)
                         || is_moon(&b, i)
                     {
+                        continue;
+                    }
+                    // A planet orbiting a third star is not an S-type planet
+                    // of either binary component (seed 9 is one such triple).
+                    if !matches!(find_parent(&b, i), Some(p) if p == h || p == o) {
                         continue;
                     }
                     // A frame's bodies all stay inside its `a_hi < a/2`, so the
