@@ -91,16 +91,40 @@ pub(in crate::physics) fn spawn_aged_primary(
     kind: BodyKind,
     rng: &mut XorShift,
 ) -> usize {
-    if kind != BodyKind::Star {
+    // Draw exactly as before, then share the placement logic with the
+    // conditioned path. Keeping the draws here preserves the default seed
+    // sequence bit-for-bit.
+    let age = if kind == BodyKind::Star {
+        sample_system_age(rng)
+    } else {
         // Brown dwarfs cool with their system, so they share the same
         // star-formation history. The remnant kinds are kept for direct
         // callers even though `sample_primary` does not draw them.
-        let age = match kind {
+        match kind {
             BodyKind::BrownDwarf => sample_system_age(rng).max(0.05),
             BodyKind::WhiteDwarf => 0.1 + 9.9 * rng.next_f64(),
             BodyKind::NeutronStar | BodyKind::BlackHole => 1.0 + 9.0 * rng.next_f64(),
             k => default_age_gyr(k),
-        };
+        }
+    };
+    spawn_aged_primary_at(b, m_init, kind, age)
+}
+
+/// Place a primary at a caller-supplied total age.
+///
+/// A star older than its lifetime becomes its remnant, with the excess time
+/// as cooling age; a younger star is placed on the main sequence or giant
+/// branch at the mass and radius `evolve_stars` would have produced. Direct
+/// remnant kinds (WD/NS/BH) keep their kind and use `age` as their cooling
+/// age. This is the conditioned-spawner entry point; `spawn_aged_primary`
+/// samples the age first and then calls it.
+pub(in crate::physics) fn spawn_aged_primary_at(
+    b: &mut Bodies,
+    m_init: f64,
+    kind: BodyKind,
+    age: f64,
+) -> usize {
+    if kind != BodyKind::Star {
         let i = b.push(0.0, 0.0, 0.0, 0.0, m_init, kind);
         b.age_gyr[i] = age;
         // Radius (e.g. a cooling brown dwarf) depends on age.
@@ -112,9 +136,7 @@ pub(in crate::physics) fn spawn_aged_primary(
         }
         return i;
     }
-    // Age from the star-formation history; a star older than its lifetime is
-    // its remnant, with the excess time as its cooling age.
-    let age = sample_system_age(rng);
+    let age = age.clamp(0.0, AGE_UNIVERSE_GYR);
     let t_total = star_total_life_gyr(m_init);
     if age > t_total {
         let (rkind, m_rem) = remnant_of(m_init);

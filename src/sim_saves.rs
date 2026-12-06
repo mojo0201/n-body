@@ -146,7 +146,13 @@ impl SimState {
                 match self.prebuilt.take() {
                     Some(world) => *b = world,
                     None => {
-                        physics::spawn_random_systems(b, self.body_count, seed, n);
+                        physics::spawn_random_systems_with_options(
+                            b,
+                            self.body_count,
+                            seed,
+                            n,
+                            self.random_options.for_system_count(n),
+                        );
                     }
                 }
             }

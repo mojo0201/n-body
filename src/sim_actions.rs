@@ -30,6 +30,9 @@ impl SimState {
         b: &mut Bodies,
         shared: &Shared,
     ) {
+        // Keep the single-system constraints in sync before any spawn path
+        // reads them. `random_options()` already drops them for a population.
+        self.random_options = ui_state.random_options();
         // Systems slider: respawn immediately. Works for both presets, so
         // the user can go from 1 random system to N random systems in one
         // click without touching the preset selector.
@@ -55,7 +58,8 @@ impl SimState {
             // The preset is one system; the mode stays `Random`.
             self.preset = Preset::Random;
             self.last_loaded_preset = Some(slug.clone());
-            ui_state.loaded_preset_slug = Some(slug);
+            ui_state.loaded_preset_slug = Some(slug.clone());
+            ui_state.selected_preset_slug = Some(slug);
             ui_state.pending_count = b.len();
             self.fit(b, vp);
             self.orbit_buf_valid = false;
@@ -71,18 +75,29 @@ impl SimState {
             ui_state.loaded_preset_slug = None;
             match p {
                 Preset::Random => {
+                    ui_state.selected_preset_slug = None;
+                    // The systems slider is a pending value; applying it here
+                    // lets Generate random leave a named preset with the
+                    // count the user just chose.
+                    self.systems = ui_state
+                        .pending_systems
+                        .clamp(1, physics::MAX_SOLAR_SYSTEMS);
                     let (count, seed) = (ui_state.pending_count, ui_state.pending_seed(self.seed));
                     self.begin_spawn(count, seed);
                 }
                 Preset::SolarSystem => {
                     self.spawn_job = None;
                     self.queued_spawn = None;
+                    ui_state.selected_preset_slug = Some("solar_system".to_string());
                     let seed = self.seed;
                     self.reset_with(b, shared, 9, seed);
                     self.fit(b, vp);
                 }
             }
         } else if let (Some(n), Some(seed)) = (act.body_count, act.seed) {
+            self.systems = ui_state
+                .pending_systems
+                .clamp(1, physics::MAX_SOLAR_SYSTEMS);
             self.begin_spawn(n, seed);
         }
         if act.reset {
@@ -339,18 +354,27 @@ impl SimState {
     /// dragging sliders cannot pile up heavy jobs.
     pub(super) fn begin_spawn(&mut self, count: usize, seed: u128) {
         let systems = self.systems.clamp(1, physics::MAX_SOLAR_SYSTEMS);
+        let options = self.random_options.for_system_count(systems);
         if self.spawn_job.is_some() {
-            self.queued_spawn = Some((count, seed, systems));
+            self.queued_spawn = Some((count, seed, systems, options));
         } else {
-            self.start_spawn(count, seed, systems);
+            self.start_spawn(count, seed, systems, options);
         }
     }
 
-    fn start_spawn(&mut self, count: usize, seed: u128, systems: usize) {
+    fn start_spawn(
+        &mut self,
+        count: usize,
+        seed: u128,
+        systems: usize,
+        options: physics::SpawnOptions,
+    ) {
         let body_count = count.max(1);
         let handle = std::thread::spawn(move || {
             let mut world = Bodies::with_capacity(16);
-            physics::spawn_random_systems(&mut world, body_count, seed, systems);
+            physics::spawn_random_systems_with_options(
+                &mut world, body_count, seed, systems, options,
+            );
             world
         });
         self.spawn_job = Some(SpawnJob {
@@ -358,6 +382,7 @@ impl SimState {
             count,
             seed,
             systems,
+            options,
         });
     }
 
@@ -384,9 +409,9 @@ impl SimState {
             return;
         };
         // A newer request supersedes this result: start it instead.
-        if let Some((count, seed, systems)) = self.queued_spawn.take() {
+        if let Some((count, seed, systems, options)) = self.queued_spawn.take() {
             if self.preset == Preset::Random && self.last_loaded_preset.is_none() {
-                self.start_spawn(count, seed, systems);
+                self.start_spawn(count, seed, systems, options);
             }
             return;
         }
@@ -394,6 +419,9 @@ impl SimState {
             return;
         }
         self.systems = job.systems;
+        // Keep the fallback path (no prebuilt world) consistent with the
+        // options this world was generated with.
+        self.random_options = job.options;
         self.prebuilt = Some(world);
         self.reset_with(b, shared, job.count, job.seed);
         self.fit(b, vp);

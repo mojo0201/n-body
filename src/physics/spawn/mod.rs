@@ -1340,6 +1340,16 @@ pub(super) fn sample_imf_mass(rng: &mut XorShift) -> f64 {
     }
 }
 
+/// Draw a brown-dwarf mass in Earth masses.
+///
+/// Substellar mass function dN/dm ∝ m^-0.3 (Kroupa 2001), sampled by
+/// inverting its CDF; one draw. It is flatter than the old log-uniform
+/// (dN/dm ∝ m^-1), so more brown dwarfs sit near the hydrogen-burning limit.
+fn sample_brown_dwarf_mass(rng: &mut XorShift) -> f64 {
+    let (lo, hi) = (BD_M_MIN.powf(0.7), BD_M_MAX.powf(0.7));
+    (lo + (hi - lo) * rng.next_f64()).powf(1.0 / 0.7)
+}
+
 /// Draw the primary of a random system.
 ///
 /// The 85 / 15 split between stellar-mass and brown-dwarf primaries is a
@@ -1356,13 +1366,122 @@ pub(super) fn sample_primary(rng: &mut XorShift) -> (f64, BodyKind) {
     if rng.next_f64() < 0.85 {
         (sample_imf_mass(rng) * M_SUN_ME, BodyKind::Star)
     } else {
-        // Substellar mass function dN/dm ∝ m^-0.3 (Kroupa 2001), sampled by
-        // inverting its CDF; still one draw. It is flatter than the old
-        // log-uniform (dN/dm ∝ m^-1), so more brown dwarfs sit near the
-        // hydrogen-burning limit.
-        let (lo, hi) = (BD_M_MIN.powf(0.7), BD_M_MAX.powf(0.7));
-        let m = (lo + (hi - lo) * rng.next_f64()).powf(1.0 / 0.7);
-        (m, BodyKind::BrownDwarf)
+        (sample_brown_dwarf_mass(rng), BodyKind::BrownDwarf)
+    }
+}
+
+/// Rejection-sampling budget for a conditioned primary. The constraints are
+/// broad enough that ordinary draws succeed almost immediately; the cap only
+/// keeps a pathological request from spinning forever.
+const CONDITIONED_PRIMARY_TRIES: usize = 4096;
+
+/// Draw a main-sequence primary whose total lifetime exceeds `age`.
+///
+/// `binary` asks for enough mass to leave room for a companion above the
+/// hydrogen-burning limit; the companion itself is still drawn from the
+/// normal mass-ratio distribution.
+fn sample_star_for_age(rng: &mut XorShift, fixed_age: Option<f64>, binary: bool) -> (f64, f64) {
+    let mass_floor = if binary {
+        // A 0.08 M_sun primary has no room for a stellar companion. 0.10 is
+        // the smallest ordinary M dwarf that can still have one.
+        0.10 * M_SUN_ME
+    } else {
+        STAR_M_MIN
+    };
+    for _ in 0..CONDITIONED_PRIMARY_TRIES {
+        let m = sample_imf_mass(rng) * M_SUN_ME;
+        if m < mass_floor {
+            continue;
+        }
+        let age = fixed_age.unwrap_or_else(|| sample_system_age(rng));
+        if age <= star_total_life_gyr(m) {
+            return (m, age);
+        }
+    }
+    // The UI clamps ages, so this is only a safety net for a direct caller.
+    // The lowest-mass star is also the longest-lived, making it the best
+    // chance of satisfying a very old requested age.
+    let m = mass_floor;
+    let age = fixed_age
+        .unwrap_or(EARLY_MAX_AGE_GYR)
+        .min(star_total_life_gyr(m));
+    (m, age)
+}
+
+/// Draw a progenitor whose remnant is `target`, at an age old enough for it
+/// to have died.
+fn sample_remnant_for_age(
+    rng: &mut XorShift,
+    target: PrimaryClass,
+    fixed_age: Option<f64>,
+) -> (f64, f64) {
+    let target_kind = match target {
+        PrimaryClass::WhiteDwarf => BodyKind::WhiteDwarf,
+        PrimaryClass::NeutronStar => BodyKind::NeutronStar,
+        PrimaryClass::BlackHole => BodyKind::BlackHole,
+        _ => unreachable!("sample_remnant_for_age called for a non-remnant class"),
+    };
+    for _ in 0..CONDITIONED_PRIMARY_TRIES {
+        let m = sample_imf_mass(rng) * M_SUN_ME;
+        if m < STAR_M_MIN || remnant_of(m).0 != target_kind {
+            continue;
+        }
+        let age = fixed_age.unwrap_or_else(|| sample_system_age(rng));
+        if age > star_total_life_gyr(m) {
+            return (m, age);
+        }
+    }
+    // Safety net for a direct caller with an age below the class minimum:
+    // use a representative progenitor and push the age past its lifetime.
+    // The UI never reaches this path because `min_age_gyr` clamps the slider.
+    let m = match target {
+        PrimaryClass::WhiteDwarf => EVO_MASSIVE_M * 0.999,
+        PrimaryClass::NeutronStar => 10.0 * M_SUN_ME,
+        PrimaryClass::BlackHole => 50.0 * M_SUN_ME,
+        _ => unreachable!(),
+    };
+    let age = fixed_age
+        .unwrap_or_else(|| min_age_gyr(target) + 1.0e-3)
+        .max(star_total_life_gyr(m) + 1.0e-6);
+    (m, age)
+}
+
+/// Draw a primary satisfying `options`, returning `(m_init, kind0, age)`.
+///
+/// `Any` leaves the mass distribution untouched and only fixes the age when
+/// requested. The explicit classes reject draws that cannot satisfy the
+/// request, so the result is always a real member of that class rather than a
+/// clamped or relabelled body.
+fn sample_conditioned_primary(rng: &mut XorShift, options: SpawnOptions) -> (f64, BodyKind, f64) {
+    let fixed_age = options.age_gyr;
+    match options.primary {
+        PrimaryClass::Any => {
+            let (m, kind) = sample_primary(rng);
+            let age = fixed_age.unwrap_or_else(|| sample_system_age(rng));
+            (m, kind, age)
+        }
+        PrimaryClass::SingleStar | PrimaryClass::Binary => {
+            let (m, age) =
+                sample_star_for_age(rng, fixed_age, options.primary == PrimaryClass::Binary);
+            (m, BodyKind::Star, age)
+        }
+        PrimaryClass::BrownDwarf => {
+            let m = sample_brown_dwarf_mass(rng);
+            // The field draw keeps the same 50 Myr floor as
+            // `spawn_aged_primary`; an explicit age is honoured because a
+            // 10 Myr brown dwarf is a real object, not an inconsistency.
+            let age = match fixed_age {
+                Some(age) => age,
+                None => sample_system_age(rng).max(0.05),
+            };
+            (m, BodyKind::BrownDwarf, age)
+        }
+        PrimaryClass::WhiteDwarf | PrimaryClass::NeutronStar | PrimaryClass::BlackHole => {
+            let (m, age) = sample_remnant_for_age(rng, options.primary, fixed_age);
+            // `spawn_aged_primary_at` converts a star older than its lifetime
+            // into the remnant `remnant_of` selects.
+            (m, BodyKind::Star, age)
+        }
     }
 }
 
@@ -1428,6 +1547,109 @@ pub struct SystemInfo {
     pub belt_ir_expected: f64,
 }
 
+/// The kind of primary a single generated system should have.
+///
+/// These are *constraints on the realistic sampler*, not free choices: the
+/// spawner still draws from the IMF, star-formation history and remnant
+/// relations, and rejects draws that cannot satisfy the request. A black
+/// hole is therefore a massive progenitor that has had time to die, never a
+/// one-solar-mass hole placed by hand.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PrimaryClass {
+    /// The current field mixture (the exact pre-options spawn path).
+    #[default]
+    Any,
+    /// A main-sequence primary with no stellar companion.
+    SingleStar,
+    /// A main-sequence primary forced to have a realistic companion.
+    Binary,
+    /// A substellar primary.
+    BrownDwarf,
+    /// A white-dwarf remnant with its realistic progenitor.
+    WhiteDwarf,
+    /// A neutron-star remnant with its realistic progenitor.
+    NeutronStar,
+    /// A black-hole remnant with its realistic progenitor.
+    BlackHole,
+}
+
+impl PrimaryClass {
+    /// Whether this class is a stellar remnant rather than a star or brown
+    /// dwarf. Remnants do not run the young-star early-evolution pass.
+    pub fn is_remnant(self) -> bool {
+        matches!(
+            self,
+            PrimaryClass::WhiteDwarf | PrimaryClass::NeutronStar | PrimaryClass::BlackHole
+        )
+    }
+}
+
+/// Per-generation constraints for a single random system.
+///
+/// `Default` is `Any` at any age, which is the exact pre-options path. A
+/// multi-system population ignores these options: forcing every system in a
+/// cluster to the same type or age would be an artificial population, so the
+/// cluster path uses the realistic field mixture instead.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SpawnOptions {
+    pub primary: PrimaryClass,
+    /// Total system age in Gyr. `None` samples the star-formation history.
+    pub age_gyr: Option<f64>,
+}
+
+impl SpawnOptions {
+    /// Clamp a requested age to the representable range. A non-finite age is
+    /// treated as "no fixed age" rather than being propagated into the spawn.
+    pub fn validated(self) -> Self {
+        Self {
+            primary: self.primary,
+            age_gyr: self
+                .age_gyr
+                .filter(|a| a.is_finite())
+                .map(|a| a.clamp(0.0, AGE_UNIVERSE_GYR)),
+        }
+    }
+
+    /// Options actually used for a population of `n_systems`.
+    pub fn for_system_count(self, n_systems: usize) -> Self {
+        if n_systems > 1 {
+            Self::default()
+        } else {
+            self.validated()
+        }
+    }
+
+    /// Whether early evolution can apply to this single-system request.
+    ///
+    /// Remnants have no young star to evolve. A fixed age at or above
+    /// `EARLY_MAX_AGE_GYR` is already settled; `None` can still draw a young
+    /// system from the field distribution.
+    pub fn allows_early_evolution(self) -> bool {
+        !self.primary.is_remnant() && self.age_gyr.is_none_or(|a| a < EARLY_MAX_AGE_GYR)
+    }
+}
+
+/// Minimum total age at which a primary of `class` can exist.
+///
+/// A remnant needs a progenitor massive enough to have died within the
+/// requested age. The UI uses this to clamp its age slider and explain why a
+/// very young white dwarf or black hole is not offered; the spawner uses the
+/// same bound when a caller bypasses the UI.
+pub fn min_age_gyr(class: PrimaryClass) -> f64 {
+    match class {
+        // Use the most massive progenitor that still makes each remnant:
+        // lifetime falls with mass, so just below the threshold is the
+        // shortest wait before the first such remnant can exist.
+        PrimaryClass::WhiteDwarf => star_total_life_gyr(EVO_MASSIVE_M * 0.999),
+        PrimaryClass::NeutronStar => star_total_life_gyr(EVO_BH_PROGENITOR_M * 0.999),
+        PrimaryClass::BlackHole => star_total_life_gyr(50.0 * M_SUN_ME),
+        PrimaryClass::Any
+        | PrimaryClass::SingleStar
+        | PrimaryClass::Binary
+        | PrimaryClass::BrownDwarf => 0.0,
+    }
+}
+
 /// Probability that a main-sequence star of mass `m_sun` (solar masses) has a
 /// stellar companion (Raghavan 2010, Duchene & Kraus 2013), piecewise.
 pub fn binary_fraction(m_sun: f64) -> f64 {
@@ -1482,6 +1704,26 @@ pub fn spawn_system_with_info(b: &mut Bodies, body_count: usize, seed: u128) -> 
     )
 }
 
+/// Spawn one system with realistic type/age constraints.
+///
+/// `options` only apply to a single system; use
+/// `spawn_random_systems_with_options` for a population. The default options
+/// are bit-identical to `spawn_system_with_info`.
+pub fn spawn_system_with_options(
+    b: &mut Bodies,
+    body_count: usize,
+    seed: u128,
+    options: SpawnOptions,
+) -> SystemInfo {
+    spawn_system_opts_with(
+        b,
+        body_count,
+        seed,
+        if early_evolution() { 1.0 } else { 0.0 },
+        options.for_system_count(1),
+    )
+}
+
 /// `spawn_system_with_info` with the early-evolution relaxation scaled by
 /// `relax_frac` (`0` skips the step; multi-system spawns shorten it).
 pub(in crate::physics) fn spawn_system_opts(
@@ -1490,34 +1732,66 @@ pub(in crate::physics) fn spawn_system_opts(
     seed: u128,
     relax_frac: f64,
 ) -> SystemInfo {
+    spawn_system_opts_with(b, body_count, seed, relax_frac, SpawnOptions::default())
+}
+
+/// `spawn_system_opts` with per-system constraints.
+///
+/// The `SpawnOptions::default()` branch deliberately calls the original
+/// `sample_primary` / `spawn_aged_primary` pair, so existing seeds and tests
+/// remain bit-identical. Options only change the primary draw when set.
+pub(in crate::physics) fn spawn_system_opts_with(
+    b: &mut Bodies,
+    body_count: usize,
+    seed: u128,
+    relax_frac: f64,
+    options: SpawnOptions,
+) -> SystemInfo {
+    let options = options.validated();
     *b = Bodies::with_capacity(body_count);
     b.rng = XorShift::new(seed ^ 0xA5A5_5A5A);
     let mut rng = XorShift::new(seed);
 
     // Host metallicity [Fe/H] in dex (log-normal in Z): mean 0, sigma 0.20.
     b.metallicity = sample_normal(&mut rng, 0.0, 0.20);
-    let (m_init, kind0) = sample_primary(&mut rng);
-    let prim = spawn_aged_primary(b, m_init, kind0, &mut rng);
+    let (m_init, prim) = if options == SpawnOptions::default() {
+        let (m_init, kind0) = sample_primary(&mut rng);
+        let prim = spawn_aged_primary(b, m_init, kind0, &mut rng);
+        (m_init, prim)
+    } else {
+        let (m_init, kind0, age) = sample_conditioned_primary(&mut rng, options);
+        let prim = spawn_aged_primary_at(b, m_init, kind0, age);
+        (m_init, prim)
+    };
     let kind = b.kind[prim];
     // Older disc stars are on average more metal-poor. The local thin disc
     // flattens after ~8 Gyr, so keep the slope shallow (-0.02 dex/Gyr: -0.09
     // dex at 9 Gyr); the widened clamp lets the old tail reach thick-disc
-    // metallicities instead of stopping at -0.25 dex.
+    // metallicities instead of stopping at -0.25 dex. A conditioned system
+    // uses its requested total age, not a remnant's cooling age.
     if kind == BodyKind::Star {
-        b.metallicity += (-0.02 * (b.age_gyr[prim] - 4.0)).clamp(-0.35, 0.05);
+        let age_for_metallicity = options.age_gyr.unwrap_or(b.age_gyr[prim]);
+        b.metallicity += (-0.02 * (age_for_metallicity - 4.0)).clamp(-0.35, 0.05);
     }
 
     let mut remaining = body_count.saturating_sub(1);
     // Main-sequence hosts get a stellar companion with `binary_fraction`;
     // brown-dwarf hosts get a brown-dwarf companion in ~20 % of cases.
-    // Remnant hosts keep their single-body architectures.
+    // Remnant hosts keep their single-body architectures. A conditioned
+    // `SingleStar` suppresses the companion entirely; `Binary` forces one.
     let mut binary: Option<BinaryInfo> = None;
-    let wants_companion = if kind == BodyKind::Star {
-        rng.next_f64() < binary_fraction(m_init / M_SUN_ME)
-    } else if kind == BodyKind::BrownDwarf {
-        rng.next_f64() < 0.20
-    } else {
-        false
+    let wants_companion = match options.primary {
+        PrimaryClass::SingleStar => false,
+        PrimaryClass::Binary => kind == BodyKind::Star && remaining >= BIN_MIN_BODIES,
+        _ => {
+            if kind == BodyKind::Star {
+                rng.next_f64() < binary_fraction(m_init / M_SUN_ME)
+            } else if kind == BodyKind::BrownDwarf {
+                rng.next_f64() < 0.20
+            } else {
+                false
+            }
+        }
     };
     if wants_companion && remaining >= BIN_MIN_BODIES {
         let prim_age = b.age_gyr[prim];
@@ -1529,8 +1803,13 @@ pub(in crate::physics) fn spawn_system_opts(
     // A wide brown-dwarf companion is a separate channel from a stellar one:
     // the BD desert rules out close orbits, and the 1 % rate is an independent
     // population. Drawn from a private stream keyed on the seed, so a system
-    // without the channel keeps its exact main-spawn sequence.
-    if binary.is_none() && kind == BodyKind::Star && remaining >= BIN_MIN_BODIES {
+    // without the channel keeps its exact main-spawn sequence. `SingleStar`
+    // means no companion at all, so that class skips the channel.
+    if options.primary != PrimaryClass::SingleStar
+        && binary.is_none()
+        && kind == BodyKind::Star
+        && remaining >= BIN_MIN_BODIES
+    {
         let m_sun = b.m[prim] / M_SUN_ME;
         let p_bd = if m_sun < 0.5 {
             P_BD_COMPANION * 0.2
@@ -1674,7 +1953,17 @@ pub(in crate::physics) fn spawn_system_opts(
     // draw to the main stream.
     let mut live_rng = XorShift::new(seed ^ 0x4C49_5645_4C59);
     let live_scatter = live_rng.next_f64() < 0.12;
-    if relax_frac > 0.0 && is_early_system(b) && !live_scatter {
+    // The default path keeps its historical young-host rule exactly. An
+    // explicit option set additionally refuses early evolution for remnant
+    // primaries: a cooling white dwarf can be younger than 0.5 Gyr, but it
+    // has no gas disk or young stellar system left to evolve.
+    let options_allow_early = options == SpawnOptions::default()
+        || (options.allows_early_evolution()
+            && !matches!(
+                kind,
+                BodyKind::WhiteDwarf | BodyKind::NeutronStar | BodyKind::BlackHole
+            ));
+    if relax_frac > 0.0 && options_allow_early && is_early_system(b) && !live_scatter {
         evolve_early_scaled(b, relax_frac);
         recenter_com(b);
     }

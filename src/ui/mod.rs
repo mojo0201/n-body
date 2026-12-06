@@ -247,6 +247,15 @@ pub struct ListRow {
     pub period: f64,
 }
 
+/// One row in the Generate tab's system library.
+#[derive(Clone, Debug)]
+struct PresetEntry {
+    slug: String,
+    name: String,
+    reference: Option<String>,
+    summary: ph::PresetSummary,
+}
+
 /// All UI-owned state that isn't in `SimState` and isn't in `Bodies`.
 ///
 /// `pending_count` / `pending_seed` are *pending* because they only take
@@ -298,9 +307,12 @@ pub struct UiState {
     pub sys_sort_desc: bool,
     /// Slug of the preset that is loaded now, if any.
     pub loaded_preset_slug: Option<String>,
-    /// Cached (slug, display name) pairs of the preset library.
-    preset_names: Vec<(String, String)>,
-    preset_names_time: Instant,
+    /// Slug selected in the system library's detail pane. Selecting a row does
+    /// not load it; the Load button does.
+    pub selected_preset_slug: Option<String>,
+    /// Cached library rows (name, reference and summary) for the Generate tab.
+    preset_library: Vec<PresetEntry>,
+    preset_library_time: Instant,
     pub diag: DiagHistory,
     pub elem: ElemHistory,
     pub light: LightCurve,
@@ -311,6 +323,12 @@ pub struct UiState {
     pub seed_text_invalid: bool,
     /// Value of the "systems" slider. Applies to both presets.
     pub pending_systems: usize,
+    /// Single-system random primary constraint.
+    pub random_primary: ph::PrimaryClass,
+    /// Use the star-formation history instead of a fixed age.
+    pub random_age_any: bool,
+    /// Fixed system age in Gyr (ignored while `random_age_any` is set).
+    pub random_age_gyr: f64,
     pub sort: SortKey,
     pub sort_desc: bool,
     pub list_limit: usize,
@@ -377,18 +395,42 @@ impl UiState {
         self.save_msg = Some((text.into(), ok, Instant::now()));
     }
 
-    /// Preset library as (slug, name), re-read at most every 5 s instead of
-    /// on every frame.
-    fn preset_names(&mut self) -> &[(String, String)] {
-        if self.preset_names.is_empty() || self.preset_names_time.elapsed() > Duration::from_secs(5)
+    /// Preset library rows, re-read at most every 5 s instead of on every
+    /// frame. The summary is cheap but the `String` clones are not.
+    fn preset_library(&mut self) -> &[PresetEntry] {
+        if self.preset_library.is_empty()
+            || self.preset_library_time.elapsed() > Duration::from_secs(5)
         {
-            self.preset_names = ph::load_presets()
+            self.preset_library = ph::load_presets()
                 .iter()
-                .map(|(slug, p)| (slug.clone(), p.name.clone()))
+                .map(|(slug, p)| PresetEntry {
+                    slug: slug.clone(),
+                    name: p.name.clone(),
+                    reference: p.reference.clone(),
+                    summary: p.summary(),
+                })
                 .collect();
-            self.preset_names_time = Instant::now();
+            self.preset_library_time = Instant::now();
         }
-        &self.preset_names
+        &self.preset_library
+    }
+
+    /// Constraints for the next single-system random generation.
+    ///
+    /// A multi-system population deliberately drops these: forcing a whole
+    /// cluster to one primary type or age would be artificial.
+    pub fn random_options(&self) -> ph::SpawnOptions {
+        if self.pending_systems > 1 {
+            return ph::SpawnOptions::default();
+        }
+        ph::SpawnOptions {
+            primary: self.random_primary,
+            age_gyr: if self.random_age_any {
+                None
+            } else {
+                Some(self.random_age_gyr)
+            },
+        }
     }
 
     /// Read the save folder again now.
@@ -410,7 +452,8 @@ impl UiState {
         self.set_pending_seed(seed);
         self.seed_text_invalid = false;
         self.pending_systems = systems;
-        self.loaded_preset_slug = slug;
+        self.loaded_preset_slug = slug.clone();
+        self.selected_preset_slug = slug;
         self.multi.clear();
         self.kids = None;
         self.edit_mass = 1.0;
@@ -459,8 +502,9 @@ impl UiState {
             sys_sort: SysSort::Index,
             sys_sort_desc: false,
             loaded_preset_slug: None,
-            preset_names: Vec::new(),
-            preset_names_time: Instant::now() - Duration::from_secs(60),
+            selected_preset_slug: None,
+            preset_library: Vec::new(),
+            preset_library_time: Instant::now() - Duration::from_secs(60),
             diag: DiagHistory::new(),
             elem: ElemHistory::new(),
             light: LightCurve::new(),
@@ -468,6 +512,9 @@ impl UiState {
             pending_seed_text: ph::seed_to_base62(seed),
             seed_text_invalid: false,
             pending_systems: 1,
+            random_primary: ph::PrimaryClass::Any,
+            random_age_any: true,
+            random_age_gyr: 4.6,
             // Default sort is descending by mass, which puts the star and
             // giant planets at the top of the list — the bodies a new user
             // is most likely to want to click.
@@ -2210,113 +2257,164 @@ fn section_advanced(ui: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, act: &
 
 fn section_generate(ui: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, act: &mut Actions) {
     ui.vertical(|ui| {
-        // Random-mode is "preset == Random AND not currently showing a
-        // library preset". Library presets set `loaded_preset_slug`,
-        // which keeps the sliders hidden even though `preset` is
-        // still `Random` under the hood.
-        let random_selected =
-            view.preset == crate::Preset::Random && st.loaded_preset_slug.is_none();
-        preset_picker(ui, st, view, random_selected, act);
-        // Visitors are available for every preset: they are added to the
-        // current system rather than replacing it.
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("spawn").color(theme().colors.dim()));
-            if ui
-                .button("interstellar object")
-                .on_hover_text(
-                    "send a small interstellar object inbound from the outer cull radius",
-                )
-                .clicked()
-            {
-                act.spawn = Some(SpawnKind::Interstellar);
-            }
-            if ui
-                .button("rogue planet")
-                .on_hover_text(
-                    "send a gas-giant-mass rogue planet inbound from the outer cull radius",
-                )
-                .clicked()
-            {
-                act.spawn = Some(SpawnKind::Rogue);
-            }
-        });
-        if random_selected {
-            random_system_controls(ui, st, view, act);
-        } else {
-            // Named preset: no sliders, just info + reload.
-            ui.label(
-                RichText::new(format!("{} bodies (fixed by preset)", view.total_bodies))
+        system_library(ui, st, view, act);
+        ui.add_space(6.0);
+        ui.separator();
+        random_system_controls(ui, st, view, act);
+    });
+}
+
+/// Scrollable catalogue of the real-system presets, with a detail pane for
+/// the selected row. Selecting does not load; the Load button does.
+fn system_library(ui: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, act: &mut Actions) {
+    ui.label(
+        RichText::new("System library")
+            .small()
+            .color(theme().colors.accent()),
+    );
+    let random_selected = view.preset == crate::Preset::Random && st.loaded_preset_slug.is_none();
+    if ui
+        .selectable_label(random_selected, "Random field")
+        .on_hover_text("return to the realistic field mixture")
+        .clicked()
+    {
+        act.preset = Some(crate::Preset::Random);
+    }
+
+    let entries = st.preset_library().to_vec();
+    if st.selected_preset_slug.is_none() {
+        st.selected_preset_slug = entries.first().map(|e| e.slug.clone());
+    }
+    let mut picked: Option<String> = None;
+    egui::ScrollArea::vertical()
+        .id_salt("system_library_scroll")
+        .max_height(230.0)
+        .show(ui, |ui| {
+            for e in &entries {
+                let selected = st.selected_preset_slug.as_deref() == Some(e.slug.as_str());
+                let loaded = st.loaded_preset_slug.as_deref() == Some(e.slug.as_str())
+                    || (e.slug == "solar_system"
+                        && view.preset == crate::Preset::SolarSystem
+                        && st.loaded_preset_slug.is_none());
+                ui.horizontal(|ui| {
+                    if ui
+                        .selectable_label(selected, RichText::new(&e.name).strong())
+                        .clicked()
+                    {
+                        picked = Some(e.slug.clone());
+                    }
+                    if loaded {
+                        ui.label(
+                            RichText::new("loaded")
+                                .small()
+                                .color(theme().colors.accent()),
+                        );
+                    }
+                });
+                ui.label(
+                    RichText::new(format!(
+                        "{} · {} planets · {}",
+                        preset_star_label(&e.summary),
+                        e.summary.planets,
+                        fmt_preset_age(e.summary.age_gyr),
+                    ))
                     .small()
                     .color(theme().colors.dim()),
-            );
-        }
-    });
-}
+                );
+                ui.add_space(2.0);
+            }
+        });
+    if let Some(slug) = picked {
+        st.selected_preset_slug = Some(slug);
+    }
 
-/// What the preset drop-down selected.
-enum PresetChoice {
-    Random,
-    SolarSystem,
-    Library(String),
-}
-
-/// The preset drop-down: Random, the built-in Solar System, and the library.
-fn preset_picker(
-    ui: &mut egui::Ui,
-    st: &mut UiState,
-    view: &ViewInfo,
-    random_selected: bool,
-    act: &mut Actions,
-) {
-    let names: Vec<(String, String)> = st.preset_names().to_vec();
-    let current_name = match &st.loaded_preset_slug {
-        Some(slug) => names
-            .iter()
-            .find(|(s, _)| s == slug)
-            .map(|(_, n)| n.clone())
-            .unwrap_or_else(|| slug.clone()),
-        None => match view.preset {
-            crate::Preset::SolarSystem => "Solar System".to_string(),
-            crate::Preset::Random => "Random".to_string(),
-        },
-    };
-    let mut choice: Option<PresetChoice> = None;
-    ui.horizontal(|ui| {
-        ui.label(RichText::new("preset").color(theme().colors.dim()));
-        egui::ComboBox::from_id_salt("preset_picker")
-            .selected_text(current_name)
-            .width(200.0)
-            .show_ui(ui, |ui| {
-                if ui.selectable_label(random_selected, "Random").clicked() {
-                    choice = Some(PresetChoice::Random);
-                }
-                for (slug, name) in &names {
-                    let is_solar = slug == "solar_system";
-                    let selected = if is_solar {
-                        view.preset == crate::Preset::SolarSystem && st.loaded_preset_slug.is_none()
-                    } else {
-                        st.loaded_preset_slug.as_deref() == Some(slug.as_str())
-                    };
-                    if ui.selectable_label(selected, name).clicked() {
-                        choice = Some(if is_solar {
-                            PresetChoice::SolarSystem
-                        } else {
-                            PresetChoice::Library(slug.clone())
-                        });
-                    }
-                }
-            });
-    });
-    match choice {
-        Some(PresetChoice::Random) => act.preset = Some(crate::Preset::Random),
-        Some(PresetChoice::SolarSystem) => act.preset = Some(crate::Preset::SolarSystem),
-        Some(PresetChoice::Library(slug)) => act.load_preset = Some(slug),
-        None => {}
+    let selected = st
+        .selected_preset_slug
+        .as_deref()
+        .and_then(|slug| entries.iter().find(|e| e.slug == slug));
+    if let Some(e) = selected {
+        system_library_detail(ui, e, act);
     }
 }
 
-/// Sliders, seed box, status line and the Generate button for random systems.
+/// Detail and Load button for the selected library row.
+fn system_library_detail(ui: &mut egui::Ui, e: &PresetEntry, act: &mut Actions) {
+    let s = &e.summary;
+    ui.separator();
+    ui.label(RichText::new(&e.name).strong());
+    if let Some(reference) = &e.reference {
+        ui.label(RichText::new(reference).small().color(theme().colors.dim()));
+    }
+    ui.label(format!(
+        "{} · {} planets · {} moons",
+        preset_star_label(s),
+        s.planets,
+        s.moons
+    ));
+    ui.label(format!(
+        "{} · {} · {}",
+        fmt_preset_age(s.age_gyr),
+        if s.has_belts { "belts" } else { "no belts" },
+        if s.companions == 1 {
+            "1 companion".to_string()
+        } else {
+            format!("{} companions", s.companions)
+        },
+    ));
+    let mass = if s.star_kind == BodyKind::BrownDwarf {
+        format!("{:.1} M_jup", s.star_mass_earth / ph::JUPITER_MASS)
+    } else {
+        format!("{:.3} M_sun", s.star_mass_earth / ph::M_SUN_ME)
+    };
+    ui.label(
+        RichText::new(format!("{mass} · [Fe/H] {:+.2}", s.metallicity))
+            .small()
+            .color(theme().colors.dim()),
+    );
+    let load = if e.slug == "solar_system" {
+        "Load Solar System"
+    } else {
+        "Load system"
+    };
+    if ui
+        .button(load)
+        .on_hover_text("replace the current scene with this real system")
+        .clicked()
+    {
+        if e.slug == "solar_system" {
+            act.preset = Some(crate::Preset::SolarSystem);
+        } else {
+            act.load_preset = Some(e.slug.clone());
+        }
+    }
+}
+
+fn preset_star_label(s: &ph::PresetSummary) -> String {
+    match s.star_kind {
+        BodyKind::Star => format!("{}-type star", ph::star_class(s.star_mass_earth)),
+        BodyKind::BrownDwarf => format!("{}-type brown dwarf", ph::bd_class(s.star_mass_earth)),
+        BodyKind::WhiteDwarf => "white dwarf".to_string(),
+        BodyKind::NeutronStar => "neutron star".to_string(),
+        BodyKind::BlackHole => "black hole".to_string(),
+        _ => "object".to_string(),
+    }
+}
+
+fn fmt_preset_age(age_gyr: f64) -> String {
+    if age_gyr < 0.1 {
+        format!("{:.0} Myr", age_gyr * 1000.0)
+    } else {
+        format!("{:.2} Gyr", age_gyr)
+    }
+}
+
+/// Population controls, single-system constraints, seed box and Generate.
 fn random_system_controls(ui: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, act: &mut Actions) {
+    ui.label(
+        RichText::new("Random system")
+            .small()
+            .color(theme().colors.accent()),
+    );
     // Body count: the per-system target. With realistic belts this is a
     // *ceiling*, not the actual spawn count: a typical system has ~15 planets
     // and a handful of belt tracers, far below the slider value.
@@ -2326,7 +2424,8 @@ fn random_system_controls(ui: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, 
             .text("bodies"),
     );
     // Systems: committed on drag-release so dragging doesn't rebuild the sim
-    // every frame.
+    // every frame. Placed before the type/age controls because those are
+    // single-system choices and disappear as soon as this goes above one.
     let r = ui.add(
         egui::Slider::new(&mut st.pending_systems, 1..=ph::MAX_SOLAR_SYSTEMS)
             .logarithmic(true)
@@ -2336,6 +2435,20 @@ fn random_system_controls(ui: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, 
         act.systems = Some(st.pending_systems);
     }
     body_cap_warning(ui, st.pending_systems, st.pending_count);
+    if st.pending_systems == 1 {
+        primary_type_row(ui, st);
+        age_row(ui, st);
+    } else {
+        ui.label(
+            RichText::new(
+                "Multi-system generation uses the realistic field mixture; \
+                 type and age apply to single-system generation.",
+            )
+            .small()
+            .color(theme().colors.dim()),
+        );
+    }
+    early_evolution_row(ui, st);
     seed_row(ui, st, view);
     population_status_line(ui, view);
     if view.generating {
@@ -2348,9 +2461,124 @@ fn random_system_controls(ui: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, 
             );
         });
     }
-    if ui.button("Generate").clicked() {
+    if ui
+        .button("Generate random")
+        .on_hover_text("replace the current scene with a newly generated population")
+        .clicked()
+    {
+        act.preset = Some(crate::Preset::Random);
         act.body_count = Some(st.pending_count);
         act.seed = Some(commit_seed_text(&st.pending_seed_text, view.seed));
+    }
+}
+
+fn primary_choice_label(primary: ph::PrimaryClass) -> &'static str {
+    match primary {
+        ph::PrimaryClass::Any => "Any (field mixture)",
+        ph::PrimaryClass::SingleStar => "Single star",
+        ph::PrimaryClass::Binary => "Binary / multiple",
+        ph::PrimaryClass::BrownDwarf => "Brown dwarf",
+        ph::PrimaryClass::WhiteDwarf => "White dwarf",
+        ph::PrimaryClass::NeutronStar => "Neutron star",
+        ph::PrimaryClass::BlackHole => "Black hole",
+    }
+}
+
+fn primary_type_row(ui: &mut egui::Ui, st: &mut UiState) {
+    ui.horizontal(|ui| {
+        ui.label("primary");
+        egui::ComboBox::from_id_salt("random_primary")
+            .selected_text(primary_choice_label(st.random_primary))
+            .width(170.0)
+            .show_ui(ui, |ui| {
+                for primary in [
+                    ph::PrimaryClass::Any,
+                    ph::PrimaryClass::SingleStar,
+                    ph::PrimaryClass::Binary,
+                    ph::PrimaryClass::BrownDwarf,
+                    ph::PrimaryClass::WhiteDwarf,
+                    ph::PrimaryClass::NeutronStar,
+                    ph::PrimaryClass::BlackHole,
+                ] {
+                    ui.selectable_value(
+                        &mut st.random_primary,
+                        primary,
+                        primary_choice_label(primary),
+                    );
+                }
+            });
+    });
+}
+
+fn age_row(ui: &mut egui::Ui, st: &mut UiState) {
+    let min_age = ph::min_age_gyr(st.random_primary).max(0.01);
+    if !st.random_age_any && st.random_age_gyr < min_age {
+        st.random_age_gyr = min_age;
+    }
+    ui.horizontal(|ui| {
+        let mut any = st.random_age_any;
+        if ui
+            .checkbox(&mut any, "any age")
+            .on_hover_text("draw the age from the realistic star-formation history")
+            .changed()
+        {
+            st.random_age_any = any;
+        }
+        if !st.random_age_any {
+            ui.add(
+                egui::Slider::new(&mut st.random_age_gyr, min_age..=ph::AGE_UNIVERSE_GYR)
+                    .logarithmic(true)
+                    .custom_formatter(|v, _| fmt_preset_age(v))
+                    .text("age"),
+            )
+            .on_hover_text(
+                "total system age. The mass draw is conditioned so the selected \
+                 primary type can exist at this age.",
+            );
+        }
+    });
+    if min_age > 0.01 {
+        ui.label(
+            RichText::new(format!(
+                "{} systems need at least {}",
+                primary_choice_label(st.random_primary),
+                fmt_preset_age(min_age)
+            ))
+            .small()
+            .color(theme().colors.dim()),
+        );
+    }
+}
+
+/// Early evolution is on by default, but only where it is physical.
+///
+/// The checkbox is disabled and shown unchecked when the single-system
+/// constraints exclude young systems (a fixed old age or a remnant primary).
+/// Multi-system generation leaves it enabled: each young system in the field
+/// mixture gets its own early pass.
+fn early_evolution_row(ui: &mut egui::Ui, st: &UiState) {
+    let allowed = st.random_options().allows_early_evolution();
+    let mut early = ph::early_evolution() && allowed;
+    let response = ui.add_enabled(
+        allowed,
+        egui::Checkbox::new(&mut early, "early evolution (young systems)"),
+    );
+    if response
+        .on_hover_text(
+            "young systems first run a time-compressed gas-disk and relaxation \
+             phase; older systems are taken as already settled",
+        )
+        .changed()
+    {
+        ph::set_early_evolution(early);
+    }
+    if !allowed {
+        let reason = if st.random_primary.is_remnant() {
+            "remnant systems have no young star to evolve"
+        } else {
+            "only systems younger than 0.5 Gyr run early evolution"
+        };
+        ui.label(RichText::new(reason).small().color(theme().colors.dim()));
     }
 }
 
@@ -3046,6 +3274,35 @@ mod tests {
         let s = random_seed();
         assert!(s < ph::SEED_SPACE);
         assert_eq!(ph::seed_to_base62(s).len(), ph::SEED_LEN);
+    }
+
+    /// Type/age are single-system constraints. A population always returns
+    /// the realistic field mixture, even if the hidden fields still hold an
+    /// earlier single-system choice.
+    #[test]
+    fn random_options_only_apply_to_one_system() {
+        let mut st = UiState::new(100, 1);
+        st.random_primary = ph::PrimaryClass::BlackHole;
+        st.random_age_any = false;
+        st.random_age_gyr = 2.0;
+        st.pending_systems = 1;
+        assert_eq!(
+            st.random_options(),
+            ph::SpawnOptions {
+                primary: ph::PrimaryClass::BlackHole,
+                age_gyr: Some(2.0),
+            }
+        );
+        st.pending_systems = 2;
+        assert_eq!(st.random_options(), ph::SpawnOptions::default());
+    }
+
+    #[test]
+    fn preset_labels_and_age_formatting_are_readable() {
+        let solar = ph::load_preset_by_slug("solar_system").expect("solar_system");
+        assert_eq!(preset_star_label(&solar.summary()), "G-type star");
+        assert_eq!(fmt_preset_age(0.05), "50 Myr");
+        assert_eq!(fmt_preset_age(4.6), "4.60 Gyr");
     }
 
     /// `fmt_len` must not round compact remnants to whole km. A neutron star's

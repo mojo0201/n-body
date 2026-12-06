@@ -179,6 +179,8 @@ struct SimState {
     follow: bool,
     preset: Preset,
     systems: usize,
+    /// Realistic type/age constraints for the next single-system random spawn.
+    random_options: physics::SpawnOptions,
     vsync: bool,
     t_window_start: Instant,
     t_window_frames: u32,
@@ -210,8 +212,9 @@ struct SimState {
     spawn_job: Option<SpawnJob>,
     /// A finished world waiting to be installed by `reset_with`.
     prebuilt: Option<Bodies>,
-    /// Newest spawn request made while a worker was still running: `(count, seed, systems)`.
-    queued_spawn: Option<(usize, u128, usize)>,
+    /// Newest spawn request made while a worker was still running:
+    /// `(count, seed, systems, options)`.
+    queued_spawn: Option<(usize, u128, usize, physics::SpawnOptions)>,
 }
 
 /// Background generation of a random population, so the window stays responsive.
@@ -220,6 +223,7 @@ struct SpawnJob {
     count: usize,
     seed: u128,
     systems: usize,
+    options: physics::SpawnOptions,
 }
 
 /// What the locked part of a redraw hands to the unlocked part.
@@ -281,6 +285,7 @@ impl SimState {
             follow: false,
             preset: Preset::SolarSystem,
             systems: 1,
+            random_options: physics::SpawnOptions::default(),
             vsync: true,
             t_window_start: Instant::now(),
             t_window_frames: 0,

@@ -27,9 +27,8 @@ use super::super::*;
 /// and no `PRESET_SOURCES` entry, so it is not loaded; removing it here keeps
 /// the count assertion meaningful. Re-add both the file and the entry to
 /// restore the preset.
-const EXPECTED_SLUGS: [&str; 42] = [
+const EXPECTED_SLUGS: [&str; 39] = [
     "2mass_j1207",
-    "active_asteroid",
     "hot_jupiter",
     "55_cancri",
     "algol",
@@ -37,7 +36,6 @@ const EXPECTED_SLUGS: [&str; 42] = [
     "au_microscopii",
     "beta_pictoris",
     "cygnus_x1",
-    "damocloid",
     "epsilon_eridani",
     "fomalhaut",
     "gaia_bh1",
@@ -48,7 +46,6 @@ const EXPECTED_SLUGS: [&str; 42] = [
     "hd_80606",
     "hl_tau",
     "hr_8799",
-    "irregular_moon",
     "kelt_9",
     "kepler_11",
     "kepler_16",
@@ -140,6 +137,27 @@ fn preset_by_slug_is_idempotent() {
     assert_eq!(p1.name, p2.name);
     assert_eq!(p1.planets.len(), p2.planets.len());
     assert!(load_preset_by_slug("nope").is_none());
+}
+
+#[test]
+fn preset_summary_matches_the_preset_it_describes() {
+    // The library rows are built from this summary, so it has to agree with
+    // the parsed preset rather than with a separately maintained count.
+    for (slug, preset) in load_presets() {
+        let s = preset.summary();
+        assert_eq!(s.planets, preset.planets.len(), "{slug}: planets");
+        assert_eq!(
+            s.moons,
+            preset.planets.iter().map(|p| p.moons.len()).sum::<usize>(),
+            "{slug}: moons"
+        );
+        assert_eq!(s.companions, preset.companions.len(), "{slug}: companions");
+        assert_eq!(s.age_gyr, preset.star.age_gyr, "{slug}: age");
+        assert_eq!(s.star_mass_earth, preset.star.mass_earth, "{slug}: mass");
+        assert_eq!(s.has_belts, preset.belts.is_some(), "{slug}: belts");
+    }
+    let solar = load_preset_by_slug("solar_system").expect("solar_system");
+    assert_eq!(solar.summary().star_kind, BodyKind::Star);
 }
 
 #[test]

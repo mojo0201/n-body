@@ -86,6 +86,154 @@ fn g_ic_primary_diversity() {
     assert!(seen[4], "no black holes in 1500 seeds");
 }
 
+/// The default `SpawnOptions` must be the old spawner, not merely similar:
+/// every seeded body has to match bit-for-bit.
+#[test]
+fn g_ic_default_spawn_options_are_bit_identical() {
+    for seed in 0..4u128 {
+        let mut old = Bodies::with_capacity(40);
+        spawn_system_opts(&mut old, 40, seed, 0.0);
+        let mut new = Bodies::with_capacity(40);
+        spawn_system_opts_with(&mut new, 40, seed, 0.0, SpawnOptions::default());
+        assert_eq!(old.len(), new.len(), "seed {seed}: body count");
+        for i in 0..old.len() {
+            assert_eq!(old.kind[i], new.kind[i], "seed {seed}: kind[{i}]");
+            assert_eq!(old.m[i], new.m[i], "seed {seed}: mass[{i}]");
+            assert_eq!(old.x[i], new.x[i], "seed {seed}: x[{i}]");
+            assert_eq!(old.y[i], new.y[i], "seed {seed}: y[{i}]");
+            assert_eq!(old.z[i], new.z[i], "seed {seed}: z[{i}]");
+            assert_eq!(old.age_gyr[i], new.age_gyr[i], "seed {seed}: age[{i}]");
+        }
+    }
+}
+
+/// Each conditioned primary class must produce the body kind it names. These
+/// are constraints on the realistic sampler, not relabelled bodies: the
+/// remnant classes must come from a progenitor that has actually died.
+#[test]
+fn g_ic_conditioned_primary_classes_are_physical() {
+    for (class, expected) in [
+        (PrimaryClass::SingleStar, BodyKind::Star),
+        (PrimaryClass::Binary, BodyKind::Star),
+        (PrimaryClass::BrownDwarf, BodyKind::BrownDwarf),
+        (PrimaryClass::WhiteDwarf, BodyKind::WhiteDwarf),
+        (PrimaryClass::NeutronStar, BodyKind::NeutronStar),
+        (PrimaryClass::BlackHole, BodyKind::BlackHole),
+    ] {
+        for seed in [1u128, 2, 3] {
+            let mut b = Bodies::with_capacity(40);
+            let info = spawn_system_opts_with(
+                &mut b,
+                40,
+                seed,
+                0.0,
+                SpawnOptions {
+                    primary: class,
+                    age_gyr: None,
+                },
+            );
+            assert_eq!(b.kind[0], expected, "{class:?} seed {seed}");
+            match class {
+                PrimaryClass::SingleStar => {
+                    assert!(info.binary.is_none(), "single star got a companion");
+                    let hosts = (0..b.len()).filter(|&i| is_host_kind(b.kind[i])).count();
+                    assert_eq!(hosts, 1, "single star seed {seed}: {hosts} hosts");
+                }
+                PrimaryClass::Binary => {
+                    assert!(info.binary.is_some(), "binary seed {seed}: no companion");
+                }
+                PrimaryClass::BrownDwarf => {
+                    assert!((BD_M_MIN..=BD_M_MAX).contains(&b.m[0]));
+                }
+                PrimaryClass::WhiteDwarf => {
+                    assert!(b.m_init[0] < EVO_MASSIVE_M);
+                }
+                PrimaryClass::NeutronStar => {
+                    assert!(b.m_init[0] >= EVO_MASSIVE_M);
+                    assert!(b.m_init[0] < EVO_BH_PROGENITOR_M);
+                }
+                PrimaryClass::BlackHole => {
+                    assert!(b.m_init[0] >= EVO_BH_PROGENITOR_M);
+                }
+                PrimaryClass::Any => {}
+            }
+        }
+    }
+}
+
+/// A fixed age conditions the mass draw rather than being stored as an
+/// arbitrary age on an incompatible star.
+#[test]
+fn g_ic_fixed_age_keeps_the_requested_class() {
+    let mut b = Bodies::with_capacity(40);
+    spawn_system_opts_with(
+        &mut b,
+        40,
+        11,
+        0.0,
+        SpawnOptions {
+            primary: PrimaryClass::SingleStar,
+            age_gyr: Some(1.0),
+        },
+    );
+    assert_eq!(b.kind[0], BodyKind::Star);
+    assert_eq!(b.age_gyr[0], 1.0);
+
+    let mut wd = Bodies::with_capacity(40);
+    spawn_system_opts_with(
+        &mut wd,
+        40,
+        11,
+        0.0,
+        SpawnOptions {
+            primary: PrimaryClass::WhiteDwarf,
+            age_gyr: Some(2.0),
+        },
+    );
+    assert_eq!(wd.kind[0], BodyKind::WhiteDwarf);
+    assert!(wd.m_init[0] > 0.0);
+}
+
+/// Type/age choices are a single-system feature; a population always uses the
+/// realistic field mixture.
+#[test]
+fn g_ic_multi_system_spawn_options_fall_back_to_the_field() {
+    let constrained = SpawnOptions {
+        primary: PrimaryClass::BlackHole,
+        age_gyr: Some(1.0),
+    };
+    assert_eq!(constrained.for_system_count(2), SpawnOptions::default());
+    assert_eq!(constrained.for_system_count(1), constrained);
+}
+
+/// Early evolution is on by default, but the gate follows the same physical
+/// rule the UI uses: no young-star pass for remnants or settled old systems.
+#[test]
+fn g_ic_early_evolution_gate_follows_age_and_type() {
+    assert!(SpawnOptions::default().allows_early_evolution());
+    assert!(
+        SpawnOptions {
+            primary: PrimaryClass::SingleStar,
+            age_gyr: Some(EARLY_MAX_AGE_GYR * 0.5),
+        }
+        .allows_early_evolution()
+    );
+    assert!(
+        !SpawnOptions {
+            primary: PrimaryClass::SingleStar,
+            age_gyr: Some(EARLY_MAX_AGE_GYR),
+        }
+        .allows_early_evolution()
+    );
+    assert!(
+        !SpawnOptions {
+            primary: PrimaryClass::BlackHole,
+            age_gyr: None,
+        }
+        .allows_early_evolution()
+    );
+}
+
 /// A neutron-star primary is spawned with a birth spin, and doing so consumes no
 /// extra draws from the caller's RNG: the spin comes from the body id, so the
 /// shared stream stays aligned with a white-dwarf spawn (which also takes exactly

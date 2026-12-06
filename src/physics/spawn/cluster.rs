@@ -294,16 +294,37 @@ pub fn spawn_random_systems(
     spawn_random_systems_impl(b, body_count, seed, n_systems).0
 }
 
+/// Spawn a population with realistic type/age constraints.
+///
+/// The options apply only when `n_systems == 1`. A multi-system population
+/// always uses the field mixture: forcing every system in a cluster to the
+/// same primary type or age would produce an artificial population, so
+/// `SpawnOptions::for_system_count` drops the constraints there.
+pub fn spawn_random_systems_with_options(
+    b: &mut Bodies,
+    body_count: usize,
+    seed: u128,
+    n_systems: usize,
+    options: SpawnOptions,
+) -> Vec<SystemInfo> {
+    spawn_random_systems_impl_with(b, body_count, seed, n_systems, options).0
+}
+
 /// Spawn one system into a fresh scratch `Bodies`.
 ///
 /// Factored out so the parallel spawners below can call it without
 /// duplicating the seed argument or the capacity hint. Purity is an
 /// assumption of the whole module: `spawn_system_with_info` must not
-/// consult any thread-local or global RNG state, only `seed`.
+/// consult any thread-local or global RNG state, only `seed` and `options`.
 #[inline]
-fn spawn_one(body_count: usize, seed: u128, relax_frac: f64) -> (Bodies, SystemInfo) {
+fn spawn_one(
+    body_count: usize,
+    seed: u128,
+    relax_frac: f64,
+    options: SpawnOptions,
+) -> (Bodies, SystemInfo) {
     let mut temp = Bodies::with_capacity(body_count);
-    let info = spawn_system_opts(&mut temp, body_count, seed, relax_frac);
+    let info = spawn_system_opts_with(&mut temp, body_count, seed, relax_frac, options);
     (temp, info)
 }
 
@@ -334,7 +355,22 @@ pub(in crate::physics) fn spawn_random_systems_impl(
     seed: u128,
     n_systems: usize,
 ) -> (Vec<SystemInfo>, Vec<(usize, usize)>) {
+    spawn_random_systems_impl_with(b, body_count, seed, n_systems, SpawnOptions::default())
+}
+
+/// `spawn_random_systems_impl` with per-system options.
+///
+/// The options are dropped for `n_systems > 1`; see
+/// `spawn_random_systems_with_options`.
+pub(in crate::physics) fn spawn_random_systems_impl_with(
+    b: &mut Bodies,
+    body_count: usize,
+    seed: u128,
+    n_systems: usize,
+    options: SpawnOptions,
+) -> (Vec<SystemInfo>, Vec<(usize, usize)>) {
     let n = n_systems.clamp(1, MAX_SOLAR_SYSTEMS);
+    let options = options.for_system_count(n);
 
     // `body_count` is a *ceiling* on each system, not its actual count:
     // realistic belts mean a typical system is ~15 planets + 10–60 belt
@@ -354,7 +390,7 @@ pub(in crate::physics) fn spawn_random_systems_impl(
     // (`early_relax_frac`). Counts and ages come from a cheap first pass.
     let mut temps: Vec<(Bodies, SystemInfo)> = (0..n)
         .into_par_iter()
-        .map(|k| spawn_one(body_count, sys_seed(k), 0.0))
+        .map(|k| spawn_one(body_count, sys_seed(k), 0.0, options))
         .collect();
 
     // ---- Phase 2: mass-scale body counts in parallel ------------------
@@ -383,7 +419,7 @@ pub(in crate::physics) fn spawn_random_systems_impl(
     };
     temps.par_iter_mut().enumerate().for_each(|(k, slot)| {
         if counts[k] != body_count || (relax > 0.0 && young[k]) {
-            *slot = spawn_one(counts[k], sys_seed(k), relax);
+            *slot = spawn_one(counts[k], sys_seed(k), relax, options);
         }
     });
 

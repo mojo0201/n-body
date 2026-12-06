@@ -741,6 +741,40 @@ pub struct SystemPreset {
     pub belts: Option<BeltPreset>,
 }
 
+/// Compact, allocation-free description of a preset for the system library.
+///
+/// The UI lists every real system with its star type, planet count and age.
+/// Keeping the summary in `physics` means the list and any future headless
+/// catalogue share one interpretation of the preset instead of each
+/// re-deriving `kind` and body counts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PresetSummary {
+    pub star_kind: BodyKind,
+    pub star_mass_earth: f64,
+    pub age_gyr: f64,
+    pub metallicity: f64,
+    pub planets: usize,
+    pub moons: usize,
+    pub companions: usize,
+    pub has_belts: bool,
+}
+
+impl SystemPreset {
+    /// Summarise this preset for a catalogue row or detail pane.
+    pub fn summary(&self) -> PresetSummary {
+        PresetSummary {
+            star_kind: parse_body_kind(self.star.kind.as_deref(), self.star.mass_earth),
+            star_mass_earth: self.star.mass_earth,
+            age_gyr: self.star.age_gyr,
+            metallicity: self.star.metallicity,
+            planets: self.planets.len(),
+            moons: self.planets.iter().map(|p| p.moons.len()).sum(),
+            companions: self.companions.len(),
+            has_belts: self.belts.is_some(),
+        }
+    }
+}
+
 /// Companion phase is uniform in *time*, so the mean anomaly is uniformly
 /// distributed in [0, 1). 0.5 is the apocentre, which tends to look
 /// "interesting" in the initial frame — companions visibly separated from
@@ -1406,7 +1440,6 @@ macro_rules! embed {
 /// (slug, JSON) pairs in display order.
 const PRESET_SOURCES: &[(&str, &str)] = &[
     ("2mass_j1207", embed!("2mass_j1207")),
-    ("active_asteroid", embed!("active_asteroid")),
     ("hot_jupiter", embed!("51_pegasi_b")),
     ("55_cancri", embed!("55_cancri")),
     ("algol", embed!("algol")),
@@ -1414,7 +1447,6 @@ const PRESET_SOURCES: &[(&str, &str)] = &[
     ("au_microscopii", embed!("au_microscopii")),
     ("beta_pictoris", embed!("beta_pictoris")),
     ("cygnus_x1", embed!("cygnus_x1")),
-    ("damocloid", embed!("damocloid")),
     ("epsilon_eridani", embed!("epsilon_eridani")),
     ("fomalhaut", embed!("fomalhaut")),
     ("gaia_bh1", embed!("gaia_bh1")),
@@ -1425,7 +1457,6 @@ const PRESET_SOURCES: &[(&str, &str)] = &[
     ("hd_80606", embed!("hd_80606")),
     ("hl_tau", embed!("hl_tau")),
     ("hr_8799", embed!("hr_8799")),
-    ("irregular_moon", embed!("irregular_moon")),
     ("kelt_9", embed!("kelt_9")),
     ("kepler_11", embed!("kepler_11")),
     ("kepler_16", embed!("kepler_16")),
