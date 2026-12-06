@@ -36,6 +36,9 @@ pub struct DiagSample {
 pub struct FluxSample {
     pub t: f64,
     pub flux: f64,
+    /// Line-of-sight velocity of the star relative to its system barycentre,
+    /// simulation units. `None` when there is nothing to orbit.
+    pub rv: Option<f64>,
 }
 
 impl Timed for FluxSample {
@@ -55,6 +58,9 @@ pub struct LightCurve {
     pub azimuth_deg: f64,
     pub elevation_deg: f64,
     star: Option<u64>,
+    /// Body indices in the selected star's system, including the star.
+    pub members: Vec<usize>,
+    member_len: usize,
 }
 
 impl Default for LightCurve {
@@ -71,12 +77,16 @@ impl LightCurve {
             azimuth_deg: 0.0,
             elevation_deg: 0.0,
             star: None,
+            members: Vec::new(),
+            member_len: 0,
         }
     }
 
     pub fn clear(&mut self) {
         self.samples.clear();
         self.star = None;
+        self.members.clear();
+        self.member_len = 0;
     }
 
     pub fn track(&mut self, b: &Bodies, selected: Option<u64>, replaying: bool) {
@@ -87,9 +97,13 @@ impl LightCurve {
             .and_then(|id| b.index_of_id(id))
             .filter(|&i| b.kind[i] == BodyKind::Star);
         let star_id = star.map(|i| b.id[i]);
-        if star_id != self.star {
+        if star_id != self.star || b.len() != self.member_len {
             self.samples.clear();
             self.star = star_id;
+            self.member_len = b.len();
+            self.members = star
+                .map(|s| super::system_members(b, s))
+                .unwrap_or_default();
         }
         let Some(s) = star else { return };
         if self.samples.back().is_some_and(|p| b.time < p.t) {
@@ -99,13 +113,29 @@ impl LightCurve {
             return; // paused
         }
         let obs = ph::observer_dir(self.azimuth_deg, self.elevation_deg);
+        let rv = ph::radial_velocity(b, s, &self.members, obs);
         self.samples.push_back(FluxSample {
             t: b.time,
             flux: ph::visible_fraction(b, s, obs),
+            rv,
         });
         while self.samples.len() > LIGHT_MAX_SAMPLES {
             self.samples.pop_front();
         }
+    }
+
+    pub(super) fn to_csv(&self) -> String {
+        let kms = ph::LEN_KM / ph::time_unit_s();
+        let mut out = String::from("time,flux,rv_kms\n");
+        for s in &self.samples {
+            out += &format!(
+                "{},{},{}\n",
+                s.t,
+                s.flux,
+                s.rv.map_or(String::new(), |v| (v * kms).to_string())
+            );
+        }
+        out
     }
 }
 
@@ -366,5 +396,25 @@ impl DiagHistory {
 impl Default for DiagHistory {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn light_curve_csv_has_the_expected_columns() {
+        let mut l = LightCurve::new();
+        l.samples.push_back(FluxSample {
+            t: 1.5,
+            flux: 0.75,
+            rv: None,
+        });
+        let csv = l.to_csv();
+        let mut lines = csv.lines();
+        assert_eq!(lines.next(), Some("time,flux,rv_kms"));
+        assert_eq!(lines.next(), Some("1.5,0.75,"));
+        assert_eq!(lines.next(), None);
     }
 }

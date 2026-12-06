@@ -360,6 +360,18 @@ fn add_ring_about(
     }
     if !out.is_empty() {
         b.parent_cache_valid = false;
+        let normal = ring_n;
+        let len = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+        if len.is_finite() && len > 0.0 {
+            b.rings.push(Ring {
+                primary: i,
+                r_in: r_in * r0,
+                r_out: r_out * r0,
+                normal: [normal[0] / len, normal[1] / len, normal[2] / len],
+                opacity: 0.62,
+                color: [0.82, 0.80, 0.72],
+            });
+        }
     }
     out
 }
@@ -692,6 +704,9 @@ pub(in crate::physics) fn orient_system(temp: &mut Bodies, key: u64) {
         temp.spin_y[i] = spin[1];
         temp.spin[i] = spin[2];
     }
+    for ring in &mut temp.rings {
+        ring.normal = rot(ring.normal);
+    }
 }
 
 /// Push a body with a full 3D state.
@@ -771,7 +786,7 @@ pub(super) fn planet_orbit_centre(b: &Bodies, planet: usize) -> [f64; 6] {
 }
 
 /// Unit normal of a planet's orbit about its host (+z when no host exists).
-pub(super) fn planet_orbital_normal(b: &Bodies, planet: usize) -> [f64; 3] {
+pub fn planet_orbital_normal(b: &Bodies, planet: usize) -> [f64; 3] {
     orbit_normal(b, planet, planet_orbit_centre(b, planet))
 }
 
@@ -1009,6 +1024,11 @@ pub(super) fn rotate_frame_to_normal(
         b.spin_x[i] = spin[0];
         b.spin_y[i] = spin[1];
         b.spin[i] = spin[2];
+    }
+    for ring in &mut b.rings {
+        if (start..end).contains(&ring.primary) {
+            ring.normal = rot(ring.normal);
+        }
     }
 }
 

@@ -214,7 +214,10 @@ pub fn class_name(b: &Bodies, i: usize) -> Cow<'static, str> {
         .into(),
         BodyKind::Star => match phase_of(b, i) {
             Some(StellarPhase::RedGiant) => "red giant".into(),
+            Some(StellarPhase::Subgiant) => "subgiant".into(),
+            Some(StellarPhase::AsymptoticGiant) => "asymptotic giant".into(),
             Some(StellarPhase::RedSupergiant) => "red supergiant".into(),
+            Some(StellarPhase::WolfRayet) => "Wolf-Rayet star".into(),
             _ => match star_class(b.m[i]) {
                 'M' => "M-type star",
                 'K' => "K-type star",

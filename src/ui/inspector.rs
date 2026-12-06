@@ -111,6 +111,51 @@ pub(super) fn physical_rows(ui: &mut egui::Ui, si: bool, b: &Bodies, i: usize) {
             kv(ui, "escape speed", fmt_speed(ve, si));
         }
     }
+    if matches!(kind, BodyKind::Planet | BodyKind::DwarfPlanet) {
+        if let Some(obl) = ph::planet_obliquity_deg(b, i) {
+            kv(ui, "obliquity", format!("{:.2}°", obl));
+        }
+        if let Some(axis) = ph::body_spin_axis(b, i) {
+            kv(
+                ui,
+                "spin axis",
+                format!("[{:+.2}, {:+.2}, {:+.2}]", axis[0], axis[1], axis[2]),
+            );
+        }
+        if let Some(comp) = ph::planet_interior(b, i) {
+            kv(
+                ui,
+                "composition",
+                format!(
+                    "{} iron · {} silicate",
+                    fmt_pct(Some(comp.iron * 100.0)),
+                    fmt_pct(Some(comp.silicate * 100.0))
+                ),
+            );
+            let volatile = comp.ice + comp.gas;
+            if volatile > 0.005 {
+                kv(
+                    ui,
+                    if comp.gas > comp.ice {
+                        "envelope"
+                    } else {
+                        "ice"
+                    },
+                    fmt_pct(Some(volatile * 100.0)),
+                );
+            }
+            if comp.core_radius_fraction > 0.0 {
+                kv(
+                    ui,
+                    "core radius",
+                    format!(
+                        "{:.0} % of the planet radius",
+                        comp.core_radius_fraction * 100.0
+                    ),
+                );
+            }
+        }
+    }
 }
 
 /// "Stellar" section for stars and stellar remnants.
@@ -151,8 +196,11 @@ pub(super) fn stellar_rows(ui: &mut egui::Ui, si: bool, b: &Bodies, i: usize) {
             "phase",
             match phase {
                 ph::StellarPhase::MainSequence => "main sequence",
+                ph::StellarPhase::Subgiant => "subgiant",
                 ph::StellarPhase::RedGiant => "red giant",
+                ph::StellarPhase::AsymptoticGiant => "asymptotic giant",
                 ph::StellarPhase::RedSupergiant => "red supergiant",
+                ph::StellarPhase::WolfRayet => "Wolf–Rayet",
             },
         );
         let left = ph::star_time_left_gyr(b, i);

@@ -48,6 +48,7 @@ fn main() {
         preset: "random".into(),
         systems: 3,
         library_preset: None,
+        scenario: None,
         selected: None,
         follow: false,
         show_orbits: true,

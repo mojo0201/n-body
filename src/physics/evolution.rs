@@ -88,8 +88,13 @@ pub fn star_lifetime_gyr(kind: BodyKind, m: f64) -> f64 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StellarPhase {
     MainSequence,
+    Subgiant,
     RedGiant,
+    /// Asymptotic giant branch: low/intermediate-mass stars after the RGB.
+    AsymptoticGiant,
     RedSupergiant,
+    /// Stripped-envelope Wolf–Rayet star before core collapse.
+    WolfRayet,
 }
 
 /// Snapshot of a star's structure at one moment of its life.
@@ -184,28 +189,76 @@ pub fn star_state(m_init: f64, m: f64, age_gyr: f64) -> StarState {
         };
     }
 
-    // Giant phase. Radius and phase come from the initial mass (which
-    // is constant during the giant branch); the star reaches the MS
-    // endpoint at p = 0 and the peak giant radius at p = 1.
+    // Post-main-sequence track. The old single giant ramp is split into
+    // a short subgiant cooling phase, the red-giant/supergiant plateau and a
+    // late AGB (low mass) or Wolf–Rayet (massive) phase. Every segment starts
+    // exactly where the previous one ended, so radius and temperature stay
+    // continuous across each boundary.
     let massive = m_init >= EVO_MASSIVE_M;
     let post = t_ms * post_ms_frac(m_init);
     let p = ((age_gyr - t_ms) / post).clamp(0.0, 1.0);
     let (r0, _l0, t0) = ms(m_init, 1.0);
-
-    let (r_peak, t_giant, phase) = if massive {
-        let r = EVO_SUPERGIANT_R_SUN * (m_init / (20.0 * M_SUN_ME)).sqrt();
-        (
-            r.clamp(500.0, 1500.0) * R_SUN_GM,
-            EVO_SUPERGIANT_T,
-            StellarPhase::RedSupergiant,
-        )
+    let smooth_r = |a: f64, c: f64, q: f64| a * (c / a).powf(smoothstep(q));
+    let (r, t, phase) = if massive {
+        let r_sg = r0 * 2.0;
+        let t_sg = 10_000.0;
+        let r_rsg = (EVO_SUPERGIANT_R_SUN * (m_init / (20.0 * M_SUN_ME)).sqrt())
+            .clamp(500.0, 1500.0)
+            * R_SUN_GM;
+        let r_wr = (10.0 * R_SUN_GM).max(r0 * 0.5);
+        let t_wr = 80_000.0;
+        if p < EVO_SUBGIANT_FRAC_MASSIVE {
+            let q = p / EVO_SUBGIANT_FRAC_MASSIVE;
+            (
+                smooth_r(r0, r_sg, q),
+                t0 + (t_sg - t0) * smoothstep(q),
+                StellarPhase::Subgiant,
+            )
+        } else if p < EVO_WR_FRAC_MASSIVE {
+            let q =
+                (p - EVO_SUBGIANT_FRAC_MASSIVE) / (EVO_WR_FRAC_MASSIVE - EVO_SUBGIANT_FRAC_MASSIVE);
+            (
+                smooth_r(r_sg, r_rsg, q),
+                t_sg + (EVO_SUPERGIANT_T - t_sg) * smoothstep(q),
+                StellarPhase::RedSupergiant,
+            )
+        } else {
+            let q = (p - EVO_WR_FRAC_MASSIVE) / (1.0 - EVO_WR_FRAC_MASSIVE);
+            (
+                smooth_r(r_rsg, r_wr, q),
+                EVO_SUPERGIANT_T + (t_wr - EVO_SUPERGIANT_T) * smoothstep(q),
+                StellarPhase::WolfRayet,
+            )
+        }
     } else {
-        let r = EVO_GIANT_R_SUN * (m_init / M_SUN_ME).sqrt();
-        (r * R_SUN_GM, EVO_GIANT_T, StellarPhase::RedGiant)
+        let r_rgb = (EVO_GIANT_R_SUN * (m_init / M_SUN_ME).sqrt() * R_SUN_GM).max(r0);
+        let r_sub = (r0 * 1.35).min(r_rgb);
+        let t_sub = t0 * 0.85 + 4_800.0 * 0.15;
+        let r_agb = r_rgb * 1.5;
+        let t_agb = 3_000.0;
+        if p < EVO_SUBGIANT_FRAC_LOW {
+            let q = p / EVO_SUBGIANT_FRAC_LOW;
+            (
+                smooth_r(r0, r_sub, q),
+                t0 + (t_sub - t0) * smoothstep(q),
+                StellarPhase::Subgiant,
+            )
+        } else if p < EVO_AGB_FRAC_LOW {
+            let q = (p - EVO_SUBGIANT_FRAC_LOW) / (EVO_AGB_FRAC_LOW - EVO_SUBGIANT_FRAC_LOW);
+            (
+                smooth_r(r_sub, r_rgb, q),
+                t_sub + (EVO_GIANT_T - t_sub) * smoothstep(q),
+                StellarPhase::RedGiant,
+            )
+        } else {
+            let q = (p - EVO_AGB_FRAC_LOW) / (1.0 - EVO_AGB_FRAC_LOW);
+            (
+                smooth_r(r_rgb, r_agb, q),
+                EVO_GIANT_T + (t_agb - EVO_GIANT_T) * smoothstep(q),
+                StellarPhase::AsymptoticGiant,
+            )
+        }
     };
-    let r_peak = r_peak.max(r0);
-    let r = r0 * (r_peak / r0).powf(p);
-    let t = t0 + (t_giant - t0) * smoothstep(p / EVO_COOL_FRAC);
     let l = (r / R_SUN_GM).powi(2) * (t / 5772.0).powi(4);
     StarState {
         phase,
@@ -257,12 +310,25 @@ pub fn phase_of(b: &Bodies, i: usize) -> Option<StellarPhase> {
         return None;
     }
     let t_ms = star_lifetime_gyr(BodyKind::Star, b.m_init[i]).max(1e-12);
-    Some(if b.age_gyr[i] < t_ms {
-        StellarPhase::MainSequence
-    } else if b.m_init[i] >= EVO_MASSIVE_M {
-        StellarPhase::RedSupergiant
-    } else {
+    if b.age_gyr[i] < t_ms {
+        return Some(StellarPhase::MainSequence);
+    }
+    let post = t_ms * post_ms_frac(b.m_init[i]);
+    let p = ((b.age_gyr[i] - t_ms) / post).clamp(0.0, 1.0);
+    Some(if b.m_init[i] >= EVO_MASSIVE_M {
+        if p < EVO_SUBGIANT_FRAC_MASSIVE {
+            StellarPhase::Subgiant
+        } else if p < EVO_WR_FRAC_MASSIVE {
+            StellarPhase::RedSupergiant
+        } else {
+            StellarPhase::WolfRayet
+        }
+    } else if p < EVO_SUBGIANT_FRAC_LOW {
+        StellarPhase::Subgiant
+    } else if p < EVO_AGB_FRAC_LOW {
         StellarPhase::RedGiant
+    } else {
+        StellarPhase::AsymptoticGiant
     })
 }
 

@@ -90,6 +90,83 @@ fn al_age_zero_matches_the_old_relations() {
 // Star structure across the MS → giant transition
 // ---------------------------------------------------------------------------
 
+/// Post-MS phases follow the expected order for a solar-mass star:
+/// subgiant → red giant → asymptotic giant, with continuous radius and
+/// temperature at each boundary.
+#[test]
+fn al_low_mass_late_phases_are_ordered_and_continuous() {
+    let m = M_SUN_ME;
+    let t_ms = star_lifetime_gyr(BodyKind::Star, m);
+    let post = t_ms * EVO_POST_MS_FRAC;
+    let at = |q: f64| star_state(m, m, t_ms + post * q);
+    assert_eq!(at(0.10).phase, StellarPhase::Subgiant);
+    assert_eq!(at(0.45).phase, StellarPhase::RedGiant);
+    assert_eq!(at(0.85).phase, StellarPhase::AsymptoticGiant);
+    for q in [
+        EVO_SUBGIANT_FRAC_LOW - 1e-6,
+        EVO_SUBGIANT_FRAC_LOW,
+        EVO_AGB_FRAC_LOW - 1e-6,
+        EVO_AGB_FRAC_LOW,
+    ] {
+        let a = at(q - 1e-6);
+        let c = at(q + 1e-6);
+        assert!(
+            (a.radius_gm / c.radius_gm - 1.0).abs() < 1e-3,
+            "radius jump at {q}"
+        );
+        assert!(
+            (a.temperature / c.temperature - 1.0).abs() < 1e-2,
+            "temperature jump at {q}"
+        );
+    }
+    let agb = at(0.85);
+    let rgb = at(0.60);
+    assert!(agb.radius_gm > rgb.radius_gm);
+    assert!(agb.temperature < rgb.temperature);
+}
+
+/// Massive stars go subgiant → red supergiant → Wolf–Rayet. The stripped
+/// envelope is hot, compact and still luminous.
+#[test]
+fn al_massive_late_phases_include_wolf_rayet() {
+    let m = 20.0 * M_SUN_ME;
+    let t_ms = star_lifetime_gyr(BodyKind::Star, m);
+    let post = t_ms * EVO_POST_MS_FRAC_MASSIVE;
+    let at = |q: f64| star_state(m, m * 0.8, t_ms + post * q);
+    assert_eq!(at(0.10).phase, StellarPhase::Subgiant);
+    let rsg = at(0.50);
+    assert_eq!(rsg.phase, StellarPhase::RedSupergiant);
+    let wr = at(0.95);
+    assert_eq!(wr.phase, StellarPhase::WolfRayet);
+    assert!(wr.radius_gm < rsg.radius_gm);
+    assert!(
+        wr.temperature > 50_000.0,
+        "WR temperature {}",
+        wr.temperature
+    );
+    assert!(wr.luminosity > 1e4, "WR luminosity {}", wr.luminosity);
+}
+
+/// A late-phase star's phase from `phase_of` agrees with `star_state`'s.
+#[test]
+fn al_phase_of_matches_star_state_everywhere() {
+    for mass_msun in [0.5_f64, 1.0, 5.0, 12.0, 30.0] {
+        let m = mass_msun * M_SUN_ME;
+        let total = star_total_life_gyr(m);
+        for k in 0..80 {
+            let age = total * (k as f64 / 79.0);
+            let mut b = Bodies::with_capacity(1);
+            b.push(0.0, 0.0, 0.0, 0.0, m, BodyKind::Star);
+            b.age_gyr[0] = age;
+            assert_eq!(
+                phase_of(&b, 0),
+                Some(star_state(b.m_init[0], b.m[0], b.age_gyr[0]).phase),
+                "mass {mass_msun}, age {age}"
+            );
+        }
+    }
+}
+
 /// A late-stage solar-mass star must be physically a red giant:
 /// hundreds of R☉, thousands of L☉, cooler than 4500 K. Additionally,
 /// radius and luminosity must be *continuous* across the MS→giant
@@ -98,7 +175,7 @@ fn al_age_zero_matches_the_old_relations() {
 fn al_giant_phase_is_bright_large_and_cool() {
     let m = M_SUN_ME;
     let t_ms = star_lifetime_gyr(BodyKind::Star, m);
-    let late = star_state(m, m * 0.6, t_ms * (1.0 + EVO_POST_MS_FRAC * 0.95));
+    let late = star_state(m, m * 0.6, t_ms * (1.0 + EVO_POST_MS_FRAC * 0.65));
     assert_eq!(late.phase, StellarPhase::RedGiant);
     assert!(late.radius_gm > 100.0 * R_SUN_GM);
     assert!(late.luminosity > 1000.0);
@@ -499,7 +576,7 @@ fn al_merging_stars_rejuvenates_the_survivor() {
 fn al_class_name_reports_red_giant_after_aging() {
     let mut b = sun_system(&[1.0]);
     let t_ms = star_lifetime_gyr(BodyKind::Star, M_SUN_ME);
-    set_star_age(&mut b, 0, t_ms * 1.12);
+    set_star_age(&mut b, 0, t_ms * (1.0 + EVO_POST_MS_FRAC * 0.65));
     assert_eq!(class_name(&b, 0), "red giant");
 }
 
@@ -513,7 +590,7 @@ fn al_giant_luminosity_reaches_nearby_planets() {
     let (x, y) = (b.x[1], b.y[1]);
     let f0 = stellar_flux(&b, x, y, 1);
     let t_ms = star_lifetime_gyr(BodyKind::Star, M_SUN_ME);
-    set_star_age(&mut b, 0, t_ms * 1.12);
+    set_star_age(&mut b, 0, t_ms * (1.0 + EVO_POST_MS_FRAC * 0.65));
     assert_eq!(phase_of(&b, 0), Some(StellarPhase::RedGiant));
     let f1 = stellar_flux(&b, x, y, 1);
     assert!(f1 > 50.0 * f0, "flux {f0} → {f1}");

@@ -9,6 +9,7 @@
 //   DustVertex     <-> struct DustIn
 //   GlowInstance   <-> struct GlowIn
 //   HzInstance     <-> struct HzIn
+//   RingInstance   <-> struct RingIn
 //   BlackHoleInstance <-> struct BlackHoleIn
 //   dust centres   <-> struct DustFields (256 x vec4)
 //
@@ -272,6 +273,84 @@ fn fs_comet(in: CometOut) -> @location(0) vec4<f32> {
     }
     // Additive blending (SrcAlpha / One): the result is colour * a + dst.
     return vec4<f32>(in.color.rgb, a);
+}
+
+// -------- Ring annuli (instanced billboards) --------
+//
+// The quad covers the outer ring radius in view space. The fragment shader
+// intersects the orthographic view ray with the ring plane, then keeps the
+// fragment only if its radial distance lies inside the annulus and it is on
+// the requested (near or far) side of the planet. The CPU draws the far half
+// before the planet and the near half after it, so the planet occludes the
+// back half without a depth buffer.
+
+struct RingIn {
+    @location(0) center: vec3<f32>,
+    @location(1) r_in: f32,
+    @location(2) r_out: f32,
+    @location(3) opacity: f32,
+    @location(4) near: f32,
+    @location(5) normal: vec3<f32>,
+    @location(6) color: vec3<f32>,
+}
+
+struct RingOut {
+    @builtin(position) clip_pos: vec4<f32>,
+    @location(0) local: vec2<f32>,
+    @location(1) @interpolate(flat) center: vec3<f32>,
+    @location(2) @interpolate(flat) normal: vec3<f32>,
+    @location(3) @interpolate(flat) r_in: f32,
+    @location(4) @interpolate(flat) r_out: f32,
+    @location(5) @interpolate(flat) opacity: f32,
+    @location(6) @interpolate(flat) near: f32,
+    @location(7) @interpolate(flat) color: vec3<f32>,
+}
+
+@vertex
+fn vs_ring(@builtin(vertex_index) vi: u32, inst: RingIn) -> RingOut {
+    let fx = f32(vi & 1u) * 2.0 - 1.0;
+    let fy = f32((vi >> 1u) & 1u) * 2.0 - 1.0;
+    let corner = vec2<f32>(fx, fy);
+    let c = to_view(inst.center);
+    var out: RingOut;
+    out.clip_pos = view_clip(vec3<f32>(c.xy + corner * inst.r_out, c.z));
+    out.local = corner * inst.r_out;
+    out.center = c;
+    out.normal = rot_dir(inst.normal);
+    out.r_in = inst.r_in;
+    out.r_out = inst.r_out;
+    out.opacity = inst.opacity;
+    out.near = inst.near;
+    out.color = inst.color;
+    return out;
+}
+
+@fragment
+fn fs_ring(in: RingOut) -> @location(0) vec4<f32> {
+    // A plane seen edge-on projects to a line; the ray/plane solve is
+    // ill-conditioned there, so skip it rather than painting a wide stripe.
+    if (abs(in.normal.z) < 1e-4) {
+        discard;
+    }
+    let t = -(in.local.x * in.normal.x + in.local.y * in.normal.y) / in.normal.z;
+    let p = vec3<f32>(in.local.x, in.local.y, t);
+    let rad = length(p);
+    if (rad < in.r_in || rad > in.r_out) {
+        discard;
+    }
+    // t < 0 is closer to the camera than the planet centre.
+    let is_near = t < 0.0;
+    if (is_near != (in.near > 0.5)) {
+        discard;
+    }
+    let width = max((in.r_out - in.r_in) * 0.03, 1e-5);
+    let inner = smoothstep(in.r_in, in.r_in + width, rad);
+    let outer = 1.0 - smoothstep(in.r_out - width, in.r_out, rad);
+    let alpha = in.opacity * inner * outer * 0.85;
+    if (alpha < 0.003) {
+        discard;
+    }
+    return vec4<f32>(in.color * alpha, alpha);
 }
 
 // -------- Flash rings (instanced quads) --------

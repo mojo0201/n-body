@@ -129,3 +129,144 @@ pub fn visible_fraction(b: &Bodies, s: usize, obs: [f64; 3]) -> f64 {
     }
     (1.0 - blocked).clamp(0.0, 1.0)
 }
+
+/// Velocity of the centre of mass of `members` (body indices), in simulation
+/// units. Bodies that are dead or have a non-positive mass are ignored; an
+/// empty or degenerate set returns zero.
+pub fn system_barycentre_velocity(b: &Bodies, members: &[usize]) -> [f64; 3] {
+    let mut m = 0.0;
+    let mut v = [0.0; 3];
+    for &i in members {
+        if i >= b.len() || b.dead[i] || !(b.m[i] > 0.0) || !b.m[i].is_finite() {
+            continue;
+        }
+        let mi = b.m[i];
+        m += mi;
+        v[0] += mi * b.vx[i];
+        v[1] += mi * b.vy[i];
+        v[2] += mi * b.vz[i];
+    }
+    if m > 0.0 {
+        [v[0] / m, v[1] / m, v[2] / m]
+    } else {
+        [0.0; 3]
+    }
+}
+
+/// Line-of-sight velocity of `star` relative to the centre of mass of
+/// `members`, projected on the observer direction `obs`.
+///
+/// Positive values mean the star moves toward the observer. `members` may
+/// include `star` (the usual case); it is counted once. Returns `None` for an
+/// invalid star index or a non-finite observer direction.
+pub fn radial_velocity(b: &Bodies, star: usize, members: &[usize], obs: [f64; 3]) -> Option<f64> {
+    if star >= b.len() || b.dead[star] {
+        return None;
+    }
+    let on = (obs[0] * obs[0] + obs[1] * obs[1] + obs[2] * obs[2]).sqrt();
+    if !on.is_finite() || on <= 0.0 {
+        return None;
+    }
+    let obs = [obs[0] / on, obs[1] / on, obs[2] / on];
+    // Include the star even when the caller's member list omits it, so the
+    // barycentre is always the star's own system, not just the other bodies.
+    let mut m = 0.0;
+    let mut v = [0.0; 3];
+    let mut saw_star = false;
+    for &i in members {
+        if i >= b.len() || b.dead[i] || !(b.m[i] > 0.0) || !b.m[i].is_finite() {
+            continue;
+        }
+        saw_star |= i == star;
+        let mi = b.m[i];
+        m += mi;
+        v[0] += mi * b.vx[i];
+        v[1] += mi * b.vy[i];
+        v[2] += mi * b.vz[i];
+    }
+    if !saw_star {
+        m += b.m[star];
+        v[0] += b.m[star] * b.vx[star];
+        v[1] += b.m[star] * b.vy[star];
+        v[2] += b.m[star] * b.vz[star];
+    }
+    if !(m > 0.0) {
+        return None;
+    }
+    let vcom = [v[0] / m, v[1] / m, v[2] / m];
+    Some(
+        (b.vx[star] - vcom[0]) * obs[0]
+            + (b.vy[star] - vcom[1]) * obs[1]
+            + (b.vz[star] - vcom[2]) * obs[2],
+    )
+}
+
+/// Geometry of a transit of `planet` across `star` for an observer along
+/// `obs`, independent of the planet's current orbital phase.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TransitMetrics {
+    /// Fraction of the star's light blocked at the deepest point of the
+    /// transit, `0..1` (limb darkening included).
+    pub depth: f64,
+    /// Chord crossing time, in simulation time units (zero when the planet
+    /// misses the disc).
+    pub duration: f64,
+    /// Geometric transit probability for a randomly oriented orbit,
+    /// `(R_star + R_planet) / a`, in `0..1`.
+    pub probability: f64,
+    /// Minimum sky-projected star–planet distance at conjunction, in Gm.
+    pub impact_parameter: f64,
+}
+
+/// Transit depth, duration and probability for a bound planet.
+///
+/// The projected orbit of a circular planet is an ellipse with semi-minor axis
+/// `a·|n·obs|`, where `n` is the orbit normal; its closest approach to the star
+/// is therefore `a·|n·obs|`. That impact parameter gives the deepest overlap
+/// through the same limb-darkened integral the live light curve uses. The
+/// duration is the chord across the stellar disc divided by the circular
+/// orbital speed. This is the standard circular-orbit estimate; an eccentric
+/// orbit's true conjunction distance and speed differ.
+pub fn transit_metrics(
+    b: &Bodies,
+    star: usize,
+    planet: usize,
+    obs: [f64; 3],
+) -> Option<TransitMetrics> {
+    if star >= b.len() || planet >= b.len() || star == planet || b.dead[star] || b.dead[planet] {
+        return None;
+    }
+    let (rs, rp) = (b.r[star], b.r[planet]);
+    if !(rs > 0.0) || !(rp > 0.0) {
+        return None;
+    }
+    let on = (obs[0] * obs[0] + obs[1] * obs[1] + obs[2] * obs[2]).sqrt();
+    if !on.is_finite() || on <= 0.0 {
+        return None;
+    }
+    let obs = [obs[0] / on, obs[1] / on, obs[2] / on];
+    let o = orbit_info(b, planet, star);
+    if !o.bound || !(o.semi_major > 0.0) || !o.semi_major.is_finite() {
+        return None;
+    }
+    let n = super::spawn::planet_orbital_normal(b, planet);
+    let cos_i = (n[0] * obs[0] + n[1] * obs[1] + n[2] * obs[2]).abs();
+    let impact_parameter = o.semi_major * cos_i;
+    let depth = limb_weighted_overlap(rs, rp, impact_parameter, LIMB_U);
+    let mu = G * (b.m[star] + b.m[planet]);
+    let speed = (mu / o.semi_major).sqrt();
+    let chord = ((rs + rp) * (rs + rp) - impact_parameter * impact_parameter)
+        .max(0.0)
+        .sqrt();
+    let duration = if chord > 0.0 && speed > 0.0 {
+        2.0 * chord / speed
+    } else {
+        0.0
+    };
+    Some(TransitMetrics {
+        depth,
+        duration,
+        probability: ((rs + rp) / o.semi_major).clamp(0.0, 1.0),
+        impact_parameter,
+    })
+}

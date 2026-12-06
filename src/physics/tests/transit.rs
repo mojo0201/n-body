@@ -160,3 +160,57 @@ fn transit_full_eclipse_and_geometry_gates() {
     b.x[p] = -150.0; // the same place in the sky, but behind the star
     assert_eq!(visible_fraction(&b, s, obs), 1.0);
 }
+
+/// The radial-velocity amplitude of a circular two-body orbit is the star's
+/// orbital speed about the barycentre. Reversing the observer direction flips
+/// the sign, and reversing the planet's velocity flips it again.
+#[test]
+fn transit_radial_velocity_matches_the_circular_two_body_amplitude() {
+    let (ms, mp) = (M_SUN_ME, 318.0);
+    let a = 5.0;
+    let v = (G * (ms + mp) / a).sqrt();
+    let vs = mp / (ms + mp) * v;
+    let vp = ms / (ms + mp) * v;
+    let mut b = Bodies::with_capacity(2);
+    let s = b.push(0.0, 0.0, 0.0, -vs, ms, BodyKind::Star);
+    let p = b.push(a, 0.0, 0.0, vp, mp, BodyKind::Planet);
+    let obs = [0.0, 1.0, 0.0];
+    let rv = radial_velocity(&b, s, &[s, p], obs).unwrap();
+    assert!((rv + vs).abs() < 1e-9, "star RV {rv} vs {vs}");
+    assert!((radial_velocity(&b, s, &[s, p], [0.0, -1.0, 0.0]).unwrap() - vs).abs() < 1e-9);
+
+    b.vy[s] = -b.vy[s];
+    b.vy[p] = -b.vy[p];
+    let rv2 = radial_velocity(&b, s, &[s, p], obs).unwrap();
+    assert!((rv2 - vs).abs() < 1e-9, "flipped RV {rv2} vs {vs}");
+    // Omitting the star from the member list still uses the star in the
+    // barycentre, so it gives the same answer.
+    assert!((radial_velocity(&b, s, &[p], obs).unwrap() - vs).abs() < 1e-9);
+}
+
+/// An edge-on circular orbit transits with the full disc depth, a chord time
+/// of `2(R* + Rp)/v`, and the geometric probability `(R* + Rp)/a`. A face-on
+/// orbit misses the disc entirely.
+#[test]
+fn transit_metrics_match_edge_on_and_face_on_geometry() {
+    let (ms, mp) = (M_SUN_ME, 1.0);
+    let a = 1.0;
+    let v = (G * (ms + mp) / a).sqrt();
+    let mut b = Bodies::with_capacity(2);
+    let s = b.push(0.0, 0.0, 0.0, 0.0, ms, BodyKind::Star);
+    let p = b.push(a, 0.0, 0.0, v, mp, BodyKind::Planet);
+    b.r[p] = 0.05 * b.r[s];
+
+    let edge = transit_metrics(&b, s, p, observer_dir(0.0, 0.0)).unwrap();
+    assert!((edge.impact_parameter).abs() < 1e-9);
+    assert!(edge.depth > 0.0, "edge-on transit has no depth");
+    assert!(edge.duration > 0.0, "edge-on transit has no duration");
+    let want_prob = (b.r[s] + b.r[p]) / a;
+    assert!((edge.probability - want_prob).abs() < 1e-12);
+
+    let face = transit_metrics(&b, s, p, observer_dir(0.0, 90.0)).unwrap();
+    assert_eq!(face.depth, 0.0);
+    assert_eq!(face.duration, 0.0);
+    assert!((face.impact_parameter - a).abs() < 1e-9);
+    assert!(face.probability > 0.0);
+}

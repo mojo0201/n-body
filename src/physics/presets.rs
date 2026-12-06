@@ -12,6 +12,8 @@
 //!    single system, or a cluster of Solar System copies arranged on a ring.
 
 use super::*;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 /// Coarse classification of a system's small-body architecture. Picked by
 /// `belt_spec_for` from the star, its age/metallicity, and the planets'
@@ -1134,6 +1136,13 @@ impl BeltPreset {
     /// unusual physics can still reach the runtime `BeltSpec` directly via
     /// `belt_spec_for`.
     pub fn to_spec(&self) -> BeltSpec {
+        self.try_to_spec().unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// Checked version of `to_spec`. The embedded library calls `to_spec` and
+    /// panics on a shipped typo; user presets call this and surface the error
+    /// in the library instead of taking down the app.
+    pub fn try_to_spec(&self) -> Result<BeltSpec, String> {
         let inner = self.inner.as_ref().map(|i| InnerBelt {
             a_lo_au: i.a_lo_au,
             a_hi_au: i.a_hi_au,
@@ -1144,40 +1153,46 @@ impl BeltPreset {
             m_max: MASS_ASTEROID_MAX,
             tracers: i.tracers,
         });
-        let outer = self.outer.as_ref().map(|o| OuterBelt {
-            populations: o
-                .populations
-                .iter()
-                .map(|p| {
-                    // An unknown kind is a hard error, deliberately: it
-                    // selects which physical population owns this mass
-                    // share, so a silent fallback would mislabel the belt
-                    // rather than merely mislabel a string. `parse_preset`
-                    // calls this at load time, so a typo in a shipped
-                    // preset fails the first `load_presets()`.
-                    let kind = match p.kind.as_str() {
-                        "cold_classical" => BodyOrigin::KuiperCold,
-                        "hot_classical" => BodyOrigin::KuiperHot,
-                        "resonant" => BodyOrigin::KuiperResonant,
-                        "scattered" => BodyOrigin::KuiperScattered,
-                        other => panic!("unknown belt population kind in preset: {other}"),
-                    };
-                    OuterPopulation {
-                        kind,
-                        a_lo_au: p.a_lo_au,
-                        a_hi_au: p.a_hi_au,
-                        mass_frac: p.mass_frac,
-                        e_sigma: p.e_sigma,
-                        q_frac: p.q_frac,
-                        plaw: MASS_PLAW_KUIPER,
-                        m_min: MASS_KUIPER_MIN,
-                        m_max: MASS_KUIPER_MAX,
-                        tracers: p.tracers,
-                    }
-                })
-                .collect(),
-        });
-        BeltSpec {
+        let outer = match self.outer.as_ref() {
+            Some(o) => {
+                let populations = o
+                    .populations
+                    .iter()
+                    .map(|p| {
+                        // An unknown kind is a hard error, deliberately: it
+                        // selects which physical population owns this mass
+                        // share, so a silent fallback would mislabel the belt
+                        // rather than merely mislabel a string.
+                        let kind = match p.kind.as_str() {
+                            "cold_classical" => BodyOrigin::KuiperCold,
+                            "hot_classical" => BodyOrigin::KuiperHot,
+                            "resonant" => BodyOrigin::KuiperResonant,
+                            "scattered" => BodyOrigin::KuiperScattered,
+                            other => {
+                                return Err(format!(
+                                    "unknown belt population kind in preset: {other}"
+                                ));
+                            }
+                        };
+                        Ok(OuterPopulation {
+                            kind,
+                            a_lo_au: p.a_lo_au,
+                            a_hi_au: p.a_hi_au,
+                            mass_frac: p.mass_frac,
+                            e_sigma: p.e_sigma,
+                            q_frac: p.q_frac,
+                            plaw: MASS_PLAW_KUIPER,
+                            m_min: MASS_KUIPER_MIN,
+                            m_max: MASS_KUIPER_MAX,
+                            tracers: p.tracers,
+                        })
+                    })
+                    .collect::<Result<Vec<_>, String>>()?;
+                Some(OuterBelt { populations })
+            }
+            None => None,
+        };
+        Ok(BeltSpec {
             archetype: BeltArchetype::SolarType,
             total_mass: self.total_mass_earth,
             outer_mass: self.total_mass_earth,
@@ -1200,7 +1215,7 @@ impl BeltPreset {
                     width_au: g.width_au,
                 })
                 .collect(),
-        }
+        })
     }
 }
 
@@ -1422,12 +1437,20 @@ pub fn load_presets() -> &'static [(String, SystemPreset)] {
 /// a parse error here is a build regression, not a runtime condition. The
 /// panic message names the offending slug.
 fn parse_preset(name: &str, json: &str) -> (String, SystemPreset) {
+    parse_preset_checked(name, json)
+        .unwrap_or_else(|e| panic!("failed to parse preset {name}: {e}"))
+}
+
+/// Parse one preset without panicking. Used by the embedded loader (which
+/// turns the error into a build-time-style panic) and by the user library
+/// (which shows it in the Generate tab).
+pub fn parse_preset_checked(name: &str, json: &str) -> Result<(String, SystemPreset), String> {
     let preset: SystemPreset =
-        serde_json::from_str(json).unwrap_or_else(|e| panic!("failed to parse preset {name}: {e}"));
+        serde_json::from_str(json).map_err(|e| format!("failed to parse preset {name}: {e}"))?;
     if let Some(bp) = &preset.belts {
-        let _ = bp.to_spec(); // panics on an unknown belt kind
+        bp.try_to_spec()?;
     }
-    (name.to_string(), preset)
+    Ok((name.to_string(), preset))
 }
 
 /// The embedded JSON of `assets/presets/<file>.json`.
@@ -1489,6 +1512,116 @@ pub fn load_preset_by_slug(slug: &str) -> Option<SystemPreset> {
         .iter()
         .find(|(s, _)| s == slug)
         .map(|(_, p)| p.clone())
+}
+
+/// Folder for user-authored presets, relative to the working directory.
+pub const USER_PRESET_DIR: &str = "user_presets";
+
+/// One loadable user preset.
+#[derive(Clone, Debug)]
+pub struct UserPresetEntry {
+    pub slug: String,
+    pub preset: SystemPreset,
+    pub path: PathBuf,
+}
+
+/// One user file that could not be loaded. The UI shows these as red rows
+/// instead of hiding them, so a typo is visible.
+#[derive(Clone, Debug)]
+pub struct UserPresetError {
+    pub slug: String,
+    pub path: PathBuf,
+    pub message: String,
+}
+
+/// Read every `*.json` file in `dir`. Missing folders are not an error.
+/// Slugs that collide with an embedded preset or with another user file are
+/// rejected; a malformed file becomes an error row, not a panic.
+pub fn load_user_presets_from(dir: &Path) -> (Vec<UserPresetEntry>, Vec<UserPresetError>) {
+    let mut out = Vec::new();
+    let mut errors = Vec::new();
+    let Ok(read) = fs::read_dir(dir) else {
+        return (out, errors);
+    };
+    let mut paths: Vec<PathBuf> = read
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("json"))
+        })
+        .collect();
+    paths.sort();
+    let embedded: std::collections::HashSet<&str> =
+        load_presets().iter().map(|(s, _)| s.as_str()).collect();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for path in paths {
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            errors.push(UserPresetError {
+                slug: String::new(),
+                path,
+                message: "file name is not valid UTF-8".to_string(),
+            });
+            continue;
+        };
+        let slug = stem.to_string();
+        if slug.is_empty()
+            || !slug
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        {
+            errors.push(UserPresetError {
+                slug,
+                path,
+                message: "slug must contain only letters, digits, '_' or '-'".to_string(),
+            });
+            continue;
+        }
+        if embedded.contains(slug.as_str()) {
+            errors.push(UserPresetError {
+                slug,
+                path,
+                message: "slug collides with an embedded preset".to_string(),
+            });
+            continue;
+        }
+        if !seen.insert(slug.clone()) {
+            errors.push(UserPresetError {
+                slug,
+                path,
+                message: "another user preset already uses this slug".to_string(),
+            });
+            continue;
+        }
+        match fs::read_to_string(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|json| parse_preset_checked(&slug, &json))
+        {
+            Ok((_, preset)) => out.push(UserPresetEntry { slug, preset, path }),
+            Err(message) => errors.push(UserPresetError {
+                slug,
+                path,
+                message,
+            }),
+        }
+    }
+    (out, errors)
+}
+
+/// `load_user_presets_from(USER_PRESET_DIR)`.
+pub fn load_user_presets() -> (Vec<UserPresetEntry>, Vec<UserPresetError>) {
+    load_user_presets_from(Path::new(USER_PRESET_DIR))
+}
+
+/// Embedded library first, then user files.
+pub fn load_any_preset_by_slug(slug: &str) -> Option<SystemPreset> {
+    load_preset_by_slug(slug).or_else(|| {
+        load_user_presets()
+            .0
+            .into_iter()
+            .find(|e| e.slug == slug)
+            .map(|e| e.preset)
+    })
 }
 
 /// Belt bodies of a preset system without its own `belt_budget`. The frame rate
@@ -2177,6 +2310,11 @@ pub(super) fn append_system(dst: &mut Bodies, src: &Bodies, cx: f64, cy: f64) ->
         dst.coalesce_counter[idx] = src.coalesce_counter[i];
         dst.name[idx] = src.name[i].clone();
         dst.r[idx] = dst.radius_now(idx);
+    }
+    for ring in &src.rings {
+        let mut r = *ring;
+        r.primary += start;
+        dst.rings.push(r);
     }
     (start, dst.len())
 }

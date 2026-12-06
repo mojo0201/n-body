@@ -74,11 +74,22 @@ and are never carried by `copy_from`.
 ## Save format
 
 - Types live in `save.rs`; `serde_json`'s `float_roundtrip` gives bit-exact floats on load. `capture_save` refuses NaN. `restore_save` is all-or-nothing and rebuilds `compute_accel` plus the parent cache.
-- Version 6 added `BodySave::spin_x`/`spin_y`; version 5 files load with both at zero, preserving their z-only spin. Version 5 added `BodySave::pole`; version 4 files load with `pole = None`. Poles are normalised on save and load, and a zero or non-finite pole is refused. Bump `SAVE_VERSION` for any further layout change and keep the older-version load test alongside the round-trip test.
+- Version 8 added `AppSave::scenario` (optional scenario reload slug) and `SimSave::rings` (visual ring groups). Version 7 files load with `scenario = None`; version 6 and older also load with no ring groups and keep their ring particles as point tracers. Version 6 added `BodySave::spin_x`/`spin_y`; version 5 files load with both at zero, preserving their z-only spin. Version 5 added `BodySave::pole`; version 4 files load with `pole = None`. Poles are normalised on save and load, and a zero or non-finite pole is refused. Bump `SAVE_VERSION` for any further layout change and keep the older-version load test alongside the round-trip test.
 - Process-wide physics switches (physical mode, gas disk, early evolution, inclination scale) are captured into `AppSave` on save and reapplied on load. Add a new such global to both paths, with `#[serde(default)]` on the field, or old saves silently lose it.
+
+## Rings, spin and late phases
+
+- `Bodies::rings` is a separate `Vec<Ring>` registry, not a per-body column: each record stores the planet index, inner/outer radius, unit normal, opacity and colour. Preserve it in `copy_from`, `compact` (remap or drop a dead primary), `append_system` (offset the primary), `orient_system` and `rotate_frame_to_normal` (rotate the normal), and save/restore. `add_ring_about` records one group per spawned ring.
+- `yarkovsky::ensure_small_body_spin` is the only lazy spin initializer for small bodies. It draws from a private stream seeded by body id and mass, never from `b.rng`. The Yarkovsky pass uses `cos ε` for the diurnal term, a reduced seasonal radial term, and a YORP torque capped by the strengthless breakup spin. Keep the main spawn stream unchanged.
+- `StellarPhase` now runs main sequence → subgiant → red giant → asymptotic giant, or main sequence → subgiant → red supergiant → Wolf–Rayet for massive stars. `star_state` and `phase_of` must use the same `EVO_SUBGIANT_FRAC_*`, `EVO_AGB_FRAC_LOW` and `EVO_WR_FRAC_MASSIVE` boundaries; `star_total_life_gyr`, `become_remnant` and the evolution tests pin the end points.
+
+## Scenarios and user presets
+
+- `scenarios.rs` builders are deterministic and must leave a fully finalised `Bodies`: `recenter_com`, `compute_accel`, `rebase_energy`, `refresh_parent_cache`, `lock_despun_planets`, `dust::init_fields`. The UI applies the scenario settings (speed, aging, gas disk, mass transfer, physical mode, focus) after the spawn.
+- User presets live in `user_presets/*.json` (git-ignored). `parse_preset_checked` and `BeltPreset::try_to_spec` are the non-panicking paths; embedded presets may still panic on a build-time typo through `parse_preset`/`to_spec`. Reject a user slug that collides with an embedded preset or another user file. `load_any_preset_by_slug` is the load path for both sources.
 
 ## Tests
 
-- One module per area under `src/physics/tests/` (847 tests; 15 `#[ignore]`d and slow).
+- One module per area under `src/physics/tests/` (862 tests; 15 `#[ignore]`d and slow).
 - The physical/accelerated switch is process-global: flip it in a test only through the `SimMode` guard (`src/physics/tests/shared.rs`), which serialises and restores it on drop.
 - Add regression tests next to the code they pin (forces, orbits, spawn, presets, save); the fuzz smoke test is the canonical place for broad no-panic checks.

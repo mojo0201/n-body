@@ -47,7 +47,7 @@ impl SimState {
         }
 
         if let Some(slug) = act.load_preset.take()
-            && let Some(preset) = physics::load_preset_by_slug(&slug)
+            && let Some(preset) = physics::load_any_preset_by_slug(&slug)
         {
             let warnings = physics::spawn_from_preset(b, &preset);
             physics::log_preset_warnings(b, &warnings);
@@ -58,6 +58,7 @@ impl SimState {
             // The preset is one system; the mode stays `Random`.
             self.preset = Preset::Random;
             self.last_loaded_preset = Some(slug.clone());
+            self.last_loaded_scenario = None;
             ui_state.loaded_preset_slug = Some(slug.clone());
             ui_state.selected_preset_slug = Some(slug);
             ui_state.pending_count = b.len();
@@ -69,9 +70,47 @@ impl SimState {
             self.trail.clear();
         }
 
+        if let Some(slug) = act.load_scenario.take()
+            && let Some(sc) = physics::find_scenario(&slug)
+        {
+            let warnings = sc.spawn(b);
+            physics::log_preset_warnings(b, &warnings);
+            physics::set_gas_disk(sc.settings.gas_disk);
+            physics::set_physical_mode(sc.settings.physical_mode);
+            b.sn_kicks = self.sn_kicks;
+            b.mass_transfer = sc.settings.mass_transfer;
+            self.mass_transfer = sc.settings.mass_transfer;
+            physics::set_evolution_rate(b, self.evolution_rate);
+            self.speed = sc.settings.speed.clamp(0.01, 100.0);
+            self.aging_mult = sc.settings.aging_mult.max(1.0);
+            self.paused = sc.settings.paused;
+            self.body_count = b.len();
+            self.preset = Preset::Random;
+            self.systems = 1;
+            self.last_loaded_preset = None;
+            self.last_loaded_scenario = Some(slug.clone());
+            ui_state.loaded_preset_slug = None;
+            ui_state.selected_preset_slug = None;
+            ui_state.pending_count = b.len();
+            self.fit(b, vp);
+            if let Some(name) = sc.settings.focus
+                && let Some(i) = b.name.iter().position(|n| n.as_deref() == Some(name))
+            {
+                self.selected = Some(b.id[i]);
+                self.follow = true;
+            } else {
+                self.selected = None;
+                self.follow = false;
+            }
+            self.orbit_buf_valid = false;
+            shared.world_replaced();
+            self.trail.clear();
+        }
+
         if let Some(p) = act.preset.take() {
             self.preset = p;
             self.last_loaded_preset = None;
+            self.last_loaded_scenario = None;
             ui_state.loaded_preset_slug = None;
             match p {
                 Preset::Random => {

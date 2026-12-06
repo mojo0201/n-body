@@ -3219,3 +3219,102 @@ fn preset_warns_about_implicit_hosts_in_a_multiple_system() {
         "no belt-host warning: {warnings:?}"
     );
 }
+
+/// Every curated scenario builds a non-empty, finite, finalised world and its
+/// declared focus body exists. The individual checks pin the physics each
+/// scenario is meant to demonstrate.
+#[test]
+fn every_scenario_spawns_a_usable_world() {
+    for sc in all_scenarios() {
+        let mut b = Bodies::with_capacity(0);
+        let warnings = sc.spawn(&mut b);
+        assert!(!b.is_empty(), "{} spawned no bodies: {warnings:?}", sc.slug);
+        assert!(
+            b.parent_cache_valid,
+            "{} forgot refresh_parent_cache",
+            sc.slug
+        );
+        for i in 0..b.len() {
+            assert!(
+                b.x[i].is_finite() && b.y[i].is_finite(),
+                "{} body {i}",
+                sc.slug
+            );
+        }
+        if let Some(name) = sc.settings.focus {
+            assert!(
+                b.name.iter().any(|n| n.as_deref() == Some(name)),
+                "{} focus '{name}' is missing",
+                sc.slug
+            );
+        }
+    }
+
+    let moon = find_scenario("moon_impact").unwrap();
+    let mut b = Bodies::with_capacity(0);
+    moon.spawn(&mut b);
+    assert!(b.name.iter().any(|n| n.as_deref() == Some("Earth")));
+    assert!(b.name.iter().any(|n| n.as_deref() == Some("Theia")));
+
+    let h = find_scenario("hot_jupiter_migration").unwrap();
+    let mut b = Bodies::with_capacity(0);
+    h.spawn(&mut b);
+    assert!(b.age_gyr[0] < 0.5);
+    assert!(b.m.iter().any(|&m| m >= 50.0));
+
+    let death = find_scenario("stellar_death").unwrap();
+    let mut b = Bodies::with_capacity(0);
+    death.spawn(&mut b);
+    assert_eq!(b.kind.iter().position(|k| *k == BodyKind::Star), Some(0));
+    assert_eq!(phase_of(&b, 0), Some(StellarPhase::AsymptoticGiant));
+
+    let hole = find_scenario("black_hole_accretion").unwrap();
+    let mut b = Bodies::with_capacity(0);
+    hole.spawn(&mut b);
+    assert!(b.kind.contains(&BodyKind::BlackHole));
+    assert!(b.kind.contains(&BodyKind::Star));
+}
+
+/// A user preset is parsed without panicking, and a bad belt kind becomes an
+/// error message rather than a crash.
+#[test]
+fn user_preset_loading_is_checked_and_reports_errors() {
+    let ok = r#"{
+        "name": "Tiny",
+        "reference": "test",
+        "star": { "mass_earth": 332946.0, "age_gyr": 4.6, "metallicity": 0.0 },
+        "planets": []
+    }"#;
+    let (slug, p) = parse_preset_checked("tiny", ok).expect("minimal user preset");
+    assert_eq!(slug, "tiny");
+    assert_eq!(p.planets.len(), 0);
+
+    let bad = r#"{
+        "name": "Bad",
+        "star": { "mass_earth": 332946.0, "age_gyr": 4.6, "metallicity": 0.0 },
+        "planets": [],
+        "belts": {
+            "total_mass_earth": 0.01,
+            "outer": { "populations": [
+                { "kind": "not_a_population", "a_lo_au": 1.0, "a_hi_au": 2.0, "mass_frac": 1.0 }
+            ] }
+        }
+    }"#;
+    let err = parse_preset_checked("bad", bad).expect_err("unknown belt kind");
+    assert!(err.contains("unknown belt population kind"), "{err}");
+
+    let dir = std::env::temp_dir().join(format!("nbody-user-presets-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("tiny.json"), ok).unwrap();
+    std::fs::write(dir.join("broken.json"), "{ not json").unwrap();
+    let (entries, errors) = load_user_presets_from(&dir);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].slug, "tiny");
+    assert!(errors.iter().any(|e| e.slug == "broken"));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        load_user_presets_from(&dir).0.is_empty(),
+        "missing folder is not an error"
+    );
+}

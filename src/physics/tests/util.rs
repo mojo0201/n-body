@@ -943,8 +943,11 @@ fn w_class_name_star_matches_phase_of_consistently() {
             b.age_gyr[0] = total * frac;
             let name = class_name(&b, 0);
             match phase_of(&b, 0) {
+                Some(StellarPhase::Subgiant) => assert_eq!(name, "subgiant"),
                 Some(StellarPhase::RedGiant) => assert_eq!(name, "red giant"),
+                Some(StellarPhase::AsymptoticGiant) => assert_eq!(name, "asymptotic giant"),
                 Some(StellarPhase::RedSupergiant) => assert_eq!(name, "red supergiant"),
+                Some(StellarPhase::WolfRayet) => assert_eq!(name, "Wolf-Rayet star"),
                 _ => assert_eq!(name, format!("{}-type star", star_class(m))),
             }
         }
@@ -961,7 +964,7 @@ fn w_class_name_star_red_supergiant_branch_reachable() {
         let m = mass_msun * M_SUN_ME;
         let total = star_total_life_gyr(m);
         for k in 0..200 {
-            let age = total * (1.0 + k as f64 / 100.0);
+            let age = total * (0.9 + k as f64 / 100.0);
             let mut b = Bodies::with_capacity(1);
             b.push(0.0, 0.0, 0.0, 0.0, m, BodyKind::Star);
             b.age_gyr[0] = age;

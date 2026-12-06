@@ -204,6 +204,8 @@ struct SimState {
     last_pause_events: u64,
     /// Slug of the library preset that `R` reloads. `None`: random seed.
     last_loaded_preset: Option<String>,
+    /// Slug of the last scenario that `R` reloads, if any.
+    last_loaded_scenario: Option<String>,
     /// Disk work queued while the bodies lock was held; runs after it is released.
     deferred_io: Option<DeferredIo>,
     /// Name of a save to load once the bodies lock is released.
@@ -307,6 +309,7 @@ impl SimState {
             pause_on_event: false,
             last_pause_events: 0,
             last_loaded_preset: None,
+            last_loaded_scenario: None,
             deferred_io: None,
             pending_load: None,
             spawn_job: None,
@@ -622,6 +625,7 @@ impl App {
             "b" => self.ui.show_list = !self.ui.show_list,
             "y" => self.ui.show_systems = !self.ui.show_systems,
             "e" => self.ui.show_events = !self.ui.show_events,
+            "q" => self.ui.show_stability = !self.ui.show_stability,
             "k" => self.ui.show_saves = !self.ui.show_saves,
             "h" | "?" | "/" => self.ui.show_help = !self.ui.show_help,
             "g" => self.ui.diag.visible = !self.ui.diag.visible,

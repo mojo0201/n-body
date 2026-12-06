@@ -100,6 +100,37 @@ fn climate_escape_is_monotone_in_flux() {
     );
 }
 
+/// The interior diagnostic is illustrative but must be finite, additive and
+/// reflect the obvious cases: an Earth-like density is iron-bearing, a gas
+/// giant is envelope-dominated and an icy class keeps a large ice fraction.
+#[test]
+fn interior_fractions_are_additive_and_class_sensitive() {
+    let mut b = Bodies::with_capacity(4);
+    b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let earth = b.push(1.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+    b.bulk_density[earth] = 5.51;
+    b.class[earth] = BodyClass::Rocky;
+    b.r[earth] = radius_from_density(1.0, 5.51);
+    let e = planet_interior(&b, earth).expect("Earth interior");
+    assert!((e.iron + e.silicate + e.ice + e.gas - 1.0).abs() < 1e-9);
+    assert!(e.iron > 0.2, "Earth iron fraction {:.3}", e.iron);
+    assert!(e.core_radius_fraction > 0.0);
+
+    let gas = b.push(5.0, 0.0, 0.0, 0.0, 318.0, BodyKind::Planet);
+    b.bulk_density[gas] = 1.33;
+    b.class[gas] = BodyClass::C;
+    let g = planet_interior(&b, gas).expect("Jupiter interior");
+    assert!(g.gas > 0.4, "gas fraction {:.3}", g.gas);
+    assert!((g.iron + g.silicate + g.ice + g.gas - 1.0).abs() < 1e-9);
+
+    let icy = b.push(9.0, 0.0, 0.0, 0.0, 0.05, BodyKind::DwarfPlanet);
+    b.bulk_density[icy] = 1.0;
+    b.class[icy] = BodyClass::Icy;
+    let i = planet_interior(&b, icy).expect("icy interior");
+    assert!(i.ice > 0.3, "ice fraction {:.3}", i.ice);
+    assert!((i.iron + i.silicate + i.ice + i.gas - 1.0).abs() < 1e-9);
+}
+
 /// The runaway switch sits at the moist-greenhouse limit: just inside it the
 /// planet is merely hot, at and beyond it the atmosphere is a runaway one.
 #[test]

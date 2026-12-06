@@ -45,14 +45,17 @@ src/physics/
   evolution.rs         stellar evolution, remnants, mass transfer
   early.rs             sandboxed pass that resolves instabilities at spawn
   tides.rs             tides (both directions), spin, locking, heating
-  yarkovsky.rs         Yarkovsky drift of small bodies
+  yarkovsky.rs         Yarkovsky drift, small-body spin, YORP
   migration.rs         gas-disk migration and resonance capture
+  scenarios.rs         curated demonstration experiments
+  stability.rs, interior.rs   resonance/Hill census, composition diagnostics
   collisions.rs, debris.rs, dust.rs, orbits.rs, energy.rs, ...
   climate.rs, transit.rs, names.rs/naming.rs, orbit_lines.rs, edit.rs, rng.rs
   spawn/               mod.rs (primary, tilt, Kepler placement), systems.rs
                        (architecture, moons), belts.rs, binary.rs, cluster.rs
   presets.rs, save.rs  real systems (JSON in assets/presets) and save files
   tests/               headless unit tests, one module per area
+user_presets/          optional user-authored systems (git-ignored)
 examples/              ~45 ad-hoc diagnostics (check_moon, crash_scan, ...)
 scripts/ci.sh, sweep.sh  the CI gate and the throughput sweep
 ```
@@ -207,8 +210,8 @@ every later draw.
   (P-type) disc stays in the pair's plane: it formed there.
 - `set_inclination_scale(s)` is a global multiplier on every draw: 1 is the
   default (realistic), 0 makes every orbit coplanar, which is what
-  `examples/baseline.rs` pins. There is no UI control for it yet; the dock only
-  *reports* the inclination of the selected body.
+  `examples/baseline.rs` pins. The slider is in **Advanced > Physics**; the dock
+  also reports the inclination of the selected body.
 - Every spawned planet also carries a spin pole (`Bodies::pole`, a world-space
   unit vector). Random planets draw their obliquity from a private stream keyed on
   the body id and initial mass: most are near their orbit normal, with a broad
@@ -302,7 +305,9 @@ every later draw.
 
 **Small bodies**
 - Yarkovsky transverse acceleration for belt, Trojan, Hilda, debris and
-  near-Earth bodies under 100 km, with a hidden ± spin sense.
+  near-Earth bodies under 100 km. A deterministic private spin gives each one
+  an obliquity; the diurnal and reduced seasonal terms use it, and a capped
+  YORP torque slowly changes the spin.
 - Radiation pressure: the dust model's β = F_rad/F_grav also acts on bodies. It is
   negligible for planetesimals (β ≈ 1e-10 at 100 km) and passes the 1/2 blow-out
   limit only for sub-micrometre grains.
@@ -359,7 +364,7 @@ every later draw.
   **interstellar comet** (an icy 2I/Borisov-like visitor) and **irregular
   moon** (a captured retrograde moon declared inside a preset planet's
   `moons` array with `"origin": "irregular_moon"`). The canonical names are
-  accepted by the preset parser and by saves (format version 6). The
+  accepted by the preset parser and by saves (format version 8). The
   underlying `spawn_interstellar_object` / `spawn_rogue_planet` helpers stay
   available to code and tests; the Generate tab no longer exposes direct
   visitor buttons.
@@ -381,7 +386,10 @@ every later draw.
   ring and a moon cannot share a two-body model, so the declared band is the
   part that does not contain one. The centaur Chariklo carries the only
   non-giant ring in the library: its two narrow bands at 2.6 planet radii,
-  resolved into four particles.
+  resolved into four particles. Each spawned ring also records a visual
+  `Bodies::rings` group (radii, plane normal, opacity, colour), which the
+  renderer draws as an annulus split into far and near halves; the group is
+  saved as format version 8.
 
 **Preset data**
 - A preset's `a_au` is the value that reproduces the observed period with the
@@ -471,10 +479,21 @@ every later draw.
 
 ### Generate tab
 
-The Generate tab is a scrollable library of the 39 real-system presets. Each
-row shows the system name, primary type, planet count and age; selecting a row
-shows its reference, mass, metallicity, moons, companions and belts, with a
-**Load system** button. The Solar System keeps its dedicated spawn path.
+The Generate tab is a scrollable library of the 39 real-system presets, with a
+search box and a **reload** button. Each row shows the system name, primary
+type, planet count and age; selecting a row shows its reference, mass,
+metallicity, moons, companions and belts, with a **Load system** button. The
+Solar System keeps its dedicated spawn path.
+
+Below it, **Scenarios** offers five curated experiments: a moon-forming
+impact, hot-Jupiter migration in a gas disk, Algol mass transfer, the late life
+of a Sun-like star, and accretion onto a 10 M☉ black hole. Loading one also
+sets the speed, star-aging multiplier, gas-disk / mass-transfer switches and
+camera focus that make the process visible.
+
+Any JSON file dropped into `user_presets/` appears in the same library with a
+**user** badge; parse errors appear as red rows instead of stopping the app.
+The folder is git-ignored.
 
 Below the library, **Random system** generates a realistic field population.
 For a single system, the primary-type selector offers Any, single star,
@@ -491,6 +510,28 @@ old and remnant systems skip it automatically. The global switch lives in
 With more than one system, the type and age controls are hidden and the
 population uses the realistic field mixture. Forcing every system in a cluster
 to the same primary type or age would be an artificial population.
+
+### Observer, stability and interiors
+
+The **Observer** window (I) tracks the selected star from a chosen sky
+direction. It plots relative brightness and the star's radial velocity in
+km/s, and lists each bound planet's transit depth, chord duration and
+random-orientation probability. The transit estimate uses the projected
+circular orbit and the same limb-darkened overlap integral as the live light
+curve; eccentric orbits are approximate. CSV copy includes both curves.
+
+The **Stability** window (Q) lists adjacent planets by semi-major axis with
+period ratio, nearest low-order mean-motion resonance, mutual-Hill separation
+(the spawner's conservative limit is 8), resonant angle and a
+stable/tight/unstable label. It is a diagnostic of the osculating state, not a
+formation model.
+
+The selected-body inspector now shows obliquity and the spin-axis vector, and
+the View tab can draw that axis on the canvas. Planet **composition** is an
+illustrative iron/silicate/ice/gas split inferred from the existing mass,
+bulk density and class; it does not change radii or saved state. Ringed
+planets render their rings as annuli split into far and near halves around the
+planet; the ring particles remain live bodies for gravity and collisions.
 
 ## Boosts and physical mode
 
@@ -525,7 +566,7 @@ body count while building it, so its cap holds for whatever the preset contains
 
 ```
 cargo run --release --bin nbody-rust       # the app
-cargo test --lib                           # 847 headless physics tests
+cargo test --lib                           # 862 headless physics tests
 cargo clippy --all-targets -- -D warnings  # what CI enforces
 scripts/ci.sh                              # the whole gate
 scripts/ci-slow.sh                         # the 15 ignored tests, ~27 min
@@ -564,9 +605,10 @@ scripts/ci-slow.sh                         # the 15 ignored tests, ~27 min
 ## Not yet modelled
 
 - **Spin dynamics (partial).** Spin is a full vector and tides/collisions
-  torque it, but there is no precession, YORP, or seasonal Yarkovsky term yet;
-  the diurnal Yarkovsky sign uses the spin axis when one is set. Stellar
-  rotation is initialized from the Skumanich law, but stars have no stored pole.
+  torque it. Small bodies get a private spin, and Yarkovsky now uses the
+  obliquity for a reduced seasonal term plus a capped YORP torque. There is
+  still no precession and no stored stellar pole; stellar rotation is the
+  Skumanich birth spin.
 - **Live instabilities (partly).** Most spawned architectures are relaxed in the
   sandboxed `early_evolution` pass at spawn time. About 12 % of systems are left
   unrelaxed on purpose, so their packed giants scatter (eject, merge) in the
@@ -574,9 +616,6 @@ scripts/ci-slow.sh                         # the 15 ignored tests, ~27 min
 - **Hydrodynamics.** Gas-disk migration is a 1D torque prescription (Type I/II),
   with no disk self-gravity or gap-opening feedback, and fragmentation is a
   debris model with a Roche limit, not a hydrocode.
-- **Yarkovsky obliquity.** The stored pole does not feed Yarkovsky yet: the spin
-  sense is still a hidden ± derived from the body id, so there is no seasonal
-  Yarkovsky and no YORP spin-up.
 - **Interior structure of compact objects.** Remnant radii come from closed-form
   mass–radius laws, not an equation of state: white dwarfs interpolate a
   measured/model table (`WD_R_TABLE`, 0.2–1.4 M☉) and neutron stars a mild
@@ -585,19 +624,20 @@ scripts/ci-slow.sh                         # the 15 ignored tests, ~27 min
   1.17–2.35 M☉ range). There is no TOV solve and no crystallization. A neutron
   star's rotation is its birth spin and nothing else: no spin-down, no magnetic
   field, so a magnetar and a radio pulsar are the same body here.
-- **Late stellar phases.** Only main sequence, red giant and red supergiant
-  exist. There is no subgiant, no asymptotic giant branch, and no
-  Wolf–Rayet/stripped-envelope stage before core collapse; a supernova is a
-  flash plus a kind swap (`become_remnant`), with no supernova remnant or
+- **Late stellar phases (reduced).** The subgiant, red-giant, asymptotic-giant,
+  red-supergiant and Wolf–Rayet labels and radius/temperature tracks exist, but
+  the mass-loss rates are still the old envelope prescriptions. A supernova is
+  a flash plus a kind swap (`become_remnant`), with no supernova remnant or
   planetary nebula left behind.
 - **Black dwarfs.** White dwarfs cool along the Mestel law but are never
   relabelled: the universe is ~10¹⁵ yr short of the first one, so this is a
   choice about what to call a body, not a missing formula.
-- **Ring rendering.** Rings are point particles (up to 30 tracers), not an
-  annulus: there is no ring-disk render pass, so at system zoom they read as
-  faint points around the planet rather than as a disc.
-- **Planet interiors.** A spawned planet's radius comes from its sampled bulk
-  density, not from a composition model; `planet_true_r` (the `ROCKY_R_M_MAX` /
-  `GIANT_R_TABLE` law) is the fallback used for defaults, insights and new
-  bodies, so a rocky planet's radius responds to its class only through the
-  density draw, not through an iron-fraction model.
+- **Ring geometry.** Rings render as a flat annulus with a uniform opacity and
+  constant colour; there are no gaps, density waves or shadowing. The 30 ring
+  particles remain the dynamical object.
+- **Planet interiors.** The inspector shows an illustrative composition derived
+  from bulk density and class, but a spawned planet's radius still comes from
+  its sampled bulk density, not from an iron/ice mass-fraction model. The
+  `planet_true_r` fallback (`ROCKY_R_M_MAX` / `GIANT_R_TABLE`) is used for
+  defaults, insights and new bodies; there is no core-size or equation-of-state
+  solve.

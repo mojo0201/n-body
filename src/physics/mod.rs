@@ -21,6 +21,7 @@ pub mod energy;
 pub mod evolution;
 pub mod forces;
 pub mod integrator;
+pub mod interior;
 pub mod migration;
 pub mod names;
 pub mod naming;
@@ -29,7 +30,9 @@ pub mod orbits;
 pub mod presets;
 pub mod rng;
 pub mod save;
+pub mod scenarios;
 pub mod spawn;
+pub mod stability;
 #[cfg(test)]
 mod tests;
 pub mod tides;
@@ -58,6 +61,7 @@ pub use energy::*;
 pub use evolution::*;
 pub use forces::*;
 pub use integrator::*;
+pub use interior::*;
 pub use migration::*;
 pub use names::*;
 pub use naming::*;
@@ -66,7 +70,9 @@ pub use orbits::*;
 pub use presets::*;
 pub use rng::*;
 pub use save::*;
+pub use scenarios::*;
 pub use spawn::*;
+pub use stability::*;
 pub use tides::*;
 pub use transit::*;
 pub use yarkovsky::*;
@@ -404,6 +410,16 @@ pub const EVO_SUPERGIANT_T: f64 = 3600.0;
 /// Fraction of the giant phase over which the surface cools to its final
 /// temperature.
 pub const EVO_COOL_FRAC: f64 = 0.25;
+
+/// Post-MS progress where a low/intermediate-mass star leaves the subgiant
+/// branch for the red-giant plateau.
+pub const EVO_SUBGIANT_FRAC_LOW: f64 = 0.25;
+/// Post-MS progress where the red giant becomes an asymptotic giant.
+pub const EVO_AGB_FRAC_LOW: f64 = 0.70;
+/// Post-MS progress where a massive star leaves the subgiant branch.
+pub const EVO_SUBGIANT_FRAC_MASSIVE: f64 = 0.20;
+/// Post-MS progress where a red supergiant becomes a Wolf–Rayet star.
+pub const EVO_WR_FRAC_MASSIVE: f64 = 0.80;
 
 /// Fraction of its mass a massive star loses in winds before it explodes.
 pub const EVO_WIND_LOSS_MASSIVE: f64 = 0.2;
@@ -1529,6 +1545,24 @@ struct Spawn {
 /// invariant is maintained by `push`, `compact` and any code that writes to
 /// slices of them. Bodies marked `dead` remain in the vectors until `compact`
 /// rewrites the storage.
+/// One visually drawn ring group around a planet. The ring particles remain
+/// normal bodies (for gravity and collisions); this record only says where to
+/// paint the annulus and at what opacity.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ring {
+    /// Body index of the planet.
+    pub primary: usize,
+    /// Inner and outer edge, in Gm.
+    pub r_in: f64,
+    pub r_out: f64,
+    /// Unit normal of the ring plane in world coordinates.
+    pub normal: [f64; 3],
+    /// Peak alpha of the annulus, `0..1`.
+    pub opacity: f32,
+    /// Linear RGB colour.
+    pub color: [f32; 3],
+}
+
 #[derive(Clone)]
 pub struct Bodies {
     pub x: Vec<f64>,
@@ -1615,6 +1649,8 @@ pub struct Bodies {
     pub flashes: Vec<Flash>,
     /// Statistical dust fields, one per system. They are not bodies.
     pub dust_fields: Vec<DustField>,
+    /// Visual annuli for planetary rings, independent of the ring particles.
+    pub rings: Vec<Ring>,
     pub time: f64,
     pub next_id: u64,
     pub stats: Stats,
@@ -1681,6 +1717,7 @@ impl Bodies {
             fx_w_max: Vec::new(),
             flashes: Vec::new(),
             dust_fields: Vec::new(),
+            rings: Vec::new(),
             time: 0.0,
             next_id: 1,
             stats: Stats {
@@ -1754,6 +1791,7 @@ impl Bodies {
         self.coalesce_counter.clone_from(&src.coalesce_counter);
         self.flashes.clone_from(&src.flashes);
         self.dust_fields.clone_from(&src.dust_fields);
+        self.rings.clone_from(&src.rings);
         self.time = src.time;
         self.next_id = src.next_id;
         self.stats.clone_from(&src.stats);
@@ -2090,6 +2128,18 @@ impl Bodies {
         self.m_init.truncate(write);
         self.rlof.truncate(write);
         self.comet_grains.truncate(write);
+        // Ring groups follow their planet; a group whose planet died is dropped.
+        let rings = std::mem::take(&mut self.rings);
+        self.rings = rings
+            .into_iter()
+            .filter_map(|mut r| match remap.get(r.primary).copied() {
+                Some(ni) if ni != usize::MAX => {
+                    r.primary = ni;
+                    Some(r)
+                }
+                _ => None,
+            })
+            .collect();
         // Dust fields follow their primary; a field whose primary died is dropped.
         let fields = std::mem::take(&mut self.dust_fields);
         self.dust_fields = fields

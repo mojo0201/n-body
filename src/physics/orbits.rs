@@ -773,6 +773,34 @@ pub fn orbit_info(b: &Bodies, i: usize, par: usize) -> OrbitInfo {
     }
 }
 
+/// Unit spin axis of body `i`: the stored pole when there is one, else the
+/// spin vector. Returns `None` for a body that is not spinning and has no pole.
+pub fn body_spin_axis(b: &Bodies, i: usize) -> Option<[f64; 3]> {
+    let v = match b.pole.get(i).copied().flatten() {
+        Some(p) => p,
+        None => [b.spin_x[i], b.spin_y[i], b.spin[i]],
+    };
+    let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    if len.is_finite() && len > 0.0 {
+        Some([v[0] / len, v[1] / len, v[2] / len])
+    } else {
+        None
+    }
+}
+
+/// Obliquity of planet `i`, in degrees: the angle between its spin axis and
+/// its orbital normal. Earth is 23.44°, Uranus 97.77°.
+///
+/// A body with no pole and no spin has no defined obliquity, so this returns
+/// `None`. The orbital normal comes from `spawn::planet_orbital_normal`, which
+/// uses the pair's barycentre for a circumbinary planet.
+pub fn planet_obliquity_deg(b: &Bodies, i: usize) -> Option<f64> {
+    let axis = body_spin_axis(b, i)?;
+    let n = super::spawn::planet_orbital_normal(b, i);
+    let dot = (axis[0] * n[0] + axis[1] * n[1] + axis[2] * n[2]).clamp(-1.0, 1.0);
+    Some(dot.acos().to_degrees())
+}
+
 /// Distance from body `i` to the host star it orbits, in Gm. Moons are
 /// resolved to their planet's host. O(1), so the renderer can call it for
 /// every body per frame. Falls back to distance-from-origin when the

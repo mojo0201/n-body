@@ -19,10 +19,10 @@ pub(super) fn light_curve_window(
         .selected
         .and_then(|id| b.index_of_id(id))
         .filter(|&i| b.kind[i] == BodyKind::Star);
-    egui::Window::new("Light curve")
+    egui::Window::new("Observer")
         .open(&mut open)
         .default_pos(WIN_LIGHT)
-        .default_width(340.0)
+        .default_width(360.0)
         .resizable(true)
         .show(ctx, |ui| {
             let Some(s) = star else {
@@ -39,6 +39,13 @@ pub(super) fn light_curve_window(
                 if ui.button("clear").clicked() {
                     st.light.samples.clear();
                 }
+                if ui
+                    .button("copy CSV")
+                    .on_hover_text("copy the light-curve and radial-velocity samples to the clipboard")
+                    .clicked()
+                {
+                    ui.ctx().copy_text(st.light.to_csv());
+                }
             });
             ui.label(RichText::new("One sample per frame; at high speed short transits fall between samples.").small().color(theme().colors.dim()));
             let spec = PlotSpec {
@@ -50,6 +57,66 @@ pub(super) fn light_curve_window(
                 fmt: |v| format!("{v:.5}"),
             };
             plot_series(ui, &st.light.samples, si, &spec, |p| Some(p.flux));
+
+            let km_per_s = ph::LEN_KM / ph::time_unit_s();
+            let rv_spec = PlotSpec {
+                title: "radial velocity (km/s)",
+                empty: "no data",
+                color: theme().colors.good(),
+                warn_at: f64::INFINITY,
+                symmetric: true,
+                fmt: |v| format!("{v:+.2}"),
+            };
+            plot_series(ui, &st.light.samples, si, &rv_spec, |p| {
+                p.rv.map(|v| v * km_per_s)
+            });
+
+            ui.separator();
+            ui.label(RichText::new("Transits").strong());
+            ui.label(
+                RichText::new(
+                    "Estimated from the current orbit: deepest overlap, chord time and the geometric probability for a random orientation.",
+                )
+                .small()
+                .color(theme().colors.dim()),
+            );
+            let obs = ph::observer_dir(st.light.azimuth_deg, st.light.elevation_deg);
+            let mut rows = 0;
+            egui::Grid::new("transit_table")
+                .num_columns(4)
+                .spacing([10.0, 2.0])
+                .striped(true)
+                .show(ui, |ui| {
+                    ui.label(RichText::new("planet").small().color(theme().colors.dim()));
+                    ui.label(RichText::new("depth").small().color(theme().colors.dim()));
+                    ui.label(RichText::new("duration").small().color(theme().colors.dim()));
+                    ui.label(RichText::new("prob.").small().color(theme().colors.dim()));
+                    ui.end_row();
+                    for &i in &st.light.members {
+                        if i == s
+                            || b.dead[i]
+                            || !matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet)
+                        {
+                            continue;
+                        }
+                        let Some(m) = ph::transit_metrics(b, s, i, obs) else {
+                            continue;
+                        };
+                        rows += 1;
+                        ui.label(RichText::new(ph::tag(b, i)).monospace());
+                        ui.label(format!("{:.3} %", m.depth * 100.0));
+                        ui.label(fmt_time(m.duration, si));
+                        ui.label(format!("{:.2} %", m.probability * 100.0));
+                        ui.end_row();
+                    }
+                });
+            if rows == 0 {
+                ui.label(
+                    RichText::new("no bound planets in this system")
+                        .small()
+                        .color(theme().colors.dim()),
+                );
+            }
         });
     st.light.visible = open;
 }

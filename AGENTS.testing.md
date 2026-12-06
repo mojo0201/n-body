@@ -1,14 +1,14 @@
 # AGENTS.testing.md — testing agent
 
 You own test coverage for `nbody-rust`. Tests are headless library tests under
-`src/physics/tests/`; the app/render path has exactly one automated test, the
-vertex-layout contract in `src/render.rs`, so keep the physics suite strong and
-deterministic. For how to *write* a test and enumerate its cases, see
-`AGENTS.test-authoring.md`.
+`src/physics/tests/`; the app/render path has the vertex-layout contract in
+`src/render.rs` and a small CSV test in `src/ui/history.rs`, so keep the physics
+suite strong and deterministic. For how to *write* a test and enumerate its
+cases, see `AGENTS.test-authoring.md`.
 
 ## Commands
 
-- `cargo test --lib` — 847 tests; 15 are `#[ignore]`d.
+- `cargo test --lib` — 862 tests; 15 are `#[ignore]`d.
 - `cargo test --lib physics::tests::<module>::<name>` — one test.
 - `scripts/ci-slow.sh` — the 15 slow tests, each in its own process, timed
   against a recorded table (~27 min). Each saturates the rayon pool, so never
@@ -23,7 +23,7 @@ deterministic. For how to *write* a test and enumerate its cases, see
 
 - `src/physics/tests/` — one module per area: `forces`, `orbits`, `kepler`,
   `tides`, `collisions`, `debris`, `dust`, `evolution`, `spawn`, `presets`,
-  `save`, `conservation`, `fuzz`, `orbit_lines`, `util`.
+  `save`, `transit`, `conservation`, `fuzz`, `orbit_lines`, `util`.
 - `src/physics/tests/shared.rs` — rigs and the `SimMode` guard.
 - `src/physics/tests/mod.rs` — declares the modules and shared helpers.
 

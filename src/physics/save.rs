@@ -35,6 +35,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const SAVE_FORMAT: &str = "nbody-rust-save";
 /// Bump when the layout changes in a way old code cannot read.
 ///
+/// Version 8 added the scenario slug to `AppSave`. Version 7 added visual
+/// ring groups. Version 6 and older load with no groups and keep their ring
+/// particles as point tracers.
+///
 /// Version 6 added the `spin_x`/`spin_y` components of the spin angular
 /// momentum; version 5 files load with both at zero, so their z-only spin is
 /// unchanged. Version 5 added the per-body `pole` (equatorial spin axis).
@@ -48,7 +52,7 @@ pub const SAVE_FORMAT: &str = "nbody-rust-save";
 /// exists so a *v3* build rejects a v4 file through the version check instead
 /// of failing on an unknown origin string. Version 3 added `centaur` and
 /// `near_earth`; version 2 files still load.
-pub const SAVE_VERSION: u32 = 6;
+pub const SAVE_VERSION: u32 = 8;
 /// Folder for save files, relative to the working directory.
 pub const SAVE_DIR: &str = "saves";
 /// End of every save file name.
@@ -95,6 +99,9 @@ pub struct SimSave {
     pub stats: StatsSave,
     pub bodies: Vec<BodySave>,
     pub dust: Vec<DustSave>,
+    /// Visual ring groups. Absent in v6 and older saves.
+    #[serde(default)]
+    pub rings: Vec<RingSave>,
     pub events: Vec<EventSave>,
 }
 
@@ -177,6 +184,17 @@ pub struct EventSave {
     pub y: f64,
 }
 
+/// One visual ring group; `primary` indexes `SimSave::bodies`.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct RingSave {
+    pub primary: usize,
+    pub r_in: f64,
+    pub r_out: f64,
+    pub normal: [f64; 3],
+    pub opacity: f32,
+    pub color: [f32; 3],
+}
+
 /// App-level state: what the camera sees and how the run is controlled.
 /// The binary builds this from `SimState` and applies it again after a load.
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -199,6 +217,9 @@ pub struct AppSave {
     pub preset: String,
     pub systems: usize,
     pub library_preset: Option<String>,
+    /// Scenario that `R` reloads, if the save came from one.
+    #[serde(default)]
+    pub scenario: Option<String>,
     pub selected: Option<u64>,
     pub follow: bool,
     pub show_orbits: bool,
@@ -320,6 +341,7 @@ pub fn capture_save(b: &Bodies, app: AppSave) -> Result<SaveFile, String> {
     app.inclination_scale = Some(inclination_scale());
     let (bodies, remap) = capture_bodies(b)?;
     let dust = capture_dust(b, &remap)?;
+    let rings = capture_rings(b, &remap)?;
     let events = capture_events(b);
     need_finite(
         "the simulation",
@@ -349,6 +371,7 @@ pub fn capture_save(b: &Bodies, app: AppSave) -> Result<SaveFile, String> {
             stats: capture_stats(&b.stats),
             bodies,
             dust,
+            rings,
             events,
         },
         app,
@@ -447,6 +470,39 @@ fn capture_dust(b: &Bodies, remap: &[usize]) -> Result<Vec<DustSave>, String> {
     Ok(dust)
 }
 
+/// The ring groups whose planet survived, with the primary index remapped.
+fn capture_rings(b: &Bodies, remap: &[usize]) -> Result<Vec<RingSave>, String> {
+    let mut rings = Vec::with_capacity(b.rings.len());
+    for r in &b.rings {
+        let primary = match remap.get(r.primary) {
+            Some(&p) if p != usize::MAX => p,
+            _ => continue,
+        };
+        need_finite(
+            "a ring group",
+            &[r.r_in, r.r_out, r.normal[0], r.normal[1], r.normal[2]],
+        )?;
+        if !(r.r_in > 0.0) || !(r.r_out > r.r_in) {
+            return Err("a ring group has an invalid radial band".to_string());
+        }
+        let normal = normalize_pole("a ring group", r.normal)?;
+        if !(r.opacity.is_finite() && (0.0..=1.0).contains(&r.opacity))
+            || !r.color.iter().all(|v| v.is_finite())
+        {
+            return Err("a ring group has an invalid opacity or colour".to_string());
+        }
+        rings.push(RingSave {
+            primary,
+            r_in: r.r_in,
+            r_out: r.r_out,
+            normal,
+            opacity: r.opacity,
+            color: r.color,
+        });
+    }
+    Ok(rings)
+}
+
 /// One grain as `x y vx vy mass size ttl z vz`; an infinite lifetime becomes `f64::MAX`.
 fn capture_grain(g: &Grain) -> Result<Vec<f64>, String> {
     need_finite("a dust grain", &[g.x, g.y, g.vx, g.vy, g.mass, g.size_um])?;
@@ -507,6 +563,7 @@ pub fn restore_save(b: &mut Bodies, f: &SaveFile) -> Result<(), String> {
     restore_sim_settings(&mut nb, s);
     restore_events(&mut nb, s)?;
     restore_dust(&mut nb, s)?;
+    restore_rings(&mut nb, s)?;
     nb.parent_cache_valid = false;
     compute_accel(&mut nb);
     *b = nb;
@@ -713,6 +770,36 @@ fn restore_dust(nb: &mut Bodies, s: &SimSave) -> Result<(), String> {
     Ok(())
 }
 
+/// Visual ring groups (version 7). Indices refer to the already-restored body
+/// order. Invalid groups are rejected rather than silently dropped, so a
+/// corrupt save cannot half-materialise rings.
+fn restore_rings(nb: &mut Bodies, s: &SimSave) -> Result<(), String> {
+    for r in &s.rings {
+        if r.primary >= nb.len() {
+            return Err("a ring group points to a body that is not in the save".to_string());
+        }
+        need_finite("a ring group", &[r.r_in, r.r_out])?;
+        if !(r.r_in > 0.0) || !(r.r_out > r.r_in) {
+            return Err("a ring group has an invalid radial band".to_string());
+        }
+        let normal = normalize_pole("a ring group", r.normal)?;
+        if !(r.opacity.is_finite() && (0.0..=1.0).contains(&r.opacity))
+            || !r.color.iter().all(|v| v.is_finite())
+        {
+            return Err("a ring group has an invalid opacity or colour".to_string());
+        }
+        nb.rings.push(Ring {
+            primary: r.primary,
+            r_in: r.r_in,
+            r_out: r.r_out,
+            normal,
+            opacity: r.opacity,
+            color: r.color,
+        });
+    }
+    Ok(())
+}
+
 /// One grain from its saved values: 7 (planar, older saves) or 9 numbers
 /// `x y vx vy mass size ttl [z vz]`. An infinite lifetime is stored as a huge number.
 fn restore_grain(g: &[f64]) -> Result<Grain, String> {
@@ -869,6 +956,7 @@ mod tests {
             preset: "solar".to_string(),
             systems: 1,
             library_preset: None,
+            scenario: None,
             selected: None,
             follow: false,
             show_orbits: true,
@@ -903,13 +991,49 @@ mod tests {
             "gas_disk",
             "early_evolution",
             "inclination_scale",
+            "scenario",
         ] {
             app.remove(k);
         }
         let old: SaveFile = serde_json::from_value(v).unwrap();
         assert!(old.app.physical_mode.is_none() && old.app.inclination_scale.is_none());
+        assert!(old.app.scenario.is_none());
         let mut c = Bodies::with_capacity(1);
         restore_save(&mut c, &old).unwrap();
+    }
+
+    #[test]
+    fn ring_groups_round_trip_and_old_saves_default_to_none() {
+        let mut a = Bodies::with_capacity(64);
+        spawn_solar_system(&mut a);
+        assert!(!a.rings.is_empty(), "the Solar System declares rings");
+        let file = capture_save(&a, test_app()).unwrap();
+        assert_eq!(file.sim.rings.len(), a.rings.len());
+        assert!(
+            file.sim
+                .rings
+                .iter()
+                .all(|r| r.primary < file.sim.bodies.len())
+        );
+
+        let mut c = Bodies::with_capacity(0);
+        restore_save(&mut c, &file).unwrap();
+        assert_eq!(c.rings.len(), a.rings.len());
+        for (r, q) in a.rings.iter().zip(&c.rings) {
+            assert_eq!(r.primary, q.primary);
+            assert_eq!(r.r_in.to_bits(), q.r_in.to_bits());
+            assert_eq!(r.r_out.to_bits(), q.r_out.to_bits());
+            assert!(r.normal.iter().all(|v| v.is_finite()));
+            assert!((q.normal[0] - r.normal[0]).abs() < 1e-12);
+        }
+
+        // A version-6 file has no `rings` key; serde must leave it empty.
+        let mut v: serde_json::Value = serde_json::to_value(&file).unwrap();
+        v["sim"].as_object_mut().unwrap().remove("rings");
+        let old: SaveFile = serde_json::from_value(v).unwrap();
+        let mut d = Bodies::with_capacity(0);
+        restore_save(&mut d, &old).unwrap();
+        assert!(d.rings.is_empty());
     }
 
     #[test]

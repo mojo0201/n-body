@@ -41,6 +41,8 @@ mod saves;
 pub use saves::*;
 mod stats;
 pub use stats::*;
+mod stability;
+use stability::*;
 mod systems;
 use systems::*;
 
@@ -253,7 +255,17 @@ struct PresetEntry {
     slug: String,
     name: String,
     reference: Option<String>,
-    summary: ph::PresetSummary,
+    /// `None` for a user file that failed to parse.
+    summary: Option<ph::PresetSummary>,
+    source: PresetSource,
+    /// Parse/read error, shown in red in the row.
+    error: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PresetSource {
+    Embedded,
+    User,
 }
 
 /// All UI-owned state that isn't in `SimState` and isn't in `Bodies`.
@@ -274,6 +286,12 @@ pub struct UiState {
     pub show_systems: bool,
     /// Event log window.
     pub show_events: bool,
+    /// Pair-stability window for the selected star's system.
+    pub show_stability: bool,
+    /// Draw the selected body's spin axis on the canvas.
+    pub show_spin_axes: bool,
+    /// Filter text for the Generate tab's system library.
+    pub preset_query: String,
     /// Which Statistics sections are shown: System, Population, Events,
     /// Conservation, Solver.
     pub stats_sections: [bool; 5],
@@ -407,9 +425,37 @@ impl UiState {
                     slug: slug.clone(),
                     name: p.name.clone(),
                     reference: p.reference.clone(),
-                    summary: p.summary(),
+                    summary: Some(p.summary()),
+                    source: PresetSource::Embedded,
+                    error: None,
                 })
                 .collect();
+            let (user, errors) = ph::load_user_presets();
+            self.preset_library
+                .extend(user.into_iter().map(|e| PresetEntry {
+                    slug: e.slug,
+                    name: e.preset.name.clone(),
+                    reference: e.preset.reference.clone(),
+                    summary: Some(e.preset.summary()),
+                    source: PresetSource::User,
+                    error: None,
+                }));
+            self.preset_library.extend(errors.into_iter().map(|e| {
+                let file_name = e
+                    .path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("user preset")
+                    .to_string();
+                PresetEntry {
+                    slug: format!("error:{}", e.slug),
+                    name: if e.slug.is_empty() { file_name } else { e.slug },
+                    reference: None,
+                    summary: None,
+                    source: PresetSource::User,
+                    error: Some(e.message),
+                }
+            }));
             self.preset_library_time = Instant::now();
         }
         &self.preset_library
@@ -483,6 +529,9 @@ impl UiState {
             show_timeline: true,
             show_systems: false,
             show_events: false,
+            show_stability: false,
+            show_spin_axes: false,
+            preset_query: String::new(),
             stats_sections: [true, true, false, true, false],
             dock_tab: 0,
             sel_sections: [true, true, true, true, false, true],
@@ -694,6 +743,8 @@ pub struct Actions {
     pub focus: Option<[f64; 3]>,
     /// Slug of a preset from the library to load.
     pub load_preset: Option<String>,
+    /// Slug of a scenario from the Generate tab to load.
+    pub load_scenario: Option<String>,
     pub trail_age: Option<f64>,
     pub trail_bodies: Option<usize>,
     pub trail_non_rubble: Option<bool>,
@@ -713,6 +764,7 @@ impl Actions {
             || self.step_once
             || self.save.is_some()
             || self.spawn.is_some()
+            || self.load_scenario.is_some()
     }
 
     /// Only the actions that change how the scene is viewed, not the
@@ -1009,6 +1061,21 @@ fn info_text(k: &str) -> Option<&'static str> {
             "Mass divided by volume, in grams per cubic centimetre. Water is 1, rock about 3 to 5, iron about 8."
         }
         "surface gravity" => "Strength of gravity at the surface, in multiples of Earth's.",
+        "obliquity" => {
+            "Tilt of the body's spin axis away from its orbital plane: Earth is 23.44°, Uranus 97.77° (on its side)."
+        }
+        "spin axis" => {
+            "Direction of the body's rotation axis in the simulation frame (a unit vector)."
+        }
+        "composition" => {
+            "Illustrative split of the planet's mass into iron and silicate, inferred from its bulk density and class."
+        }
+        "envelope" | "ice" => {
+            "Volatile share of the planet: hydrogen/helium for a gas giant, water ice for an icy world."
+        }
+        "core radius" => {
+            "Approximate iron-core radius as a fraction of the planet's radius, from the iron mass fraction."
+        }
         // ---- Stellar ----
         "luminosity" => "Energy output in units of the Sun's (L☉).",
         "temperature" => "Surface temperature in kelvin.",
@@ -1018,7 +1085,7 @@ fn info_text(k: &str) -> Option<&'static str> {
         "initial mass" => "Mass at birth, before the star lost material.",
         "mass lost" => "Share of the birth mass lost through stellar winds and evolution.",
         "phase" => {
-            "Stage of the star's life: main sequence (fusing hydrogen), red giant or red supergiant."
+            "Stage of the star's life: main sequence, subgiant, red giant, asymptotic giant, red supergiant or Wolf–Rayet."
         }
         "time to remnant" => "Time left until the star ends its life and leaves a remnant.",
         "will become" => {
@@ -1125,7 +1192,9 @@ fn info_text(k: &str) -> Option<&'static str> {
         "debris" => "Belt tracers, rubble (impact and tidal fragments), and background debris.",
         // ---- Stats sub-rows: phase mix ----
         "main sequence" => "Stars burning hydrogen on the main sequence.",
-        "giants" => "Stars in the red giant or red supergiant phase.",
+        "giants" => {
+            "Stars in a late phase: red giant, asymptotic giant, red supergiant or Wolf–Rayet."
+        }
         // ---- Stats sub-rows: mass split ----
         "by stars" => "Fraction of total mass held by stars and remnants.",
         "by planets" => "Fraction of total mass held by planets and dwarf planets.",
@@ -1239,6 +1308,9 @@ pub fn draw(root: &mut egui::Ui, ui_state: &mut UiState, view: &ViewInfo, b: &Bo
     }
     if ui_state.show_events {
         events_window(ctx, ui_state, b, &mut act);
+    }
+    if ui_state.show_stability {
+        stability_window(ctx, ui_state, view, b);
     }
     if ui_state.show_saves {
         saves_window(ctx, ui_state, &mut act);
@@ -1375,6 +1447,25 @@ fn draw_overlays(
             FontId::monospace(11.0),
             theme().colors.accent(),
         );
+    }
+
+    // Spin axis of the selected body: a short world-space arrow projected
+    // onto the canvas. Drawn here rather than in the renderer so it does not
+    // need another instance layout or pipeline.
+    if st.show_spin_axes
+        && let Some(id) = view.selected
+        && let Some(i) = b.index_of_id(id)
+        && let Some(axis) = ph::body_spin_axis(b, i)
+    {
+        let (bx, by, bz) = drawn_pos(view, b, i);
+        let len = (b.r[i] * 4.0).max(12.0 * view.ppp as f64 / view.zoom.max(1e-6) as f64);
+        let tip = [bx + axis[0] * len, by + axis[1] * len, bz + axis[2] * len];
+        let c = world_to_screen(view, bx, by, bz);
+        let t = world_to_screen(view, tip[0], tip[1], tip[2]);
+        if (t - c).length() > 2.0 {
+            painter.line_segment([c, t], Stroke::new(1.5_f32, theme().colors.accent()));
+            painter.circle_filled(t, 2.0, theme().colors.accent());
+        }
     }
 
     // Labels.
@@ -1678,6 +1769,7 @@ pub(super) const WIN_EVENTS: [f32; 2] = [278.0, 96.0];
 pub(super) const WIN_HELP: [f32; 2] = [306.0, 136.0];
 pub(super) const WIN_SYSTEMS: [f32; 2] = [334.0, 176.0];
 pub(super) const WIN_SAVES: [f32; 2] = [362.0, 216.0];
+pub(super) const WIN_STABILITY: [f32; 2] = [390.0, 256.0];
 pub(super) const WIN_DIAG: [f32; 2] = [640.0, 56.0];
 pub(super) const WIN_ELEM: [f32; 2] = [640.0, 320.0];
 pub(super) const WIN_LIGHT: [f32; 2] = [640.0, 520.0];
@@ -2085,6 +2177,8 @@ fn section_view(ui: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, act: &mut 
             act.follow = Some(follow);
         }
         ui.checkbox(&mut st.show_labels, "labels (L)");
+        ui.checkbox(&mut st.show_spin_axes, "spin axes")
+            .on_hover_text("draw the selected body's spin axis, with its obliquity shown in the inspector");
         ui.checkbox(&mut st.units_si, "physical units (U)");
         let mut diag_vis = st.diag.visible;
         if ui.checkbox(&mut diag_vis, "diagnostics (G)").changed() {
@@ -2092,7 +2186,8 @@ fn section_view(ui: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, act: &mut 
             act.diag_visible = Some(diag_vis);
         }
         ui.checkbox(&mut st.elem.visible, "orbit elements (X)");
-        ui.checkbox(&mut st.light.visible, "light curve (I)");
+        ui.checkbox(&mut st.light.visible, "observer (I)")
+            .on_hover_text("light curve, radial velocity and transit estimates for the selected star");
         let mut hz = ph::hz_shell();
         if ui
             .checkbox(&mut hz, "habitable zone shell (Z)")
@@ -2105,6 +2200,7 @@ fn section_view(ui: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, act: &mut 
             ui.toggle_value(&mut st.show_list, "Body list (B)");
             ui.toggle_value(&mut st.show_systems, "System list (Y)");
             ui.toggle_value(&mut st.show_events, "Events (E)");
+            ui.toggle_value(&mut st.show_stability, "Stability (Q)");
             ui.toggle_value(&mut st.show_saves, "Saves (K)");
         });
     });
@@ -2239,6 +2335,22 @@ fn section_advanced(ui: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, act: &
         {
             ph::set_physical_mode(!accel);
         }
+        let mut inc = ph::inclination_scale();
+        let r = ui
+            .add(egui::Slider::new(&mut inc, 0.0..=1.0).text("inclination scale"))
+            .on_hover_text(
+                "multiplies every random orbital tilt: 0 gives coplanar systems, 1 is the realistic spread; presets keep their own tilts",
+            );
+        if r.changed() {
+            ph::set_inclination_scale(inc);
+        }
+        if ui
+            .small_button("realistic")
+            .on_hover_text("restore the full random inclination spread")
+            .clicked()
+        {
+            ph::set_inclination_scale(1.0);
+        }
         let mut age_mult = view.aging_mult;
         let r = ui
             .add(
@@ -2260,8 +2372,40 @@ fn section_generate(ui: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, act: &
         system_library(ui, st, view, act);
         ui.add_space(6.0);
         ui.separator();
+        scenario_list(ui, act);
+        ui.add_space(6.0);
+        ui.separator();
         random_system_controls(ui, st, view, act);
     });
+}
+
+/// Curated demonstration scenarios. They are separate from the measured
+/// library because they are experiments, not a catalogue entry.
+fn scenario_list(ui: &mut egui::Ui, act: &mut Actions) {
+    ui.label(
+        RichText::new("Scenarios")
+            .small()
+            .color(theme().colors.accent()),
+    );
+    ui.label(
+        RichText::new("Small experiments: load one, then press play.")
+            .small()
+            .color(theme().colors.dim()),
+    );
+    for sc in ph::all_scenarios() {
+        ui.horizontal(|ui| {
+            if ui.button("Load").clicked() {
+                act.load_scenario = Some(sc.slug.to_string());
+            }
+            ui.label(RichText::new(sc.name).strong());
+        });
+        ui.label(
+            RichText::new(sc.description)
+                .small()
+                .color(theme().colors.dim()),
+        );
+        ui.add_space(3.0);
+    }
 }
 
 /// Scrollable catalogue of the real-system presets, with a detail pane for
@@ -2281,7 +2425,55 @@ fn system_library(ui: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, act: &mu
         act.preset = Some(crate::Preset::Random);
     }
 
-    let entries = st.preset_library().to_vec();
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::TextEdit::singleline(&mut st.preset_query)
+                .hint_text("search systems")
+                .desired_width(150.0),
+        );
+        if !st.preset_query.is_empty() && ui.small_button("clear").clicked() {
+            st.preset_query.clear();
+        }
+        if ui
+            .small_button("reload")
+            .on_hover_text("re-read embedded presets and user_presets/")
+            .clicked()
+        {
+            st.preset_library.clear();
+            st.preset_library_time = Instant::now() - Duration::from_secs(60);
+        }
+    });
+    let query = st.preset_query.trim().to_lowercase();
+    let entries: Vec<PresetEntry> = st
+        .preset_library()
+        .iter()
+        .filter(|e| {
+            if query.is_empty() {
+                return true;
+            }
+            let hay = format!(
+                "{} {} {} {}",
+                e.name,
+                e.slug,
+                e.reference.as_deref().unwrap_or(""),
+                e.summary
+                    .as_ref()
+                    .map(preset_star_label)
+                    .unwrap_or_default()
+            )
+            .to_lowercase();
+            hay.contains(&query)
+        })
+        .cloned()
+        .collect();
+    if entries.is_empty() {
+        ui.label(
+            RichText::new("no systems match that search")
+                .small()
+                .color(theme().colors.dim()),
+        );
+        return;
+    }
     if st.selected_preset_slug.is_none() {
         st.selected_preset_slug = entries.first().map(|e| e.slug.clone());
     }
@@ -2303,6 +2495,9 @@ fn system_library(ui: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, act: &mu
                     {
                         picked = Some(e.slug.clone());
                     }
+                    if e.source == PresetSource::User {
+                        ui.label(RichText::new("user").small().color(theme().colors.accent()));
+                    }
                     if loaded {
                         ui.label(
                             RichText::new("loaded")
@@ -2311,16 +2506,20 @@ fn system_library(ui: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, act: &mu
                         );
                     }
                 });
-                ui.label(
-                    RichText::new(format!(
-                        "{} · {} planets · {}",
-                        preset_star_label(&e.summary),
-                        e.summary.planets,
-                        fmt_preset_age(e.summary.age_gyr),
-                    ))
-                    .small()
-                    .color(theme().colors.dim()),
-                );
+                if let Some(err) = &e.error {
+                    ui.label(RichText::new(err).small().color(theme().colors.warn()));
+                } else if let Some(s) = &e.summary {
+                    ui.label(
+                        RichText::new(format!(
+                            "{} · {} planets · {}",
+                            preset_star_label(s),
+                            s.planets,
+                            fmt_preset_age(s.age_gyr),
+                        ))
+                        .small()
+                        .color(theme().colors.dim()),
+                    );
+                }
                 ui.add_space(2.0);
             }
         });
@@ -2339,11 +2538,29 @@ fn system_library(ui: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, act: &mu
 
 /// Detail and Load button for the selected library row.
 fn system_library_detail(ui: &mut egui::Ui, e: &PresetEntry, act: &mut Actions) {
-    let s = &e.summary;
     ui.separator();
     ui.label(RichText::new(&e.name).strong());
+    if let Some(err) = &e.error {
+        ui.label(RichText::new(err).small().color(theme().colors.warn()));
+        ui.label(
+            RichText::new("Fix or remove this file, then press Reload.")
+                .small()
+                .color(theme().colors.dim()),
+        );
+        return;
+    }
+    let Some(s) = &e.summary else {
+        return;
+    };
     if let Some(reference) = &e.reference {
         ui.label(RichText::new(reference).small().color(theme().colors.dim()));
+    }
+    if e.source == PresetSource::User {
+        ui.label(
+            RichText::new("from user_presets/")
+                .small()
+                .color(theme().colors.accent()),
+        );
     }
     ui.label(format!(
         "{} · {} planets · {} moons",
@@ -3008,6 +3225,23 @@ fn assign_systems(b: &Bodies) -> SystemMap {
     };
     let of_body: Vec<u32> = (0..n).map(|i| nearest(b.x[i], b.y[i])).collect();
     SystemMap { roots, of_body }
+}
+
+/// Bodies belonging to `star`'s spawned system, including the star. Used by
+/// the observer window for the barycentre and the transit table. Dead bodies
+/// are excluded. Falls back to just the star when the map has no system.
+pub(super) fn system_members(b: &Bodies, star: usize) -> Vec<usize> {
+    if star >= b.len() {
+        return Vec::new();
+    }
+    let map = assign_systems(b);
+    let sys = map.of_body[star];
+    if sys == u32::MAX {
+        return vec![star];
+    }
+    (0..b.len())
+        .filter(|&i| !b.dead[i] && map.of_body[i] == sys)
+        .collect()
 }
 
 /// Rebuild the system list (call about once a second).

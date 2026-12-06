@@ -176,9 +176,42 @@ impl SimState {
     }
 
     pub(super) fn reset(&mut self, b: &mut Bodies, shared: &Shared) {
+        // A scenario reloads exactly as it was loaded, with fresh phases.
+        if let Some(slug) = self.last_loaded_scenario.clone()
+            && let Some(sc) = physics::find_scenario(&slug)
+        {
+            self.seed = self.seed.wrapping_add(1);
+            lock_ok(&shared.history).clear();
+            self.replay = None;
+            self.replay_cache = None;
+            let warnings = sc.spawn(b);
+            physics::log_preset_warnings(b, &warnings);
+            physics::set_gas_disk(sc.settings.gas_disk);
+            physics::set_physical_mode(sc.settings.physical_mode);
+            b.sn_kicks = self.sn_kicks;
+            b.mass_transfer = sc.settings.mass_transfer;
+            physics::set_evolution_rate(b, self.evolution_rate);
+            self.speed = sc.settings.speed.clamp(0.01, 100.0);
+            self.aging_mult = sc.settings.aging_mult.max(1.0);
+            self.paused = sc.settings.paused;
+            self.body_count = b.len();
+            if let Some(name) = sc.settings.focus
+                && let Some(i) = b.name.iter().position(|n| n.as_deref() == Some(name))
+            {
+                self.selected = Some(b.id[i]);
+                self.follow = true;
+            } else {
+                self.selected = None;
+                self.follow = false;
+            }
+            self.orbit_buf_valid = false;
+            shared.world_replaced();
+            self.trail.clear();
+            return;
+        }
         // A library preset reloads with fresh planet phases.
         if let Some(slug) = self.last_loaded_preset.clone()
-            && let Some(preset) = physics::load_preset_by_slug(&slug)
+            && let Some(preset) = physics::load_any_preset_by_slug(&slug)
         {
             self.seed = self.seed.wrapping_add(1);
             lock_ok(&shared.history).clear();
@@ -220,6 +253,7 @@ impl SimState {
             },
             systems: self.systems,
             library_preset: self.last_loaded_preset.clone(),
+            scenario: self.last_loaded_scenario.clone(),
             selected: self.selected,
             follow: self.follow,
             show_orbits: self.show_orbits,
@@ -303,6 +337,7 @@ impl SimState {
         };
         self.systems = a.systems.clamp(1, physics::MAX_SOLAR_SYSTEMS);
         self.last_loaded_preset = a.library_preset.clone();
+        self.last_loaded_scenario = a.scenario.clone();
         self.show_orbits = a.show_orbits;
         self.show_debris_orbits = a.show_debris_orbits;
         self.aging_mult = a.aging_mult.max(1.0);

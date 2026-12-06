@@ -17,7 +17,7 @@ Build and run:
 
 Test:
 
-- `cargo test --lib` — 847 headless physics tests; 15 are `#[ignore]`d.
+- `cargo test --lib` — 862 headless physics tests; 15 are `#[ignore]`d.
 - `scripts/ci-slow.sh` — the 15 ignored slow tests, run serially, ~27 min. Use before a release or when touching the spawner, early-evolution, or moon code.
 - `scripts/ci.sh` — the whole gate: clippy, rustfmt, unit tests, release headless, CLI contract, examples build, sweep.sh format. Run before pushing.
 
@@ -37,8 +37,9 @@ machine that built them.
 - `src/bin/` — `headless.rs` (harness) and `find_planets.rs` (intentional empty stub; leave it).
 - `src/physics/` — all simulation code; see `src/physics/AGENTS.md`.
 - `src/render.rs` + `src/render.wgsl` — instanced renderer, black-hole ray tracer, colours. They share a buffer-layout contract (instance structs, attribute offsets); change both together.
-- `src/ui/*` — egui panels (dock, stats, plots, inspector, list, saves, systems, events).
+- `src/ui/*` — egui panels (dock, stats, plots, inspector, list, saves, systems, events, stability).
 - `assets/presets/*.json` — real systems, embedded with `include_str!`. `config/ui.json` — theme/fonts.
+- `user_presets/*.json` — optional user-authored systems, loaded at runtime and git-ignored.
 - `examples/`, `scripts/`, `tools/`, `saves/` — diagnostics, CI/sweep, one-off helpers, save files (`saves/` is git-ignored).
 
 ## Threading

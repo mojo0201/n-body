@@ -106,7 +106,12 @@ pub(super) fn count_classes(b: &Bodies, s: &mut StatsSnapshot) {
                 s.stars += 1;
                 if matches!(
                     ph::phase_of(b, i),
-                    Some(ph::StellarPhase::RedGiant | ph::StellarPhase::RedSupergiant)
+                    Some(
+                        ph::StellarPhase::RedGiant
+                            | ph::StellarPhase::AsymptoticGiant
+                            | ph::StellarPhase::RedSupergiant
+                            | ph::StellarPhase::WolfRayet,
+                    )
                 ) {
                     s.giants += 1;
                 }

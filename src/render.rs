@@ -27,6 +27,8 @@
 //!     habitable zone; the fragment shader integrates the view ray through the
 //!     spherical shell, so it reads as a translucent bubble rather than a set
 //!     of coplanar rings.
+//!   * `ring_pipeline` - instanced triangle strip, one annulus per ring group;
+//!     the far and near halves are drawn on either side of the planet.
 //!
 //! Cameras
 //! -------
@@ -182,6 +184,23 @@ pub struct BlackHoleInstance {
     /// simulation so the spiral shears as the gas orbits; wrapped on the CPU
     /// in f64, so it never loses f32 precision however old the system is.
     pub phase: f32,
+}
+
+/// One ring annulus. `center` is camera-relative world (the shader rotates it
+/// into view space), `normal` is world-space, and `near` selects the half in
+/// front of the planet (`1`) or behind it (`0`). Offsets: center 0, r_in 12,
+/// r_out 16, opacity 20, near 24, normal 28, color 40; stride 64.
+#[repr(C)]
+#[derive(Copy, Clone, Pod, Zeroable)]
+pub struct RingInstance {
+    pub center: [f32; 3],
+    pub r_in: f32,
+    pub r_out: f32,
+    pub opacity: f32,
+    pub near: f32,
+    pub normal: [f32; 3],
+    pub color: [f32; 3],
+    pub _pad: [f32; 3],
 }
 
 /// One vertex of a comet tail ribbon. `pos` is world space (the comet
@@ -343,6 +362,46 @@ const HZ_ATTRIBUTES: &[wgpu::VertexAttribute] = &[
         format: wgpu::VertexFormat::Float32x3,
         offset: 24,
         shader_location: 4,
+    },
+];
+
+/// `RingInstance`: center, inner/outer radius, opacity, near flag, normal,
+/// colour. The padding field has no attribute.
+const RING_ATTRIBUTES: &[wgpu::VertexAttribute] = &[
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x3,
+        offset: 0,
+        shader_location: 0,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32,
+        offset: 12,
+        shader_location: 1,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32,
+        offset: 16,
+        shader_location: 2,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32,
+        offset: 20,
+        shader_location: 3,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32,
+        offset: 24,
+        shader_location: 4,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x3,
+        offset: 28,
+        shader_location: 5,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x3,
+        offset: 40,
+        shader_location: 6,
     },
 ];
 
@@ -608,7 +667,9 @@ pub fn body_color(b: &Bodies, i: usize) -> [f32; 3] {
             if let Some(phase) = physics::phase_of(b, i) {
                 match phase {
                     physics::StellarPhase::RedGiant => return [1.00, 0.55, 0.35],
+                    physics::StellarPhase::AsymptoticGiant => return [1.00, 0.42, 0.28],
                     physics::StellarPhase::RedSupergiant => return [1.00, 0.40, 0.25],
+                    physics::StellarPhase::WolfRayet => return [0.72, 0.82, 1.00],
                     _ => {}
                 }
             }
@@ -1070,6 +1131,15 @@ pub struct Renderer {
     hz_count: u32,
     hz_scratch: Vec<HzInstance>,
 
+    // Ring annuli: far halves draw before the bodies, near halves after.
+    ring_pipeline: wgpu::RenderPipeline,
+    ring_buf: wgpu::Buffer,
+    ring_capacity: u64,
+    ring_count: u32,
+    /// Instances `0..ring_far_count` are far halves; the rest are near.
+    ring_far_count: u32,
+    ring_scratch: Vec<RingInstance>,
+
     // Trails (same vertex format, own buffer).
     trail_buf: wgpu::Buffer,
     trail_capacity: u64,
@@ -1138,6 +1208,7 @@ const INITIAL_COMET_TAIL_BYTES: u64 = 1024 * 16;
 const INITIAL_FLASH_BYTES: u64 = 1024 * 64;
 const INITIAL_GLOW_INSTANCES: u64 = 256;
 const INITIAL_HZ_INSTANCES: u64 = 64;
+const INITIAL_RING_INSTANCES: u64 = 64;
 const INITIAL_BLACKHOLE_INSTANCES: u64 = 64;
 
 /// What every pipeline constructor needs.
@@ -1308,6 +1379,46 @@ fn create_orbit_pipeline(ctx: &PipelineContext) -> wgpu::RenderPipeline {
         }),
         primitive: wgpu::PrimitiveState {
             topology: wgpu::PrimitiveTopology::LineList,
+            ..Default::default()
+        },
+        depth_stencil: None,
+        multisample: msaa_state,
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+/// Ring annuli: a screen-facing billboard whose fragment shader intersects the
+/// view ray with the ring plane. Alpha blended; the far/near halves are split
+/// on the CPU so the planet can sit between them without a depth buffer.
+fn create_ring_pipeline(ctx: &PipelineContext) -> wgpu::RenderPipeline {
+    let device = ctx.device;
+    let shader = &ctx.shader;
+    let pipeline_layout = &ctx.layout;
+    let msaa_state = ctx.msaa;
+    let format = ctx.format;
+    let ring_instance_layout = wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<RingInstance>() as u64,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: RING_ATTRIBUTES,
+    };
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("ring-pipeline"),
+        layout: Some(pipeline_layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_ring"),
+            buffers: &[Some(ring_instance_layout)],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_ring"),
+            targets: &[blend_target(format)],
+            compilation_options: Default::default(),
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleStrip,
             ..Default::default()
         },
         depth_stencil: None,
@@ -1662,6 +1773,7 @@ impl Renderer {
         let body_pipeline = create_body_pipeline(&ctx);
         let orbit_pipeline = create_orbit_pipeline(&ctx);
         let hz_pipeline = create_hz_pipeline(&ctx);
+        let ring_pipeline = create_ring_pipeline(&ctx);
         let flash_pipeline = create_flash_pipeline(&ctx);
         let (dust_pipeline, dust_fields_buf, dust_fields_bg) = create_dust_resources(&ctx);
         let comet_pipeline = create_comet_pipeline(&ctx);
@@ -1688,6 +1800,8 @@ impl Renderer {
         let orbit_buf = create_vertex_buffer(device, "orbit", orbit_capacity);
         let hz_capacity = INITIAL_HZ_INSTANCES * std::mem::size_of::<HzInstance>() as u64;
         let hz_buf = create_vertex_buffer(device, "hz", hz_capacity);
+        let ring_capacity = INITIAL_RING_INSTANCES * std::mem::size_of::<RingInstance>() as u64;
+        let ring_buf = create_vertex_buffer(device, "ring", ring_capacity);
         let trail_capacity = INITIAL_TRAIL_BYTES;
         let trail_buf = create_vertex_buffer(device, "trail", trail_capacity);
         let comet_tail_capacity = INITIAL_COMET_TAIL_BYTES;
@@ -1723,6 +1837,12 @@ impl Renderer {
             hz_capacity,
             hz_count: 0,
             hz_scratch: Vec::new(),
+            ring_pipeline,
+            ring_buf,
+            ring_capacity,
+            ring_count: 0,
+            ring_far_count: 0,
+            ring_scratch: Vec::new(),
             trail_buf,
             trail_capacity,
             trail_vert_count: 0,
@@ -1796,6 +1916,7 @@ impl Renderer {
         self.collect_light_sources(b, override_body);
         self.build_body_instances(b, view, override_body);
         self.build_hz_instances(b, view, override_body);
+        self.build_ring_instances(b, view, override_body);
         self.build_flash_instances(b, view, zoom);
         self.build_glow_instances(b, view, zoom, override_body);
         self.build_black_hole_instances(b, view, zoom, override_body);
@@ -1954,6 +2075,54 @@ impl Renderer {
             });
         }
         self.hz_count = self.hz_scratch.len() as u32;
+    }
+
+    /// Ring annuli, split into far and near halves. The far halves are stored
+    /// first so the caller can draw `0..ring_far_count` before the bodies and
+    /// the rest after them without a depth buffer.
+    fn build_ring_instances(
+        &mut self,
+        b: &Bodies,
+        view: &View3,
+        override_body: Option<(usize, [f64; 3])>,
+    ) {
+        self.ring_scratch.clear();
+        self.ring_far_count = 0;
+        let zoom = view.zoom;
+        let cam = view.cam;
+        let mut far = Vec::new();
+        let mut near = Vec::new();
+        for r in &b.rings {
+            let p = r.primary;
+            if p >= b.len() || b.dead[p] || !(r.r_out > 0.0) || !(r.r_in >= 0.0) {
+                continue;
+            }
+            if r.r_out * zoom < 3.0 {
+                continue; // too small to be worth a quad
+            }
+            let (bx, by, bz) = position_of(b, p, override_body);
+            let mut inst = RingInstance {
+                center: [
+                    (bx - cam[0]) as f32,
+                    (by - cam[1]) as f32,
+                    (bz - cam[2]) as f32,
+                ],
+                r_in: r.r_in as f32,
+                r_out: r.r_out as f32,
+                opacity: r.opacity,
+                near: 0.0,
+                normal: [r.normal[0] as f32, r.normal[1] as f32, r.normal[2] as f32],
+                color: r.color,
+                _pad: [0.0; 3],
+            };
+            far.push(inst);
+            inst.near = 1.0;
+            near.push(inst);
+        }
+        self.ring_far_count = far.len() as u32;
+        self.ring_scratch = far;
+        self.ring_scratch.extend(near);
+        self.ring_count = self.ring_scratch.len() as u32;
     }
 
     /// Collision flashes, with a minimum on-screen size.
@@ -2240,6 +2409,22 @@ impl Renderer {
             queue.write_buffer(&self.hz_buf, 0, bytemuck::cast_slice(&self.hz_scratch));
         }
 
+        // ---- Rings ----
+        let nr = self.ring_count as u64;
+        if nr > 0 {
+            let byte_len = nr * std::mem::size_of::<RingInstance>() as u64;
+            if byte_len > self.ring_capacity {
+                self.ring_capacity = byte_len.next_power_of_two();
+                self.ring_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("ring"),
+                    size: self.ring_capacity,
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+            }
+            queue.write_buffer(&self.ring_buf, 0, bytemuck::cast_slice(&self.ring_scratch));
+        }
+
         // ---- Flashes ----
         let nf = self.flash_instance_count as u64;
         if nf > 0 {
@@ -2413,6 +2598,14 @@ impl Renderer {
         pass.draw(0..4, range);
     }
 
+    /// Draw a range of ring instances.
+    fn draw_rings(&self, pass: &mut wgpu::RenderPass<'static>, range: std::ops::Range<u32>) {
+        pass.set_pipeline(&self.ring_pipeline);
+        pass.set_bind_group(0, &self.camera_bg, &[]);
+        pass.set_vertex_buffer(0, self.ring_buf.slice(..));
+        pass.draw(0..4, range);
+    }
+
     /// Record the draw calls. Order, bottom to top: glow, dust, trails,
     /// comet tails, orbits, habitable-zone shells, the bodies behind a black
     /// hole, the hole, the bodies in front of it, flashes. `pass` is `'static`
@@ -2463,6 +2656,11 @@ impl Renderer {
             pass.set_vertex_buffer(0, self.hz_buf.slice(..));
             pass.draw(0..4, 0..self.hz_count);
         }
+        // Far halves of the ring annuli sit behind the planet; the near halves
+        // are drawn after the body pass so the planet occludes them naturally.
+        if self.ring_far_count > 0 {
+            self.draw_rings(pass, 0..self.ring_far_count);
+        }
         // Bodies farther than the hole, the shadow (which hides them), then the
         // bodies in front of it. Without the split either every body is
         // swallowed by the shadow or every body paints over it.
@@ -2478,6 +2676,9 @@ impl Renderer {
         }
         if split < self.body_count {
             self.draw_bodies(pass, split..self.body_count);
+        }
+        if self.ring_far_count < self.ring_count {
+            self.draw_rings(pass, self.ring_far_count..self.ring_count);
         }
         if self.flash_instance_count > 0 {
             pass.set_pipeline(&self.flash_pipeline);
@@ -2643,6 +2844,21 @@ mod tests {
                     (offset_of!(HzInstance, color), size_of::<[f32; 3]>()),
                 ],
                 "HzIn",
+            ),
+            (
+                "RingInstance",
+                RING_ATTRIBUTES,
+                size_of::<RingInstance>(),
+                &[
+                    (offset_of!(RingInstance, center), size_of::<[f32; 3]>()),
+                    (offset_of!(RingInstance, r_in), size_of::<f32>()),
+                    (offset_of!(RingInstance, r_out), size_of::<f32>()),
+                    (offset_of!(RingInstance, opacity), size_of::<f32>()),
+                    (offset_of!(RingInstance, near), size_of::<f32>()),
+                    (offset_of!(RingInstance, normal), size_of::<[f32; 3]>()),
+                    (offset_of!(RingInstance, color), size_of::<[f32; 3]>()),
+                ],
+                "RingIn",
             ),
             (
                 "BlackHoleInstance",

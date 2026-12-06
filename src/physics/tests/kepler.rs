@@ -119,8 +119,11 @@ fn i_mass_radius_reference_table() {
     close(star(20.0), 7.50, 0.05, "20 M☉ O9V");
     // The red-giant tip of a 1 M☉ star: 170–215 R☉ observed.
     let life = star_total_life_gyr(M_SUN_ME);
-    let tip = star_state(M_SUN_ME, M_SUN_ME, life * 0.999).radius_gm / R_SUN_GM;
+    let t_ms = star_lifetime_gyr(BodyKind::Star, M_SUN_ME);
+    let rgb_tip = t_ms * (1.0 + EVO_POST_MS_FRAC * 0.69);
+    let tip = star_state(M_SUN_ME, M_SUN_ME, rgb_tip).radius_gm / R_SUN_GM;
     close(tip, 200.0, 0.10, "1 M☉ RGB tip");
+    assert!(life > rgb_tip);
 
     // ---- White dwarfs ------------------------------------------------------
     // 40 Eri B: 0.573 M☉, 8 600 km. Procyon B: 0.592 M☉, 8 600 km.

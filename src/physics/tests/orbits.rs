@@ -653,6 +653,75 @@ fn o_orbit_info_elliptical_round_trip() {
     assert!((o.apo - a * (1.0 + e)).abs() < 1e-8);
 }
 
+/// A circular planet in the x–y plane at longitude 90° has its ascending node
+/// at +x and a mean longitude of 90°. A retrograde analogue keeps the node but
+/// wraps the angle into `[0, 2π)`.
+#[test]
+fn o_orbit_angles_recover_node_and_longitude() {
+    let mut b = Bodies::with_capacity(2);
+    b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let a = 5.0;
+    let v = (G * (M_SUN_ME + 1.0) / a).sqrt();
+    let p = b.push(0.0, a, -v, 0.0, 1.0, BodyKind::Planet);
+    b.refresh_parent_cache();
+    let ang = orbit_angles(&b, p, 0).unwrap();
+    assert!(ang.node.abs() < 1e-9, "node {}", ang.node);
+    assert!((ang.arg_peri).abs() < 1e-9);
+    assert!((ang.mean_longitude - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
+    assert!((ang.mean_anomaly - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
+}
+
+/// The nearest low-order resonance finder identifies the usual first-order
+/// pairs and reports the distance to the exact ratio.
+#[test]
+fn o_nearest_resonance_labels_common_ratios() {
+    assert_eq!(nearest_resonance(2.0).map(|(p, q, _)| (p, q)), Some((2, 1)));
+    assert_eq!(nearest_resonance(1.5).map(|(p, q, _)| (p, q)), Some((3, 2)));
+    assert_eq!(
+        nearest_resonance(5.0 / 3.0).map(|(p, q, _)| (p, q)),
+        Some((5, 3))
+    );
+    assert_eq!(nearest_resonance(2.5).map(|(p, q, _)| (p, q)), Some((5, 2)));
+    let d = nearest_resonance(2.05).unwrap().2;
+    assert!((d - 0.05).abs() < 1e-12);
+    assert_eq!(nearest_resonance(f64::NAN), None);
+}
+
+/// Adjacent planets are ordered by semi-major axis, and a comfortable spacing
+/// is labelled stable. A pair only 0.01 AU apart at 1 AU is flagged unstable.
+#[test]
+fn o_system_stability_orders_pairs_and_flags_crowding() {
+    let mut b = Bodies::with_capacity(4);
+    b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let au = au_in_gm();
+    let mut add = |a: f64| {
+        let v = (G * (M_SUN_ME + 1.0) / a).sqrt();
+        b.push(a, 0.0, 0.0, v, 1.0, BodyKind::Planet)
+    };
+    let c = add(4.0 * au);
+    let a = add(1.0 * au);
+    let d = add(16.0 * au);
+    b.refresh_parent_cache();
+    let pairs = system_stability(&b, 0, &[0, a, c, d]);
+    assert_eq!(pairs.len(), 2);
+    assert_eq!(pairs[0].inner, a);
+    assert_eq!(pairs[0].outer, c);
+    assert_eq!(pairs[1].inner, c);
+    assert_eq!(pairs[1].outer, d);
+    assert_eq!(pairs[0].status, StabilityStatus::Stable);
+
+    let mut crowded = Bodies::with_capacity(3);
+    crowded.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    for a in [au, 1.01 * au] {
+        let v = (G * (M_SUN_ME + 1.0) / a).sqrt();
+        crowded.push(a, 0.0, 0.0, v, 1.0, BodyKind::Planet);
+    }
+    crowded.refresh_parent_cache();
+    let tight = system_stability(&crowded, 0, &[0, 1, 2]);
+    assert_eq!(tight.len(), 1);
+    assert_eq!(tight[0].status, StabilityStatus::Unstable);
+}
+
 /// Above escape speed: unbound, `semi_major = period = +∞`, `ecc > 1`.
 #[test]
 fn o_orbit_info_hyperbolic_unbound() {
@@ -666,6 +735,35 @@ fn o_orbit_info_hyperbolic_unbound() {
     assert_eq!(o.semi_major, f64::INFINITY);
     assert_eq!(o.period, f64::INFINITY);
     assert!(o.ecc > 1.0, "ecc {}", o.ecc);
+}
+
+/// Obliquity is the angle between the stored pole and the orbital normal.
+/// The z pole is prograde (0°), the y pole is sideways (90°) and the −z pole
+/// is retrograde (180°). A planet with no pole but a spin vector falls back to
+/// the spin direction, and an unspun pole-less body has no obliquity at all.
+#[test]
+fn o_planet_obliquity_uses_pole_then_spin() {
+    let mut b = Bodies::with_capacity(2);
+    b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let a = 5.0;
+    let v = (G * (M_SUN_ME + 1.0) / a).sqrt();
+    let i = b.push(a, 0.0, 0.0, v, 1.0, BodyKind::Planet);
+    b.refresh_parent_cache();
+
+    b.pole[i] = Some([0.0, 0.0, 1.0]);
+    assert!(planet_obliquity_deg(&b, i).unwrap() < 1e-9);
+    b.pole[i] = Some([0.0, 1.0, 0.0]);
+    assert!((planet_obliquity_deg(&b, i).unwrap() - 90.0).abs() < 1e-9);
+    b.pole[i] = Some([0.0, 0.0, -1.0]);
+    assert!((planet_obliquity_deg(&b, i).unwrap() - 180.0).abs() < 1e-9);
+
+    b.pole[i] = None;
+    b.set_spin_vec(i, [0.0, 2.0, 0.0]);
+    assert_eq!(body_spin_axis(&b, i), Some([0.0, 1.0, 0.0]));
+    assert!((planet_obliquity_deg(&b, i).unwrap() - 90.0).abs() < 1e-9);
+    b.set_spin_vec(i, [0.0, 0.0, 0.0]);
+    assert_eq!(body_spin_axis(&b, i), None);
+    assert_eq!(planet_obliquity_deg(&b, i), None);
 }
 
 /// A moon's `orbit_reference` returns its parent planet's state, not the
@@ -2619,6 +2717,33 @@ fn yarkovsky_drifts_a_small_belt_body_along_its_velocity() {
         b.stats.energy_offset, energy0,
         "the drift must book its kinetic-energy change"
     );
+}
+
+/// A small body with no spin gets a deterministic private pole; two identical
+/// bodies produce bit-identical spin and the pole is a unit vector. The main
+/// RNG is not touched.
+#[test]
+fn yarkovsky_unspun_small_body_gets_a_deterministic_spin() {
+    let make = || {
+        let mut b = Bodies::with_capacity(2);
+        let _star = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+        let rock = b.push(1.0, 0.0, 0.0, 0.0, 1e-10, BodyKind::DwarfPlanet);
+        b.r[rock] = 1e-6;
+        b.origin[rock] = BodyOrigin::AsteroidBelt;
+        ensure_small_body_spin(&mut b, rock);
+        b
+    };
+    let a = make();
+    let c = make();
+    for k in 0..2 {
+        assert_eq!(
+            a.spin_vec(k).map(f64::to_bits),
+            c.spin_vec(k).map(f64::to_bits)
+        );
+    }
+    let p = a.pole[1].expect("pole");
+    assert!((p[0] * p[0] + p[1] * p[1] + p[2] * p[2] - 1.0).abs() < 1e-12);
+    assert!(a.spin_mag(1) > 0.0);
 }
 
 /// A body with an explicit spin vector uses its alignment with the orbital
