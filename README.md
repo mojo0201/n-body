@@ -216,13 +216,16 @@ every later draw.
   planets narrowest). Regular moons and rings follow that equatorial plane;
   irregular moons keep their own captured retrograde orbits. A preset can pin
   the pole with `"obliquity_deg"` (and `"pole_node_deg"`), and a ring can
-  override it with `"inc_deg"`/`"node_deg"`.
+  override it with `"inc_deg"`/`"node_deg"`. A moon can set
+  `"inc_from": "equator"` to measure its own `inc_deg`/`node_deg` from the
+  planet's equator; the default is `"orbit"`.
 - The Solar System preset carries measured obliquities: Mercury 0.034°, Venus
   177.4°, Earth 23.44°, Mars 25.19°, Jupiter 3.13°, Saturn 26.73°, Uranus
   97.77°, Neptune 28.32°, Pluto 122.53° and Chariklo 57.8°. This is what puts
   Saturn's rings at 26.7° and Uranus' at 97.8° instead of nearly flat. Pole
-  nodes default to 0; the measured magnitudes are what the ring/moon alignment
-  pins, while the azimuth is not currently measured.
+  nodes default to 0 and are measured from the orbit's ascending node; the
+  measured magnitudes are what the ring/moon alignment pins, while the azimuth
+  is not currently measured.
 - The octree, osculating elements, moon orbits, orbit lines and the timeline are
   all 3D; nothing is projected onto the ecliptic.
 
@@ -365,7 +368,8 @@ every later draw.
   `add_ring_with` keeps the old orbital-plane behaviour. A preset declares the
   measured ring instead, in planet radii: `"rings": { "particles": 30, "mass_frac": 2.6e-8, "r_in": 1.24,
   "r_out": 2.33 }`; an optional `"inc_deg"`/`"node_deg"` overrides the
-  planet's pole for a deliberately non-equatorial ring. The particles come from
+  planet's pole for a deliberately non-equatorial ring, with the node measured
+  from the planet's orbital ascending node. The particles come from
   their own seeded stream, so a ring never renumbers a preset's phases, and an
   over-heavy ring (> 1e-3 M_p), one starting inside the planet, or one that
   would contain a declared moon raises a warning. `solar_system.json` gives all four giants their rings: Saturn's

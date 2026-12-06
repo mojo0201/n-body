@@ -1224,8 +1224,9 @@ pub struct PlanetPreset {
     /// regular satellites.
     #[serde(default)]
     pub obliquity_deg: Option<f64>,
-    /// Azimuth of the axial tilt about the orbit normal, degrees. Default 0.
-    /// Only meaningful with `obliquity_deg`.
+    /// Azimuth of the axial tilt about the orbit normal, degrees, measured
+    /// from the orbit's ascending node. Default 0. Only meaningful with
+    /// `obliquity_deg`.
     #[serde(default)]
     pub pole_node_deg: Option<f64>,
     pub a_au: f64,
@@ -1283,7 +1284,8 @@ pub struct RingPreset {
     /// plane, then the orbital plane). A value above 90 is retrograde.
     #[serde(default)]
     pub inc_deg: Option<f64>,
-    /// Node of an explicit ring tilt, degrees. Default 0.
+    /// Node of an explicit ring tilt, degrees, measured from the planet's
+    /// orbital ascending node. Default 0.
     #[serde(default)]
     pub node_deg: Option<f64>,
 }
@@ -1299,6 +1301,18 @@ fn default_ring_r_inner() -> f64 {
 }
 fn default_ring_r_outer() -> f64 {
     RING_DEFAULT_R_OUTER
+}
+
+/// Reference plane for a preset moon's `inc_deg`/`node_deg`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MoonPlane {
+    /// The planet's orbital plane (the historical default).
+    #[default]
+    Orbit,
+    /// The planet's equatorial plane: its stored pole, then its regular
+    /// satellites' mean plane, then the orbital plane.
+    Equator,
 }
 
 /// A moon of a preset planet. The eccentricity defaults to 0 because most
@@ -1322,10 +1336,15 @@ pub struct MoonPreset {
     /// its parent, not from a belt label.
     #[serde(default)]
     pub origin: Option<String>,
-    /// Inclination to the *planet's orbital plane*, degrees. Default 0.
+    /// Plane that `inc_deg`/`node_deg` are measured from. Default `orbit`.
+    #[serde(default)]
+    pub inc_from: MoonPlane,
+    /// Inclination to `inc_from`, degrees. Default 0.
     #[serde(default)]
     pub inc_deg: f64,
-    /// Node of that tilt, degrees. Default 0.
+    /// Node of that tilt, degrees. Default 0. For `inc_from = "orbit"` this
+    /// is an azimuth in the reference plane; for `"equator"` it is measured
+    /// from the planet's equator basis.
     #[serde(default)]
     pub node_deg: f64,
 }
@@ -1744,7 +1763,7 @@ fn place_preset_planet(
         .unwrap_or_else(|| draw_density(&mut b.rng, cls));
     b.bulk_density[idx] = rho;
     b.r[idx] = b.radius_now(idx);
-    place_preset_pole(b, p, idx, circumbinary, warnings);
+    place_preset_pole(b, p, idx, warnings);
 
     place_preset_moons(b, p, idx, host.index, circumbinary, warnings);
     place_preset_rings(b, p, idx, ctx.phase_seed, warnings);
@@ -1752,16 +1771,11 @@ fn place_preset_planet(
 
 /// Store a preset planet's spin pole, if it declares an obliquity.
 ///
-/// The tilt is measured from the planet's orbital plane. For a circumbinary
-/// planet the local frame is the reference `z = 0` plane, matching the way
-/// `place_preset_moons` treats its orbit.
-fn place_preset_pole(
-    b: &mut Bodies,
-    p: &PlanetPreset,
-    idx: usize,
-    circumbinary: bool,
-    warnings: &mut Vec<String>,
-) {
+/// The tilt is measured from the planet's orbital plane, and `pole_node_deg`
+/// is measured from the orbit's ascending node. For a circumbinary planet the
+/// reference is the pair's barycentric orbit, not the lead star's relative
+/// orbit.
+fn place_preset_pole(b: &mut Bodies, p: &PlanetPreset, idx: usize, warnings: &mut Vec<String>) {
     let Some(obliquity) = p.obliquity_deg else {
         return;
     };
@@ -1779,14 +1793,12 @@ fn place_preset_pole(
             p.name
         ));
     }
-    let normal = if circumbinary {
-        [0.0, 0.0, 1.0]
-    } else {
-        planet_orbital_normal(b, idx)
-    };
+    let normal = planet_orbital_normal(b, idx);
+    let node_ref = planet_orbital_node(b, idx);
     let node = if node.is_finite() { node } else { 0.0 };
-    b.pole[idx] = Some(tilted_normal(
+    b.pole[idx] = Some(tilted_normal_about(
         normal,
+        node_ref,
         (obliquity.to_radians(), node.to_radians()),
     ));
 }
@@ -1882,9 +1894,11 @@ fn planet_class(m_earth: f64, origin: BodyOrigin, a_au: f64, snow_line_au: f64) 
     }
 }
 
-/// Place a planet's moons in its orbital plane (plus any preset tilt). A
-/// regular moon's preset `inc_deg` stays orbit-relative; a planet's own
-/// `obliquity_deg` is what makes its rings equatorial.
+/// Place a planet's moons in the plane selected by `MoonPreset::inc_from`
+/// (plus any preset tilt). The default is the planet's orbital plane; an
+/// `"equator"` moon follows the planet's stored pole or its regular-satellite
+/// plane, which lets a preset with `obliquity_deg` keep a regular moon system
+/// equatorial without writing every moon's tilt by hand.
 ///
 /// Moons are placed outward-in (the presets list them by increasing `a`), and
 /// each one sees the heaviest moon already placed inside its orbit as part of
@@ -1913,7 +1927,9 @@ fn place_preset_moons(
     let mut placed: Vec<(usize, f64)> = Vec::with_capacity(p.moons.len());
     for moon in &p.moons {
         let mangle = b.rng.next_f64() * std::f64::consts::TAU;
-        let normal = if circumbinary {
+        let normal = if moon.inc_from == MoonPlane::Equator {
+            satellite_plane_normal(b, planet)
+        } else if circumbinary {
             [0.0, 0.0, 1.0]
         } else {
             let host_state = [

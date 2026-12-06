@@ -1029,6 +1029,40 @@ mod tests {
         assert!(c.pole.iter().all(Option::is_none));
     }
 
+    /// A v4 save has no poles. Its rings and new moons fall back to the mean
+    /// regular-satellite plane, which is the only way to recover an equatorial
+    /// plane for a planet that had one; it is not the old orbital plane once a
+    /// regular satellite exists.
+    #[test]
+    fn version_4_saves_use_the_regular_moon_plane() {
+        let mut a = Bodies::with_capacity(64);
+        spawn_solar_system(&mut a);
+        let file = capture_save(&a, test_app()).unwrap();
+        let mut v = serde_json::to_value(&file).unwrap();
+        v["version"] = serde_json::json!(4);
+        for body in v["sim"]["bodies"].as_array_mut().unwrap() {
+            body.as_object_mut().unwrap().remove("pole");
+        }
+        let old: SaveFile = serde_json::from_value(v).unwrap();
+        let mut c = Bodies::with_capacity(0);
+        restore_save(&mut c, &old).unwrap();
+        assert!(c.pole.iter().all(Option::is_none));
+
+        for (name, lo, hi) in [("Earth", 1.0, 10.0), ("Saturn", 20.0, 35.0)] {
+            let p = (0..c.len())
+                .find(|&i| c.name[i].as_deref() == Some(name))
+                .unwrap_or_else(|| panic!("missing {name}"));
+            let n = satellite_plane_normal(&c, p);
+            let orbit = planet_orbital_normal(&c, p);
+            let dot = (n[0] * orbit[0] + n[1] * orbit[1] + n[2] * orbit[2]).clamp(-1.0, 1.0);
+            let angle = dot.acos().to_degrees();
+            assert!(
+                angle > lo && angle < hi,
+                "{name} v4 fallback is {angle:.2}° from its orbit, expected [{lo}, {hi}]"
+            );
+        }
+    }
+
     /// Poles are stored as unit vectors. A non-unit pole is normalised on save
     /// and load; a zero or non-finite pole is refused instead of becoming a
     /// silent fallback to the orbital plane.

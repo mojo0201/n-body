@@ -271,7 +271,8 @@ pub fn add_ring_with(
     add_ring_with_tilt(b, i, n, mass_frac, r_in, r_out, (0.0, 0.0), rng)
 }
 
-/// Ring on an explicit plane relative to the planet's orbital plane.
+/// Ring on an explicit plane relative to the planet's orbital plane. The
+/// `tilt.1` node is measured from the planet's ascending node.
 pub(super) fn add_ring_with_tilt(
     b: &mut Bodies,
     i: usize,
@@ -282,8 +283,13 @@ pub(super) fn add_ring_with_tilt(
     tilt: (f64, f64),
     rng: &mut XorShift,
 ) -> Vec<usize> {
+    if !tilt.0.is_finite() || !tilt.1.is_finite() {
+        return Vec::new();
+    }
     let ring_n = planet_orbital_normal(b, i);
-    add_ring_about(b, i, n, mass_frac, r_in, r_out, ring_n, tilt, rng)
+    let node_ref = planet_orbital_node(b, i);
+    let plane = tilted_normal_about(ring_n, node_ref, tilt);
+    add_ring_about(b, i, n, mass_frac, r_in, r_out, plane, (0.0, 0.0), rng)
 }
 
 /// Ring in the planet's equatorial plane: its stored pole, then the mean
@@ -578,13 +584,22 @@ pub(super) fn tilt_rayleigh(key: u64, sigma_deg: f64) -> (f64, f64) {
 }
 
 /// Isotropic orientation (cos i uniform in [-1, 1], so retrograde orbits are
-/// as common as prograde). `(0, 0)` when the global scale is zero.
+/// as common as prograde), scaled by the global inclination multiplier.
+/// `(0, 0)` when the scale is zero; a scale of one is the original isotropic
+/// draw, and intermediate scales shrink the angle toward the reference plane.
 pub(super) fn tilt_isotropic(key: u64) -> (f64, f64) {
-    if inclination_scale() <= 0.0 {
+    tilt_isotropic_scaled(key, inclination_scale())
+}
+
+/// `tilt_isotropic` with an explicit scale. Split out so the scale law can be
+/// tested without mutating the process-global setting.
+pub(super) fn tilt_isotropic_scaled(key: u64, scale: f64) -> (f64, f64) {
+    if !(scale > 0.0) || !scale.is_finite() {
         return (0.0, 0.0);
     }
     let mut r = tilt_rng(key);
     let inc = (1.0 - 2.0 * r.next_f64()).clamp(-1.0, 1.0).acos();
+    let inc = (inc * scale).min(std::f64::consts::PI);
     (inc, r.next_f64() * TAU)
 }
 
@@ -702,6 +717,19 @@ pub(super) fn orbit_normal(b: &Bodies, i: usize, c: [f64; 6]) -> [f64; 3] {
     }
 }
 
+/// Unit direction of body `i`'s ascending node about `c`: `z × h`, normalized.
+/// For a planar orbit (or a degenerate state) this falls back to +x.
+pub(super) fn orbit_ascending_node(b: &Bodies, i: usize, c: [f64; 6]) -> [f64; 3] {
+    let r = [b.x[i] - c[0], b.y[i] - c[1], b.z[i] - c[2]];
+    let v = [b.vx[i] - c[3], b.vy[i] - c[4], b.vz[i] - c[5]];
+    let h = [
+        r[1] * v[2] - r[2] * v[1],
+        r[2] * v[0] - r[0] * v[2],
+        r[0] * v[1] - r[1] * v[0],
+    ];
+    unit3([-h[1], h[0], 0.0]).unwrap_or([1.0, 0.0, 0.0])
+}
+
 /// Normalise a vector, or `None` for a zero / non-finite one.
 fn unit3(v: [f64; 3]) -> Option<[f64; 3]> {
     let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
@@ -712,16 +740,41 @@ fn unit3(v: [f64; 3]) -> Option<[f64; 3]> {
     }
 }
 
+/// State of the body a planet orbits, or the planet's own state when there is
+/// no host. A circumbinary planet uses the pair's barycentre, not the lead
+/// star, so its orbital plane and ascending node are measured about the pair.
+pub(super) fn planet_orbit_centre(b: &Bodies, planet: usize) -> [f64; 6] {
+    let own = [
+        b.x[planet],
+        b.y[planet],
+        b.z[planet],
+        b.vx[planet],
+        b.vy[planet],
+        b.vz[planet],
+    ];
+    let Some(h) = find_parent(b, planet).or_else(|| primary_index(b)) else {
+        return own;
+    };
+    if h == planet {
+        return own;
+    }
+    let hosts = host_list(b);
+    if let Some(bc) = circumbinary_frame(b, &hosts, h, planet) {
+        [bc.x, bc.y, bc.z, bc.vx, bc.vy, bc.vz]
+    } else {
+        [b.x[h], b.y[h], b.z[h], b.vx[h], b.vy[h], b.vz[h]]
+    }
+}
+
 /// Unit normal of a planet's orbit about its host (+z when no host exists).
 pub(super) fn planet_orbital_normal(b: &Bodies, planet: usize) -> [f64; 3] {
-    match find_parent(b, planet).or_else(|| primary_index(b)) {
-        Some(h) if h != planet => orbit_normal(
-            b,
-            planet,
-            [b.x[h], b.y[h], b.z[h], b.vx[h], b.vy[h], b.vz[h]],
-        ),
-        _ => [0.0, 0.0, 1.0],
-    }
+    orbit_normal(b, planet, planet_orbit_centre(b, planet))
+}
+
+/// Unit direction of the planet's ascending node about its host, or +x for a
+/// planar/undefined orbit.
+pub(super) fn planet_orbital_node(b: &Bodies, planet: usize) -> [f64; 3] {
+    orbit_ascending_node(b, planet, planet_orbit_centre(b, planet))
 }
 
 /// Plane that a new regular satellite or ring should follow.
@@ -793,11 +846,34 @@ fn plane_basis(n: [f64; 3]) -> ([f64; 3], [f64; 3]) {
 
 /// `n` tilted by `inc` towards the direction at azimuth `node` about it.
 pub(super) fn tilted_normal(n: [f64; 3], tilt: (f64, f64)) -> [f64; 3] {
+    let (u, _) = plane_basis(n);
+    tilted_normal_about(n, u, tilt)
+}
+
+/// `n` tilted by `inc` towards the reference direction `reference`, projected
+/// into the plane normal to `n`. A zero `inc` returns `n` unchanged.
+pub(super) fn tilted_normal_about(n: [f64; 3], reference: [f64; 3], tilt: (f64, f64)) -> [f64; 3] {
     let (inc, node) = tilt;
     if inc == 0.0 {
         return n;
     }
-    let (u, w) = plane_basis(n);
+    let dot = reference[0] * n[0] + reference[1] * n[1] + reference[2] * n[2];
+    let projected = [
+        reference[0] - dot * n[0],
+        reference[1] - dot * n[1],
+        reference[2] - dot * n[2],
+    ];
+    let (u, w) = match unit3(projected) {
+        Some(u) => {
+            let w = [
+                n[1] * u[2] - n[2] * u[1],
+                n[2] * u[0] - n[0] * u[2],
+                n[0] * u[1] - n[1] * u[0],
+            ];
+            (u, w)
+        }
+        None => plane_basis(n),
+    };
     let (si, ci) = inc.sin_cos();
     let (sn, cn) = node.sin_cos();
     [

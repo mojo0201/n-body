@@ -557,6 +557,142 @@ fn solar_rings_follow_planet_poles() {
 /// `RingPreset` accepts an explicit inclination, and that override wins over
 /// the planet's pole. This keeps the schema usable for a deliberately
 /// non-equatorial ring while the default follows the pole.
+/// A preset moon can opt into the planet's equatorial plane. This is the
+/// schema that keeps a tilted planet's regular moons equatorial without
+/// hand-writing every moon's inclination; the default remains orbit-relative.
+#[test]
+fn preset_moon_can_follow_the_planet_equator() {
+    let json = r#"{
+        "name": "equatorial-moons",
+        "star": { "name": "S", "mass_earth": 333000.0, "age_gyr": 4.6, "metallicity": 0.0 },
+        "planets": [
+            { "name": "p", "a_au": 5.2, "e": 0.0, "m_earth": 318.0, "density_gcc": 1.33,
+              "obliquity_deg": 30.0,
+              "moons": [
+                { "name": "eq", "a_au": 0.001, "e": 0.0, "m_earth": 1e-4,
+                  "inc_from": "equator", "inc_deg": 0.0 },
+                { "name": "orb", "a_au": 0.002, "e": 0.0, "m_earth": 1e-4,
+                  "inc_deg": 0.0 }
+              ] }
+        ]
+    }"#;
+    let preset: SystemPreset = serde_json::from_str(json).expect("parse");
+    assert_eq!(preset.planets[0].moons[0].inc_from, MoonPlane::Equator);
+    assert_eq!(preset.planets[0].moons[1].inc_from, MoonPlane::Orbit);
+
+    let mut b = Bodies::with_capacity(0);
+    let warnings = spawn_from_preset(&mut b, &preset);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let p = find_named(&b, "p").expect("planet");
+    let pole = b.pole[p].expect("pole");
+    let orbit = planet_orbital_normal(&b, p);
+    let c = [b.x[p], b.y[p], b.z[p], b.vx[p], b.vy[p], b.vz[p]];
+
+    let eq = find_named(&b, "eq").expect("equatorial moon");
+    let eq_n = orbit_normal(&b, eq, c);
+    let eq_dot = (eq_n[0] * pole[0] + eq_n[1] * pole[1] + eq_n[2] * pole[2]).clamp(-1.0, 1.0);
+    assert!(
+        eq_dot > 0.9999,
+        "equatorial moon is {:.2}° from the pole",
+        eq_dot.acos().to_degrees()
+    );
+
+    let orb = find_named(&b, "orb").expect("orbital moon");
+    let orb_n = orbit_normal(&b, orb, c);
+    let orb_dot =
+        (orb_n[0] * orbit[0] + orb_n[1] * orbit[1] + orb_n[2] * orbit[2]).clamp(-1.0, 1.0);
+    assert!(
+        orb_dot > 0.9999,
+        "default moon is {:.2}° from the orbital plane",
+        orb_dot.acos().to_degrees()
+    );
+}
+
+/// A P-type planet's ring must follow the pair's barycentric orbit, not the
+/// lead star's relative orbit. The companion is inclined so the two differ.
+#[test]
+fn circumbinary_ring_uses_the_barycentric_plane() {
+    let json = r#"{
+        "name": "p-type-ring",
+        "star": { "name": "A", "mass_earth": 333000.0, "age_gyr": 4.6, "metallicity": 0.0 },
+        "companions": [
+            { "name": "B", "mass_earth": 100000.0, "a_au": 0.2, "e": 0.0,
+              "inc_deg": 30.0, "phase": 0.0 }
+        ],
+        "planets": [
+            { "name": "P", "host": "barycentre", "a_au": 1.0, "e": 0.0, "m_earth": 1.0,
+              "rings": { "particles": 6, "mass_frac": 1e-10, "r_in": 1.5, "r_out": 2.0 } }
+        ]
+    }"#;
+    let preset: SystemPreset = serde_json::from_str(json).expect("parse");
+    let mut b = Bodies::with_capacity(0);
+    let warnings = spawn_from_preset(&mut b, &preset);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let p = find_named(&b, "P").expect("planet");
+    let n = planet_orbital_normal(&b, p);
+    assert!(n[2] > 0.9999, "P-type normal is {n:?}, expected +z");
+
+    let c = [b.x[p], b.y[p], b.z[p], b.vx[p], b.vy[p], b.vz[p]];
+    let mut sum = [0.0; 3];
+    let mut count = 0usize;
+    for k in 0..b.len() {
+        if b.origin[k] == BodyOrigin::ImpactDebris && find_parent(&b, k) == Some(p) {
+            let n = orbit_normal(&b, k, c);
+            for (s, n) in sum.iter_mut().zip(n) {
+                *s += n;
+            }
+            count += 1;
+        }
+    }
+    assert_eq!(count, 6, "ring particle count");
+    let len = (sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]).sqrt();
+    let mean = [sum[0] / len, sum[1] / len, sum[2] / len];
+    assert!(
+        mean[2] > 0.9999,
+        "P-type ring is {:.2}° from the barycentric plane",
+        mean[2].clamp(-1.0, 1.0).acos().to_degrees()
+    );
+}
+
+/// A preset pole node is measured from the orbit's ascending node, so node 0
+/// tilts the pole towards that direction.
+#[test]
+fn preset_pole_node_is_measured_from_the_ascending_node() {
+    let json = r#"{
+        "name": "pole-node",
+        "star": { "name": "S", "mass_earth": 333000.0, "age_gyr": 4.6, "metallicity": 0.0 },
+        "planets": [
+            { "name": "p", "a_au": 1.0, "e": 0.0, "m_earth": 1.0,
+              "inc_deg": 20.0, "node_deg": 30.0,
+              "obliquity_deg": 30.0, "pole_node_deg": 0.0 }
+        ]
+    }"#;
+    let preset: SystemPreset = serde_json::from_str(json).expect("parse");
+    let mut b = Bodies::with_capacity(0);
+    let warnings = spawn_from_preset(&mut b, &preset);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let p = find_named(&b, "p").expect("planet");
+    let pole = b.pole[p].expect("pole");
+    let n = planet_orbital_normal(&b, p);
+    let node = planet_orbital_node(&b, p);
+    let along = pole[0] * n[0] + pole[1] * n[1] + pole[2] * n[2];
+    assert!(
+        (along - 30f64.to_radians().cos()).abs() < 1e-12,
+        "pole is {:.3}° from the orbit normal",
+        along.clamp(-1.0, 1.0).acos().to_degrees()
+    );
+    let projected = [
+        pole[0] - along * n[0],
+        pole[1] - along * n[1],
+        pole[2] - along * n[2],
+    ];
+    let towards_node = projected[0] * node[0] + projected[1] * node[1] + projected[2] * node[2];
+    assert!(
+        (towards_node - 30f64.to_radians().sin()).abs() < 1e-12,
+        "pole node is not measured from the ascending node: {towards_node}"
+    );
+}
+
 #[test]
 fn ring_preset_can_override_the_planet_pole() {
     let json = r#"{

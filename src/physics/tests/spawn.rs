@@ -3783,6 +3783,24 @@ fn m_irregular_tilt_respects_the_inclination_scale() {
     let hi = irregular_tilt(1.0, 1.0);
     assert!((lo - (std::f64::consts::PI - 20f64.to_radians())).abs() < 1e-12);
     assert!((hi - (std::f64::consts::PI - 60f64.to_radians())).abs() < 1e-12);
+    let mid = irregular_tilt(0.5, 0.0);
+    assert!(
+        mid > 0.0 && mid < std::f64::consts::FRAC_PI_2,
+        "half scale should interpolate through a prograde tilt, got {mid}"
+    );
+}
+
+/// The isotropic draw is scaled by the global inclination multiplier: half
+/// scale halves the angle, and scale zero is exactly coplanar.
+#[test]
+fn m_isotropic_tilt_scales_with_the_inclination_scale() {
+    let key = tilt_key(&[1.0, 2.0, 3.0]);
+    let (full, full_node) = tilt_isotropic_scaled(key, 1.0);
+    let (half, half_node) = tilt_isotropic_scaled(key, 0.5);
+    assert_eq!(full_node.to_bits(), half_node.to_bits());
+    assert!((half - full * 0.5).abs() < 1e-15);
+    assert!(half <= std::f64::consts::FRAC_PI_2 + 1e-12);
+    assert_eq!(tilt_isotropic_scaled(key, 0.0), (0.0, 0.0));
 }
 
 // ===========================================================================
