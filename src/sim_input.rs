@@ -239,7 +239,7 @@ impl SimState {
         let mut list: Vec<(f64, u64)> = (0..b.len())
             .filter(|&i| {
                 matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet)
-                    && b.origin[i] == BodyOrigin::Spawned
+                    && matches!(b.origin[i], BodyOrigin::Spawned | BodyOrigin::MoonEmbryo)
             })
             .map(|i| {
                 let d = match prim {

@@ -1191,6 +1191,10 @@ pub enum BodyOrigin {
     /// the label and statistics can call it irregular without changing the
     /// planet/moon hierarchy.
     IrregularMoon,
+    /// A protolunar body in the circumplanetary disk of a giant impact. It is
+    /// rubble for coalescence (so the disk can accrete onto it), but a moon for
+    /// labelling and statistics once it is parented to a planet.
+    MoonEmbryo,
 }
 
 impl BodyOrigin {
@@ -1219,6 +1223,7 @@ impl BodyOrigin {
             BodyOrigin::ActiveAsteroid => "active_asteroid",
             BodyOrigin::InterstellarComet => "interstellar_comet",
             BodyOrigin::IrregularMoon => "irregular_moon",
+            BodyOrigin::MoonEmbryo => "moon_embryo",
         }
     }
 
@@ -1248,6 +1253,7 @@ impl BodyOrigin {
             "active_asteroid" => BodyOrigin::ActiveAsteroid,
             "interstellar_comet" => BodyOrigin::InterstellarComet,
             "irregular_moon" => BodyOrigin::IrregularMoon,
+            "moon_embryo" => BodyOrigin::MoonEmbryo,
             _ => return None,
         })
     }
@@ -1269,7 +1275,10 @@ impl BodyOrigin {
     pub fn is_rubble(self) -> bool {
         matches!(
             self,
-            BodyOrigin::ImpactDebris | BodyOrigin::TidalDebris | BodyOrigin::BackgroundDebris
+            BodyOrigin::ImpactDebris
+                | BodyOrigin::TidalDebris
+                | BodyOrigin::BackgroundDebris
+                | BodyOrigin::MoonEmbryo
         )
     }
     #[inline]
@@ -1295,8 +1304,9 @@ impl BodyOrigin {
     /// body; an interstellar comet is a visitor, not a belt member.
     #[inline]
     pub fn is_small_body(self) -> bool {
+        // A MoonEmbryo is rubble for coalescence but a moon for statistics.
         self.is_belt()
-            || self.is_rubble()
+            || (self.is_rubble() && self != BodyOrigin::MoonEmbryo)
             || matches!(
                 self,
                 BodyOrigin::Centaur

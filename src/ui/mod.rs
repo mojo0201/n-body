@@ -1474,7 +1474,7 @@ fn draw_overlays(
     // dominant cost in a frame.
     if st.show_labels && b.len() <= 5000 {
         for i in 0..b.len() {
-            if b.origin[i] != BodyOrigin::Spawned {
+            if !matches!(b.origin[i], BodyOrigin::Spawned | BodyOrigin::MoonEmbryo) {
                 continue;
             }
             let (bx, by, bz) = drawn_pos(view, b, i);

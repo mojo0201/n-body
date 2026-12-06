@@ -152,7 +152,10 @@ pub(super) fn count_small_body(b: &Bodies, i: usize, s: &mut StatsSnapshot) {
 pub(super) fn count_moons(b: &Bodies, s: &mut StatsSnapshot) {
     let is_planet = |i: usize| {
         matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet)
-            && matches!(b.origin[i], BodyOrigin::Spawned | BodyOrigin::IrregularMoon)
+            && matches!(
+                b.origin[i],
+                BodyOrigin::Spawned | BodyOrigin::IrregularMoon | BodyOrigin::MoonEmbryo
+            )
     };
     let is_parent_planet = |i: usize| {
         matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet)

@@ -1020,7 +1020,9 @@ impl BodyInstance {
             };
         }
         let zf = zoom.max(1e-6);
-        let rubble = origin != BodyOrigin::Spawned && origin != BodyOrigin::IrregularMoon;
+        let rubble = origin != BodyOrigin::Spawned
+            && origin != BodyOrigin::IrregularMoon
+            && origin != BodyOrigin::MoonEmbryo;
         let min_px: f64 = match kind {
             BodyKind::Star => 3.0,
             BodyKind::BrownDwarf => 2.5,

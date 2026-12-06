@@ -1279,6 +1279,7 @@ pub(in crate::physics) fn class_for(origin: BodyOrigin, a_au: f64, snow_line_au:
         BodyOrigin::ImpactDebris
         | BodyOrigin::TidalDebris
         | BodyOrigin::BackgroundDebris
+        | BodyOrigin::MoonEmbryo
         | BodyOrigin::Spawned => {
             if a_au < snow_line_au {
                 BodyClass::Rocky

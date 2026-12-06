@@ -3328,13 +3328,11 @@ fn scenario_apply_sets_the_expected_physics_state() {
     }
 }
 
-/// The giant-impact demo must actually reach the disruption regime and leave
-/// a debris disk. The old initial conditions crossed at only ~3 km/s, below
-/// the merge threshold, so the pair merged with no debris. The model's
-/// coalescence pass needs a dense sibling disk, so this demo stops at the
-/// impact and debris, not a coalesced moon.
+/// The Moon-forming demo: a grazing Theia impact produces debris, the resolved
+/// circumplanetary disk is seeded, and coalescence leaves a lunar-mass Moon
+/// parented to Earth.
 #[test]
-fn moon_impact_makes_a_debris_disk() {
+fn moon_impact_forms_the_moon() {
     let _mode = physical();
     let sc = find_scenario("moon_impact").unwrap();
     let mut b = Bodies::with_capacity(0);
@@ -3342,7 +3340,7 @@ fn moon_impact_makes_a_debris_disk() {
     sc.apply(&mut b);
 
     let mut impacted = false;
-    for _ in 0..60_000 {
+    for _ in 0..10_000 {
         advance(&mut b, DT);
         if b.stats.impacts > 0 {
             impacted = true;
@@ -3350,12 +3348,76 @@ fn moon_impact_makes_a_debris_disk() {
         }
     }
     assert!(impacted, "Theia never produced a disruptive impact");
+    let impact = b
+        .events
+        .iter()
+        .rev()
+        .find(|e| e.text.starts_with("impact #"))
+        .expect("no disruptive impact event");
+    let b_value: f64 = impact
+        .text
+        .split("b = ")
+        .nth(1)
+        .and_then(|s| s.split(':').next())
+        .and_then(|s| s.trim().parse().ok())
+        .expect("impact event has no impact parameter");
     assert!(
-        b.origin.iter().any(|o| o.is_rubble()),
-        "the impact produced no debris"
+        (0.5..0.8).contains(&b_value),
+        "the impact is not grazing: b = {b_value}"
     );
-}
 
+    let earth_id = b.id[scenario_body(&b, "Earth")];
+    let total_mass = b.m.iter().sum::<f64>();
+    assert!(
+        sc.seed_after_impact(&mut b, 0x5EED_CAFE),
+        "the resolved Moon disk was not seeded"
+    );
+    let seeded_mass = b.m.iter().sum::<f64>();
+    assert!(
+        (seeded_mass - total_mass).abs() < 1e-9 * total_mass,
+        "the disk seeder did not conserve mass: {total_mass} -> {seeded_mass}"
+    );
+    b.refresh_parent_cache();
+    let moon = scenario_body(&b, "Moon");
+    let moon_id = b.id[moon];
+    assert_eq!(b.origin[moon], BodyOrigin::MoonEmbryo);
+    assert_eq!(b.parent_cache[moon], Some(b.index_of_id(earth_id).unwrap()));
+    let moon_mass0 = b.m[moon];
+
+    let earth = b.index_of_id(earth_id).unwrap();
+    let day_hours = spin_period_s(&b, earth) / 3600.0;
+    assert!(
+        (day_hours - 5.0).abs() < 0.5,
+        "Earth's post-impact day is {day_hours:.2} h, not ~5 h"
+    );
+    let pole = b.pole[earth].expect("Earth's post-impact pole is missing");
+    assert!(
+        (pole[2].acos().to_degrees() - 23.5).abs() < 0.5,
+        "Earth's post-impact obliquity is not 23.5°"
+    );
+
+    for _ in 0..400 {
+        advance(&mut b, DT);
+    }
+    b.refresh_parent_cache();
+    let moon = b.index_of_id(moon_id).expect("the Moon was destroyed");
+    let earth = b.index_of_id(earth_id).expect("Earth was destroyed");
+    assert_eq!(b.origin[moon], BodyOrigin::MoonEmbryo);
+    assert_eq!(b.parent_cache[moon], Some(earth));
+    assert!(
+        b.m[moon] >= moon_mass0,
+        "the Moon lost mass: {} -> {}",
+        moon_mass0,
+        b.m[moon]
+    );
+    let lunar = 0.0123;
+    assert!(
+        b.m[moon] > 0.5 * lunar && b.m[moon] < 2.0 * lunar,
+        "the Moon's mass is not lunar: {}",
+        b.m[moon]
+    );
+    assert!(b.stats.coalesces > 0, "the debris disk never coalesced");
+}
 /// The Algol-type demo must begin Roche-lobe transfer and keep both stars
 /// intact. The old preset-based version turned its 3.17 M☉ primary into a
 /// white dwarf before the transfer step, and its q = 4.5 exceeded the

@@ -363,8 +363,10 @@ every later draw.
   body with a coma; it feeds the same tail/dust path as a comet),
   **interstellar comet** (an icy 2I/Borisov-like visitor) and **irregular
   moon** (a captured retrograde moon declared inside a preset planet's
-  `moons` array with `"origin": "irregular_moon"`). The canonical names are
-  accepted by the preset parser and by saves (format version 8). The
+  `moons` array with `"origin": "irregular_moon"`). A scenario-only
+  **moon embryo** origin is written by the Moon-forming disk, not by presets.
+  The canonical names are accepted by the preset parser and by saves (format
+  version 9). The
   underlying `spawn_interstellar_object` / `spawn_rogue_planet` helpers stay
   available to code and tests; the Generate tab no longer exposes direct
   visitor buttons.
@@ -389,7 +391,7 @@ every later draw.
   resolved into four particles. Each spawned ring also records a visual
   `Bodies::rings` group (radii, plane normal, opacity, colour), which the
   renderer draws as an annulus split into far and near halves; the group is
-  saved as format version 8.
+  saved in the current save format (version 9).
 
 **Preset data**
 - A preset's `a_au` is the value that reproduces the observed period with the
@@ -485,11 +487,11 @@ type, planet count and age; selecting a row shows its reference, mass,
 metallicity, moons, companions and belts, with a **Load system** button. The
 Solar System keeps its dedicated spawn path.
 
-Below it, **Scenarios** offers five curated experiments: a giant impact,
-hot-Jupiter migration in a gas disk, Algol-type mass transfer, the late life
-of a Sun-like star, and accretion onto a 10 M☉ black hole. Loading one also
-sets the speed, star-aging multiplier, gas-disk / mass-transfer switches and
-camera focus that make the process visible, and opens the scenario paused.
+Below it, **Scenarios** offers five curated experiments: a Moon-forming giant
+impact, hot-Jupiter migration in a gas disk, Algol-type mass transfer, the late
+life of a Sun-like star, and accretion onto a 10 M☉ black hole. Loading one
+also sets the speed, star-aging multiplier, gas-disk / mass-transfer switches
+and camera focus that make the process visible, and opens the scenario paused.
 
 Any JSON file dropped into `user_presets/` appears in the same library with a
 **user** badge; parse errors appear as red rows instead of stopping the app.

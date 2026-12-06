@@ -35,9 +35,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const SAVE_FORMAT: &str = "nbody-rust-save";
 /// Bump when the layout changes in a way old code cannot read.
 ///
-/// Version 8 added the scenario slug to `AppSave`. Version 7 added visual
-/// ring groups. Version 6 and older load with no groups and keep their ring
-/// particles as point tracers.
+/// Version 9 added the `moon_embryo` origin. Version 8 added the scenario slug
+/// to `AppSave`. Version 7 added visual ring groups. Version 6 and older load
+/// with no groups and keep their ring particles as point tracers.
 ///
 /// Version 6 added the `spin_x`/`spin_y` components of the spin angular
 /// momentum; version 5 files load with both at zero, so their z-only spin is
@@ -52,7 +52,7 @@ pub const SAVE_FORMAT: &str = "nbody-rust-save";
 /// exists so a *v3* build rejects a v4 file through the version check instead
 /// of failing on an unknown origin string. Version 3 added `centaur` and
 /// `near_earth`; version 2 files still load.
-pub const SAVE_VERSION: u32 = 8;
+pub const SAVE_VERSION: u32 = 9;
 /// Folder for save files, relative to the working directory.
 pub const SAVE_DIR: &str = "saves";
 /// End of every save file name.
@@ -1108,6 +1108,7 @@ mod tests {
             BodyOrigin::ActiveAsteroid,
             BodyOrigin::InterstellarComet,
             BodyOrigin::IrregularMoon,
+            BodyOrigin::MoonEmbryo,
         ];
         let mut a = Bodies::with_capacity(origins.len());
         for &o in &origins {

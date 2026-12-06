@@ -270,7 +270,7 @@ pub(super) fn climate_rows(ui: &mut egui::Ui, b: &Bodies, i: usize, parent: Opti
         };
         kv_color(ui, "zone", txt, col);
         if matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet)
-            && b.origin[i] == BodyOrigin::Spawned
+            && matches!(b.origin[i], BodyOrigin::Spawned | BodyOrigin::MoonEmbryo)
         {
             // Tidal heating adds to the stellar flux: Io is warmed by both.
             let heat = parent.map_or(0.0, |p| ph::tidal_heating_w(b, i, p));
@@ -406,7 +406,7 @@ pub(super) fn orbit_rows(ui: &mut egui::Ui, si: bool, b: &Bodies, i: usize, p: u
             // (the region within which it can host moons).
             kv(ui, "Hill radius", fmt_len(ph::hill_radius(b, i, p), si));
         }
-        if b.m[p] > b.m[i] && b.origin[i] == BodyOrigin::Spawned {
+        if b.m[p] > b.m[i] && matches!(b.origin[i], BodyOrigin::Spawned | BodyOrigin::MoonEmbryo) {
             // Roche limit: within this distance, tidal forces exceed
             // self-gravity and the body will be torn apart. Shown in
             // orange within 1.5× the limit — that's the "you're about

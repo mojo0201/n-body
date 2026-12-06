@@ -249,6 +249,7 @@ pub fn class_name(b: &Bodies, i: usize) -> Cow<'static, str> {
             BodyOrigin::ActiveAsteroid => "active asteroid".into(),
             BodyOrigin::InterstellarComet => "interstellar comet".into(),
             BodyOrigin::IrregularMoon => "irregular moon".into(),
+            BodyOrigin::MoonEmbryo => "moon embryo".into(),
             BodyOrigin::Spawned => {
                 if kind == BodyKind::Planet {
                     // The host's light is what a planet's label should say
@@ -278,7 +279,7 @@ pub fn body_class(b: &Bodies, i: usize) -> Cow<'static, str> {
 pub fn body_class_with_parent(b: &Bodies, i: usize, parent: Option<usize>) -> Cow<'static, str> {
     let kind_i = b.kind[i];
     if matches!(kind_i, BodyKind::Planet | BodyKind::DwarfPlanet)
-        && b.origin[i] == BodyOrigin::Spawned
+        && matches!(b.origin[i], BodyOrigin::Spawned | BodyOrigin::MoonEmbryo)
         && let Some(p) = parent
     {
         // Read each field once; `matches!` + the origin check would

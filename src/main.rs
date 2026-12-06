@@ -203,6 +203,8 @@ struct SimState {
     last_loaded_preset: Option<String>,
     /// Slug of the last scenario that `R` reloads, if any.
     last_loaded_scenario: Option<String>,
+    /// The Moon-forming scenario's post-impact disk has been resolved.
+    moon_seed_done: bool,
     /// Disk work queued while the bodies lock was held; runs after it is released.
     deferred_io: Option<DeferredIo>,
     /// Name of a save to load once the bodies lock is released.
@@ -307,6 +309,7 @@ impl SimState {
             last_pause_events: 0,
             last_loaded_preset: None,
             last_loaded_scenario: None,
+            moon_seed_done: false,
             deferred_io: None,
             pending_load: None,
             spawn_job: None,

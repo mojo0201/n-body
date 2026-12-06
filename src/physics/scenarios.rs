@@ -1,6 +1,6 @@
 //! Curated scenario presets. Unlike the measured library, these are small
-//! demonstrations of a process: a giant impact, a migrating giant, mass
-//! transfer, stellar death and accretion onto a black hole.
+//! demonstrations of a process: a Moon-forming giant impact, a migrating
+//! giant, mass transfer, stellar death and accretion onto a black hole.
 //!
 //! Each builder leaves a fully finalised `Bodies` (centre of mass, forces,
 //! parent cache, energy baseline and dust). `Scenario::apply` then carries the
@@ -115,8 +115,8 @@ pub struct ScenarioRun {
 pub const SCENARIOS: &[Scenario] = &[
     Scenario {
         slug: "moon_impact",
-        name: "Giant impact",
-        description: "A Mars-sized body strikes the proto-Earth, throwing off a debris disk.",
+        name: "Moon-forming impact",
+        description: "The canonical giant impact: Theia strikes the proto-Earth and its debris disk coalesces into the Moon.",
         settings: ScenarioSettings {
             speed: 1.0,
             focus: Some("Earth"),
@@ -192,24 +192,181 @@ fn finish(b: &mut Bodies) {
     dust::init_fields(b, None);
 }
 
+// ---- Moon-forming disk -----------------------------------------------------
+
+/// Total disk mass the giant impact leaves in orbit, in Earth masses. The
+/// canonical Moon-forming disk is roughly one to two lunar masses; 0.0148 M⊕
+/// is 1.2 M_Moon.
+const MOON_DISK_MASS: f64 = 0.0148;
+
+/// Minimum mass of the single protolunar embryo that anchors coalescence, in
+/// Earth masses (about 0.3 M_Moon).
+const MOON_EMBRYO_MASS: f64 = 0.0037;
+
+/// Number of tracer bodies used to sample the unresolved disk. Kept below
+/// `PAR_DIRECT_MIN` so the scenario does not contaminate the parallel test
+/// suite's rayon pool.
+const MOON_DISK_TRACERS: usize = 120;
+
+/// Radial range of the disk, in Earth radii. It lies outside the Roche limit
+/// for rocky fragments (≈1.3–2.5 R⊕ at these densities).
+const MOON_DISK_R_MIN_RE: f64 = 4.0;
+const MOON_DISK_R_MAX_RE: f64 = 11.0;
+
+/// Bulk density of disk fragments and the embryo, in g/cm³. Realistic rocky
+/// density is essential: the default tiny-planet mass-radius law gives a much
+/// larger Roche limit and would exclude the disk from coalescence.
+const MOON_DISK_DENSITY: f64 = 5.5;
+const MOON_EMBRYO_DENSITY: f64 = 3.3;
+
+/// Earth's post-impact rotation period and obliquity.
+const MOON_IMPACT_DAY_HOURS: f64 = 5.0;
+const MOON_IMPACT_OBLIQUITY_DEG: f64 = 23.5;
+
+impl Scenario {
+    /// Resolve the sparse impact debris of the Moon-forming scenario into a
+    /// dense circumplanetary disk and grow the Moon.
+    ///
+    /// Called once, after the collision has produced `ImpactDebris` bodies.
+    /// The seeder consumes up to `MOON_DISK_MASS` of the impact debris (the
+    /// remainder stays as ejecta), replaces it with rocky tracers plus a named
+    /// `MoonEmbryo`, gives Earth its post-impact spin, and lets the existing
+    /// `coalesce_debris` pass accrete the disk onto the embryo. Returns false
+    /// when the scenario has no Earth or no impact debris to resolve.
+    pub fn seed_after_impact(&self, b: &mut Bodies, seed: u128) -> bool {
+        if self.slug != "moon_impact" {
+            return false;
+        }
+        seed_moon_disk(b, seed)
+    }
+}
+fn seed_moon_disk(b: &mut Bodies, seed: u128) -> bool {
+    let Some(earth) = b
+        .name
+        .iter()
+        .position(|n| n.as_deref() == Some("Earth"))
+        .filter(|&i| !b.dead[i])
+    else {
+        return false;
+    };
+    let earth_id = b.id[earth];
+
+    // Consume impact debris up to the canonical disk mass. The survivor and
+    // the leftover fragments are untouched, so total mass is conserved.
+    let mut selected = Vec::new();
+    let mut selected_mass = 0.0;
+    for i in 0..b.len() {
+        if b.dead[i] || b.origin[i] != BodyOrigin::ImpactDebris {
+            continue;
+        }
+        selected.push(i);
+        selected_mass += b.m[i];
+        if selected_mass >= MOON_DISK_MASS {
+            break;
+        }
+    }
+    if selected.is_empty() || selected_mass < MOON_EMBRYO_MASS {
+        return false;
+    }
+    for i in selected {
+        b.dead[i] = true;
+    }
+    b.compact();
+    let Some(earth) = b.index_of_id(earth_id) else {
+        return false;
+    };
+
+    // Post-impact Earth: a ~5 h day and the canonical 23.5° obliquity. The
+    // circumplanetary disk follows the equatorial plane.
+    let obl = MOON_IMPACT_OBLIQUITY_DEG.to_radians();
+    let normal = [obl.sin(), 0.0, obl.cos()];
+    let spin = spin_for_period(
+        BodyKind::Planet,
+        b.m[earth],
+        b.r[earth],
+        MOON_IMPACT_DAY_HOURS * 3600.0,
+    );
+    b.set_spin_vec(
+        earth,
+        [spin * normal[0], spin * normal[1], spin * normal[2]],
+    );
+    b.pole[earth] = Some(normal);
+
+    let embryo_mass = (0.55 * selected_mass).clamp(MOON_EMBRYO_MASS, 0.012);
+    let tracer_mass = (selected_mass - embryo_mass).max(0.0);
+    let mut rng = XorShift::new(seed ^ (earth_id as u128).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    let tau = std::f64::consts::TAU;
+
+    let push_disk_body = |b: &mut Bodies, m: f64, r_re: f64, rng: &mut XorShift| -> usize {
+        let a = R_EARTH_GM * r_re;
+        let phi = rng.next_f64() * tau;
+        let tilt = (0.015 * rng.next_f64(), rng.next_f64() * tau);
+        let i =
+            super::spawn::push_circular_about(b, earth, normal, tilt, a, phi, m, BodyKind::Planet);
+        b.origin[i] = BodyOrigin::ImpactDebris;
+        b.class[i] = BodyClass::Rocky;
+        b.bulk_density[i] = MOON_DISK_DENSITY;
+        b.r[i] = radius_from_density(m, MOON_DISK_DENSITY);
+        b.imm[i] = 0.0;
+        b.coalesce_counter[i] = 0;
+        b.age_gyr[i] = 0.0;
+        b.m_init[i] = m;
+        b.spin[i] = 0.0;
+        b.spin_x[i] = 0.0;
+        b.spin_y[i] = 0.0;
+        b.pole[i] = None;
+        i
+    };
+
+    // The embryo is the coalescence nucleus; naming it before the disk grows
+    // guarantees the final survivor is the Moon.
+    let embryo = push_disk_body(
+        b,
+        embryo_mass,
+        MOON_DISK_R_MIN_RE + 1.5 + rng.next_f64() * 2.0,
+        &mut rng,
+    );
+    b.name[embryo] = Some("Moon".to_string());
+    b.origin[embryo] = BodyOrigin::MoonEmbryo;
+    b.bulk_density[embryo] = MOON_EMBRYO_DENSITY;
+    b.r[embryo] = radius_from_density(embryo_mass, MOON_EMBRYO_DENSITY);
+
+    if tracer_mass > 0.0 {
+        let per = tracer_mass / MOON_DISK_TRACERS as f64;
+        for _ in 0..MOON_DISK_TRACERS {
+            let u = rng.next_f64();
+            let r_re = MOON_DISK_R_MIN_RE + (MOON_DISK_R_MAX_RE - MOON_DISK_R_MIN_RE) * u;
+            push_disk_body(b, per, r_re, &mut rng);
+        }
+    }
+
+    b.parent_cache_valid = false;
+    b.refresh_parent_cache();
+    compute_accel(b);
+    rebase_energy(b);
+    let text = format!(
+        "Moon-forming disk resolved: {} tracers and a {:.3} M⊕ Moon embryo",
+        MOON_DISK_TRACERS, embryo_mass
+    );
+    let (x, y) = (b.x[earth], b.y[earth]);
+    b.log(EventKind::Evolve, text, x, y);
+    true
+}
+
 fn build_moon_impact(b: &mut Bodies) -> Vec<String> {
     *b = Bodies::with_capacity(8);
     let sun = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
     b.name[sun] = Some("Sun".to_string());
-    // Earth sits on a near-circular 1 AU orbit. Its mean anomaly is chosen so
-    // it reaches the orbital intersection at ~258° just as Theia falls
-    // through it. The two orbits cross where r_E(ν) = r_T(ν), at ν ≈ 4.5045;
-    // the +8.7e-5 rad offset shifts the meeting point by about 0.6 contact
-    // radii, making the impact grazing rather than head-on.
-    let earth = super::presets::push_orbit(b, sun, 1.0, 0.02, 1.0, 1.410_95);
+    // Earth sits on a near-circular 1 AU orbit. The exact phase is chosen so
+    // it reaches the orbital intersection with Theia's orbit as Theia falls
+    // through it; the small offset makes the impact grazing (b ≈ 0.65).
+    let earth = super::presets::push_orbit(b, sun, 1.0, 0.02, 1.0, 2.144_55);
     b.name[earth] = Some("Earth".to_string());
-    // Theia is a Mars-sized impactor on a 1.2 AU, e = 0.5 orbit. Starting at
-    // aphelion gives the user ~180 days of approach before the inbound
-    // crossing at 1 AU, where the relative speed is about 15 km/s (≈1.6× the
-    // pair escape speed). That is above the merge threshold, so the collision
-    // runs the disruption/disk branch; the 1.02 AU e = 0.12 orbit this
-    // scenario used before crossed at ~3 km/s and always merged.
-    let theia = super::presets::push_orbit(b, sun, 1.2, 0.5, 0.1, std::f64::consts::PI);
+    // Theia: a Mars-sized impactor on a 1.1 AU, e = 0.35 orbit. Starting at
+    // aphelion gives ~150 days of approach; the inbound crossing at 1 AU is at
+    // ~1.4× the pair escape speed, the grazing giant-impact regime rather than
+    // the old ~1.6–1.9× crossing.
+    let theia = super::presets::push_orbit(b, sun, 1.1, 0.35, 0.1, std::f64::consts::PI);
     b.name[theia] = Some("Theia".to_string());
     finish(b);
     Vec::new()

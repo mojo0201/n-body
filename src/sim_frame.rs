@@ -26,6 +26,47 @@ impl SimState {
         let replaying = self.enter_replay(shared, &mut b, frame_dt);
         self.t_wait_accum += t_wait0.elapsed().as_secs_f64() * 1e6;
 
+        // The Moon-forming scenario's collision leaves a sparse debris field
+        // that cannot coalesce. Resolve it into a dense circumplanetary disk
+        // once, immediately after the impact. `settle_step` finishes any paused
+        // mid-step first, so the new bodies never inherit a half-built block.
+        if replaying.is_none()
+            && !self.moon_seed_done
+            && self.last_loaded_scenario.as_deref() == Some("moon_impact")
+            && b.stats.impacts > 0
+        {
+            shared.settle_step(&mut b);
+            if let Some(sc) = physics::find_scenario("moon_impact") {
+                sc.seed_after_impact(&mut b, self.seed);
+            }
+            self.moon_seed_done = true;
+            self.body_count = b.len();
+            ui_state.pending_count = b.len();
+            if let Some(earth) = b.name.iter().position(|n| n.as_deref() == Some("Earth")) {
+                let mut radius = b.r[earth];
+                for i in 0..b.len() {
+                    if matches!(
+                        b.origin[i],
+                        BodyOrigin::ImpactDebris | BodyOrigin::MoonEmbryo
+                    ) {
+                        let dx = b.x[i] - b.x[earth];
+                        let dy = b.y[i] - b.y[earth];
+                        let dz = b.z[i] - b.z[earth];
+                        let d = (dx * dx + dy * dy + dz * dz).sqrt();
+                        if d < 20.0 * physics::R_EARTH_GM {
+                            radius = radius.max(d);
+                        }
+                    }
+                }
+                let half = 0.5 * vp[0].min(vp[1]) as f64;
+                self.zoom = ((half / (1.4 * radius).max(1e-6)) as f32).clamp(ZOOM_MIN, ZOOM_MAX);
+                self.cam = [b.x[earth], b.y[earth]];
+                self.cam_z = b.z[earth];
+            }
+            self.orbit_buf_valid = false;
+            self.trail.clear();
+        }
+
         let new_title = self.update_fps_title(&b, shared.failed.load(Ordering::Acquire));
 
         let selected_idx = self.selected.and_then(|id| b.index_of_id(id));
