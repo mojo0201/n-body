@@ -296,6 +296,17 @@ every later draw.
   (q > 3 main-sequence donor, q > 1.4 giant donor) the transfer is unstable and the
   pair merges in a common envelope.
 
+**Circumplanetary disks**
+- Debris bound to a planet is dragged toward the circular orbit about it by the
+  Advanced tab's "disk drag" switch, which models the gas of a protolunar disk:
+  the eccentricity and tilt an impact leaves behind damp within a few orbits while
+  the angular momentum is preserved. The stopping time scales with body size, so
+  moonlets circularise quickly and the body they build barely feels it. The
+  Moon-forming scenario needs it: without the drag the resolved disk heats itself
+  through elastic bounces, reaches e ≈ 0.9 and rains onto Earth; with it the disk
+  settles into moonlets that coalesce onto a 0.3-lunar-mass seed, growing the Moon
+  from 0.3 to ~0.73 lunar masses in ~600 steps.
+
 **Migration and resonances**
 - Young stars (under ~20 Myr) have a gas disk that fades with a 2 Myr e-folding time,
   so migration happens by default in young systems. The "force gas disk" checkbox
@@ -509,8 +520,11 @@ Solar System keeps its dedicated spawn path.
 Below it, **Scenarios** offers five curated experiments: a Moon-forming giant
 impact, hot-Jupiter migration in a gas disk, Algol-type mass transfer, the late
 life of a Sun-like star, and accretion onto a 10 M☉ black hole. Loading one
-also sets the speed, star-aging multiplier, gas-disk / mass-transfer switches
-and camera focus that make the process visible, and opens the scenario paused.
+also sets the speed, star-aging multiplier, gas-disk / disk-drag / mass-transfer
+switches and camera focus that make the process visible, and opens the scenario
+paused. The Moon-forming impact also frames a close-up on Earth (the encounter
+happens 1 AU from the camera otherwise) and pauses again as the debris disk is
+resolved, since the impact itself is a single physics step at any speed.
 
 Any JSON file dropped into `user_presets/` appears in the same library with a
 **user** badge; parse errors appear as red rows instead of stopping the app.
@@ -587,7 +601,7 @@ body count while building it, so its cap holds for whatever the preset contains
 
 ```
 cargo run --release --bin nbody-rust       # the app
-cargo test --lib                           # 874 headless physics tests
+cargo test --lib                           # 884 headless tests
 cargo clippy --all-targets -- -D warnings  # what CI enforces
 scripts/ci.sh                              # the whole gate
 scripts/ci-slow.sh                         # the 15 ignored tests, ~27 min
