@@ -191,6 +191,7 @@ impl SimState {
             physics::log_preset_warnings(b, &warnings);
             let run = sc.apply(b);
             physics::set_gas_disk(run.gas_disk);
+            physics::set_disk_drag(run.disk_drag);
             physics::set_physical_mode(run.physical_mode);
             b.sn_kicks = self.sn_kicks;
             self.speed = run.speed;
@@ -205,6 +206,9 @@ impl SimState {
             self.queued_spawn = None;
             self.last_loaded_preset = None;
             self.focus_scenario(b, run.focus);
+            if let Some(re) = run.focus_re {
+                self.frame_around(b, run.focus, re);
+            }
             self.moon_seed_done = false;
             self.orbit_buf_valid = false;
             shared.world_replaced();
@@ -267,6 +271,7 @@ impl SimState {
             // Filled with the live values by `capture_save`.
             physical_mode: None,
             gas_disk: None,
+            disk_drag: None,
             early_evolution: None,
             inclination_scale: None,
         }

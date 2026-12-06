@@ -18,7 +18,7 @@
 //! panics inside `spawn_from_preset`.
 
 use super::super::*;
-use super::shared::physical;
+use super::shared::{DiskDragMode, physical};
 
 /// Every slug the library is expected to contain. Keeping the list in one
 /// place means a newly embedded preset updates exactly one constant and
@@ -3276,6 +3276,9 @@ fn every_scenario_spawns_a_usable_world() {
     assert!(b.kind.contains(&BodyKind::Star));
 }
 
+/// One lunar mass in Earth masses.
+const LUNAR: f64 = 0.0123;
+
 fn scenario_body(b: &Bodies, name: &str) -> usize {
     b.name
         .iter()
@@ -3308,6 +3311,22 @@ fn scenario_apply_sets_the_expected_physics_state() {
             sc.slug
         );
         assert_eq!(run.gas_disk, sc.settings.gas_disk, "{} gas disk", sc.slug);
+        assert_eq!(run.focus, sc.settings.focus, "{} focus body", sc.slug);
+        assert_eq!(
+            run.focus_re, sc.settings.focus_re,
+            "{} close-up radius",
+            sc.slug
+        );
+        assert_eq!(
+            run.pause_after_impact, sc.settings.pause_after_impact,
+            "{} pause after staging",
+            sc.slug
+        );
+        assert_eq!(
+            run.disk_drag, sc.settings.disk_drag,
+            "{} disk drag",
+            sc.slug
+        );
         assert_eq!(
             run.physical_mode, sc.settings.physical_mode,
             "{} physical mode",
@@ -3329,15 +3348,19 @@ fn scenario_apply_sets_the_expected_physics_state() {
 }
 
 /// The Moon-forming demo: a grazing Theia impact produces debris, the resolved
-/// circumplanetary disk is seeded, and coalescence leaves a lunar-mass Moon
-/// parented to Earth.
+/// circumplanetary disk is seeded, gas drag keeps it cold, and coalescence
+/// accretes most of a lunar-mass Moon onto the seed, parented to Earth.
 #[test]
 fn moon_impact_forms_the_moon() {
     let _mode = physical();
     let sc = find_scenario("moon_impact").unwrap();
     let mut b = Bodies::with_capacity(0);
     sc.spawn(&mut b);
-    sc.apply(&mut b);
+    let run = sc.apply(&mut b);
+    // The process-wide switches are the app's job after a load; take the disk
+    // drag through the guard so the rest of the suite sees the resting value.
+    assert!(run.disk_drag, "the Moon-forming disk needs the gas drag");
+    let _drag = DiskDragMode::set(run.disk_drag);
 
     let mut impacted = false;
     for _ in 0..10_000 {
@@ -3377,12 +3400,60 @@ fn moon_impact_forms_the_moon() {
         (seeded_mass - total_mass).abs() < 1e-9 * total_mass,
         "the disk seeder did not conserve mass: {total_mass} -> {seeded_mass}"
     );
+    // The seeder must refuse a second staging: the tracers carry the same
+    // `ImpactDebris` origin, so a retry would eat the disk and build a second
+    // body named "Moon".
+    assert!(
+        !sc.seed_after_impact(&mut b, 0x5EED_CAFE),
+        "the disk was staged twice"
+    );
+
     b.refresh_parent_cache();
     let moon = scenario_body(&b, "Moon");
     let moon_id = b.id[moon];
     assert_eq!(b.origin[moon], BodyOrigin::MoonEmbryo);
     assert_eq!(b.parent_cache[moon], Some(b.index_of_id(earth_id).unwrap()));
     let moon_mass0 = b.m[moon];
+    assert!(
+        moon_mass0 < LUNAR,
+        "the Moon must start as a protolunar embryo, not a finished satellite: {:.2} lunar",
+        moon_mass0 / LUNAR
+    );
+    let disk_bodies0 = (0..b.len())
+        .filter(|&i| b.origin[i] == BodyOrigin::ImpactDebris)
+        .count();
+    let bodies0 = b.len();
+    {
+        let earth0 = b.index_of_id(earth_id).unwrap();
+        let (mut emax, mut amax, mut amin) = (0.0f64, 0.0f64, f64::INFINITY);
+        for i in 0..b.len() {
+            if !matches!(
+                b.origin[i],
+                BodyOrigin::ImpactDebris | BodyOrigin::MoonEmbryo
+            ) {
+                continue;
+            }
+            let o = orbit_info(&b, i, earth0);
+            emax = emax.max(o.ecc);
+            amax = amax.max(o.semi_major);
+            amin = amin.min(o.semi_major);
+        }
+        // The disk has to start cold and outside the Roche limit, or the
+        // coalescence filter (`inside_common_roche`) would block every merge.
+        assert!(emax < 0.01, "the seeded disk is not circular: e = {emax}");
+        assert!(
+            amin > 3.0 * R_EARTH_GM,
+            "the disk starts inside the Roche limit: {:.2} R⊕",
+            amin / R_EARTH_GM
+        );
+        eprintln!(
+            "seeded: disk a {:.2}..{:.2} R⊕, e_max {emax:.4}, Moon {:.3} M⊕ ({:.2} lunar)",
+            amin / R_EARTH_GM,
+            amax / R_EARTH_GM,
+            moon_mass0,
+            moon_mass0 / LUNAR
+        );
+    }
 
     let earth = b.index_of_id(earth_id).unwrap();
     let day_hours = spin_period_s(&b, earth) / 3600.0;
@@ -3396,25 +3467,72 @@ fn moon_impact_forms_the_moon() {
         "Earth's post-impact obliquity is not 23.5°"
     );
 
-    for _ in 0..400 {
+    // Accrete: coalescence needs `DEBRIS_CAPTURE_STEPS` consecutive bound
+    // steps per merge, so the disk decays in rounds.
+    for step in 0..600 {
         advance(&mut b, DT);
+        if step % 200 == 0 {
+            let disk = (0..b.len())
+                .filter(|&i| b.origin[i] == BodyOrigin::ImpactDebris)
+                .count();
+            let moon = b.index_of_id(moon_id).map(|i| b.m[i]);
+            eprintln!(
+                "step {step:4}: bodies {:3}, disk {disk:3}, Moon {:.3} lunar",
+                b.len(),
+                moon.unwrap_or(0.0) / LUNAR
+            );
+        }
     }
+
     b.refresh_parent_cache();
     let moon = b.index_of_id(moon_id).expect("the Moon was destroyed");
     let earth = b.index_of_id(earth_id).expect("Earth was destroyed");
-    assert_eq!(b.origin[moon], BodyOrigin::MoonEmbryo);
-    assert_eq!(b.parent_cache[moon], Some(earth));
-    assert!(
-        b.m[moon] >= moon_mass0,
-        "the Moon lost mass: {} -> {}",
-        moon_mass0,
-        b.m[moon]
+    eprintln!(
+        "final: bodies {}, disk {}, Moon {:.3} lunar (seeded {:.3}), a {:.2} R⊕",
+        b.len(),
+        (0..b.len())
+            .filter(|&i| b.origin[i] == BodyOrigin::ImpactDebris)
+            .count(),
+        b.m[moon] / LUNAR,
+        moon_mass0 / LUNAR,
+        orbit_info(&b, moon, earth).semi_major / R_EARTH_GM
     );
-    let lunar = 0.0123;
+    assert_eq!(
+        b.origin[moon],
+        BodyOrigin::MoonEmbryo,
+        "the Moon lost its origin"
+    );
+    assert_eq!(b.parent_cache[moon], Some(earth), "the Moon left Earth");
     assert!(
-        b.m[moon] > 0.5 * lunar && b.m[moon] < 2.0 * lunar,
-        "the Moon's mass is not lunar: {}",
-        b.m[moon]
+        b.m[moon] > moon_mass0,
+        "the disk did not accrete onto the Moon: {:.2} -> {:.2} lunar",
+        moon_mass0 / LUNAR,
+        b.m[moon] / LUNAR
+    );
+    assert!(
+        b.m[moon] > 0.5 * LUNAR && b.m[moon] < 2.0 * LUNAR,
+        "the Moon's mass is not lunar: {:.3}",
+        b.m[moon] / LUNAR
+    );
+    assert!(
+        (b.bulk_density[moon] - 3.3).abs() < 0.3,
+        "the Moon is not mantle density: {}",
+        b.bulk_density[moon]
+    );
+    // The disk must accrete, not shatter: a rubble cascade (the failure mode
+    // of the impact model at these escape speeds) shows up as a body count
+    // that grows.
+    assert!(
+        b.len() <= bodies0,
+        "the disk fragmented: {bodies0} -> {} bodies",
+        b.len()
+    );
+    let disk_bodies = (0..b.len())
+        .filter(|&i| b.origin[i] == BodyOrigin::ImpactDebris)
+        .count();
+    assert!(
+        disk_bodies < disk_bodies0,
+        "the disk did not accrete: {disk_bodies0} -> {disk_bodies} bodies"
     );
     assert!(b.stats.coalesces > 0, "the debris disk never coalesced");
 }

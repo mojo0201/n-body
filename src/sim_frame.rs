@@ -20,6 +20,7 @@ impl SimState {
         // time spent holding it (NBODY_TIMING only).
         let t_wait0 = Instant::now();
         let mut b = shared.lock_for_render();
+        self.last_vp = vp;
         let t_held0 = Instant::now();
         // Replay: show a recorded snapshot in place of the live state. It is
         // swapped back before this lock is released.
@@ -36,36 +37,26 @@ impl SimState {
             && b.stats.impacts > 0
         {
             shared.settle_step(&mut b);
+            // Only a success counts: an impact that left too little debris (a
+            // hit-and-run, or a merge below the embryo floor) must be retried
+            // on a later one instead of being written off for the whole run.
             if let Some(sc) = physics::find_scenario("moon_impact") {
-                sc.seed_after_impact(&mut b, self.seed);
+                self.moon_seed_done = sc.seed_after_impact(&mut b, self.seed);
+                if self.moon_seed_done {
+                    // The impact itself is a single physics step at every
+                    // speed, so hold the frame the disk appears in; otherwise
+                    // the whole formation is a cut.
+                    if sc.settings.pause_after_impact {
+                        self.paused = true;
+                    }
+                    self.frame_impact_site(&b, vp);
+                    self.orbit_buf_valid = false;
+                    self.trail.clear();
+                    self.presentation.reset();
+                }
             }
-            self.moon_seed_done = true;
             self.body_count = b.len();
             ui_state.pending_count = b.len();
-            if let Some(earth) = b.name.iter().position(|n| n.as_deref() == Some("Earth")) {
-                let mut radius = b.r[earth];
-                for i in 0..b.len() {
-                    if matches!(
-                        b.origin[i],
-                        BodyOrigin::ImpactDebris | BodyOrigin::MoonEmbryo
-                    ) {
-                        let dx = b.x[i] - b.x[earth];
-                        let dy = b.y[i] - b.y[earth];
-                        let dz = b.z[i] - b.z[earth];
-                        let d = (dx * dx + dy * dy + dz * dz).sqrt();
-                        if d < 20.0 * physics::R_EARTH_GM {
-                            radius = radius.max(d);
-                        }
-                    }
-                }
-                let half = 0.5 * vp[0].min(vp[1]) as f64;
-                self.zoom = ((half / (1.4 * radius).max(1e-6)) as f32).clamp(ZOOM_MIN, ZOOM_MAX);
-                self.cam = [b.x[earth], b.y[earth]];
-                self.cam_z = b.z[earth];
-            }
-            self.orbit_buf_valid = false;
-            self.trail.clear();
-            self.presentation.reset();
         }
 
         let new_title = self.update_fps_title(&b, shared.failed.load(Ordering::Acquire));
@@ -249,6 +240,34 @@ impl SimState {
         } else {
             self.follow_smooth = None;
         }
+    }
+
+    /// Frame Earth and the freshly resolved disk after the Moon-forming
+    /// impact. The scenario's own close-up is 20 R⊕ and the disk reaches 11 R⊕,
+    /// so re-centre on it and fit 1.4× its outer edge.
+    fn frame_impact_site(&mut self, b: &Bodies, vp: [f32; 2]) {
+        let Some(earth) = b.name.iter().position(|n| n.as_deref() == Some("Earth")) else {
+            return;
+        };
+        let mut radius = b.r[earth];
+        for i in 0..b.len() {
+            if matches!(
+                b.origin[i],
+                BodyOrigin::ImpactDebris | BodyOrigin::MoonEmbryo
+            ) {
+                let dx = b.x[i] - b.x[earth];
+                let dy = b.y[i] - b.y[earth];
+                let dz = b.z[i] - b.z[earth];
+                let d = (dx * dx + dy * dy + dz * dz).sqrt();
+                if d < 20.0 * physics::R_EARTH_GM {
+                    radius = radius.max(d);
+                }
+            }
+        }
+        let half = 0.5 * vp[0].min(vp[1]) as f64;
+        self.zoom = ((half / (1.4 * radius).max(1e-6)) as f32).clamp(ZOOM_MIN, ZOOM_MAX);
+        self.cam = [b.x[earth], b.y[earth]];
+        self.cam_z = b.z[earth];
     }
 
     /// Everything the UI needs to know about the current state of the view.

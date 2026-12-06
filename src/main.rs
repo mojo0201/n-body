@@ -208,6 +208,9 @@ struct SimState {
     last_loaded_scenario: Option<String>,
     /// The Moon-forming scenario's post-impact disk has been resolved.
     moon_seed_done: bool,
+    /// Most recent viewport in pixels. A scenario re-frames itself from paths
+    /// that have no access to the draw call (Reset), and the zoom is px/Gm.
+    last_vp: [f32; 2],
     /// Disk work queued while the bodies lock was held; runs after it is released.
     deferred_io: Option<DeferredIo>,
     /// Name of a save to load once the bodies lock is released.
@@ -314,6 +317,7 @@ impl SimState {
             last_loaded_preset: None,
             last_loaded_scenario: None,
             moon_seed_done: false,
+            last_vp: [1.0, 1.0],
             deferred_io: None,
             pending_load: None,
             spawn_job: None,

@@ -200,6 +200,27 @@ impl SimState {
         self.orbit_buf_valid = false;
     }
 
+    /// Frame the named body at `re` Earth radii.
+    ///
+    /// `fit` frames the whole system, which is right for a scenario about the
+    /// system: at 1 AU a planet is a sub-pixel dot, so an encounter the user
+    /// is meant to watch needs its own close-up. Falls back to `fit` when the
+    /// scenario's focus body is missing. Uses the last viewport size, so a
+    /// caller without a draw call (Reset) can still frame the scenario.
+    pub(super) fn frame_around(&mut self, b: &Bodies, name: Option<&str>, re: f64) {
+        let vp = self.last_vp;
+        let Some(i) = name.and_then(|n| b.name.iter().position(|x| x.as_deref() == Some(n))) else {
+            self.fit(b, vp);
+            return;
+        };
+        let half = 0.5 * vp[0].min(vp[1]) as f64;
+        let radius = (re * physics::R_EARTH_GM).max(1e-9);
+        self.cam = [b.x[i], b.y[i]];
+        self.cam_z = b.z[i];
+        self.zoom = ((half / radius) as f32).clamp(ZOOM_MIN, ZOOM_MAX);
+        self.orbit_buf_valid = false;
+    }
+
     pub(super) fn pick(&self, b: &Bodies, p: [f32; 2], vp: [f32; 2]) -> Option<u64> {
         let view = self.view();
         // Nearest to the cursor wins; on a near tie the body closer to the

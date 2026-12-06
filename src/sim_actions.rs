@@ -79,6 +79,7 @@ impl SimState {
             physics::log_preset_warnings(b, &warnings);
             let run = sc.apply(b);
             physics::set_gas_disk(run.gas_disk);
+            physics::set_disk_drag(run.disk_drag);
             physics::set_physical_mode(run.physical_mode);
             b.sn_kicks = self.sn_kicks;
             self.speed = run.speed;
@@ -102,6 +103,11 @@ impl SimState {
             self.replay_cache = None;
             self.fit(b, vp);
             self.focus_scenario(b, run.focus);
+            // A scenario that stages an encounter has to frame it: `fit` would
+            // put Earth 0.02 px from the camera at 1 AU.
+            if let Some(re) = run.focus_re {
+                self.frame_around(b, run.focus, re);
+            }
             self.orbit_buf_valid = false;
             shared.world_replaced();
             self.trail.clear();
