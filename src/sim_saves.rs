@@ -13,6 +13,7 @@ impl SimState {
             }
             self.orbit_buf_valid = false;
             self.trail.clear();
+            self.presentation.reset();
         }
     }
 
@@ -174,6 +175,7 @@ impl SimState {
         self.follow = false;
         shared.world_replaced();
         self.trail.clear();
+        self.presentation.reset();
     }
 
     pub(super) fn reset(&mut self, b: &mut Bodies, shared: &Shared) {
@@ -207,6 +209,7 @@ impl SimState {
             self.orbit_buf_valid = false;
             shared.world_replaced();
             self.trail.clear();
+            self.presentation.reset();
             return;
         }
         // A library preset reloads with fresh planet phases.
@@ -229,6 +232,7 @@ impl SimState {
             self.follow = false;
             shared.world_replaced();
             self.trail.clear();
+            self.presentation.reset();
             return;
         }
         let seed = self.seed.wrapping_add(1);
@@ -359,6 +363,7 @@ impl SimState {
         self.orbit_buf_valid = false;
         shared.world_replaced();
         self.trail.clear();
+        self.presentation.reset();
         ui_state.reset_after_load(
             b.len(),
             self.seed,

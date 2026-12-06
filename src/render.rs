@@ -43,6 +43,7 @@ use std::time::{Duration, Instant};
 use bytemuck::{Pod, Zeroable};
 
 use crate::physics::{self, Bodies, BodyClass, BodyKind, BodyOrigin};
+use crate::present::RenderPositions;
 use crate::view::View3;
 
 /// Fields the dust centre uniform can hold. Must match `DustFields` in the WGSL.
@@ -900,6 +901,17 @@ fn comet_ribbon(out: &mut Vec<CometVertex>, centre: [f64; 3], spec: &TailSpec, v
 /// `build_glow_instances`) keeps the comet visible at wide zoom, instead of
 /// the old 12-pixel minimum length that turned distant comets into lamps.
 pub fn build_comet_tails(b: &Bodies, view: &View3) -> Vec<CometVertex> {
+    build_comet_tails_with_positions(b, view, None)
+}
+
+/// Comet tails using a presentation position overlay for the nucleus and its
+/// host. The live velocities still orient the dust tail; only the drawn
+/// centre is interpolated.
+pub fn build_comet_tails_with_positions(
+    b: &Bodies,
+    view: &View3,
+    positions: Option<&RenderPositions<'_>>,
+) -> Vec<CometVertex> {
     let mut out = Vec::new();
     if !b.parent_cache_valid {
         return out;
@@ -928,9 +940,11 @@ pub fn build_comet_tails(b: &Bodies, view: &View3) -> Vec<CometVertex> {
         if h >= b.len() || !physics::is_host_kind(b.kind[h]) {
             continue;
         }
-        let dx = b.x[i] - b.x[h];
-        let dy = b.y[i] - b.y[h];
-        let dz = b.z[i] - b.z[h];
+        let (xi, yi, zi) = position_of(b, i, None, positions);
+        let (xh, yh, zh) = position_of(b, h, None, positions);
+        let dx = xi - xh;
+        let dy = yi - yh;
+        let dz = zi - zh;
         let d = dx.hypot(dy).hypot(dz);
         if !(d > 0.0) || !d.is_finite() {
             continue;
@@ -943,7 +957,7 @@ pub fn build_comet_tails(b: &Bodies, view: &View3) -> Vec<CometVertex> {
         if len * z < 2.0 {
             continue; // sub-pixel: the coma carries it
         }
-        let centre = [b.x[i], b.y[i], b.z[i]];
+        let centre = [xi, yi, zi];
         let (ux, uy, uz) = (dx / d, dy / d, dz / d); // away from the host
         // Velocity direction relative to the host, for the curved dust tail.
         let (vx, vy, vz) = (b.vx[i] - b.vx[h], b.vy[i] - b.vy[h], b.vz[i] - b.vz[h]);
@@ -1742,11 +1756,23 @@ fn create_vertex_buffer(device: &wgpu::Device, label: &str, size: u64) -> wgpu::
     })
 }
 
-/// Where body `i` is drawn: its position, or `override_body`'s smoothed one.
-fn position_of(b: &Bodies, i: usize, override_body: Option<(usize, [f64; 3])>) -> (f64, f64, f64) {
+/// Where body `i` is drawn: the presentation overlay, `override_body`'s
+/// smoothed follow position, or its live position.
+fn position_of(
+    b: &Bodies,
+    i: usize,
+    override_body: Option<(usize, [f64; 3])>,
+    positions: Option<&RenderPositions<'_>>,
+) -> (f64, f64, f64) {
     match override_body {
         Some((idx, p)) if idx == i => (p[0], p[1], p[2]),
-        _ => (b.x[i], b.y[i], b.z[i]),
+        _ => match positions {
+            Some(p) => {
+                let v = p.get(i);
+                (v[0], v[1], v[2])
+            }
+            None => (b.x[i], b.y[i], b.z[i]),
+        },
     }
 }
 
@@ -1913,21 +1939,27 @@ impl Renderer {
         view: &View3,
         vp: [f32; 2],
         override_body: Option<(usize, [f64; 3])>,
+        positions: Option<&RenderPositions<'_>>,
     ) {
         let zoom = view.zoom as f32;
-        self.collect_light_sources(b, override_body);
-        self.build_body_instances(b, view, override_body);
-        self.build_hz_instances(b, view, override_body);
-        self.build_ring_instances(b, view, override_body);
+        self.collect_light_sources(b, override_body, positions);
+        self.build_body_instances(b, view, override_body, positions);
+        self.build_hz_instances(b, view, override_body, positions);
+        self.build_ring_instances(b, view, override_body, positions);
         self.build_flash_instances(b, view, zoom);
-        self.build_glow_instances(b, view, zoom, override_body);
-        self.build_black_hole_instances(b, view, zoom, override_body);
+        self.build_glow_instances(b, view, zoom, override_body, positions);
+        self.build_black_hole_instances(b, view, zoom, override_body, positions);
         self.update_dust(b, view, vp);
     }
 
     /// One pass computes each luminous body's luminosity (used for the glow
     /// strength) and lists the bodies that light planets.
-    fn collect_light_sources(&mut self, b: &Bodies, override_body: Option<(usize, [f64; 3])>) {
+    fn collect_light_sources(
+        &mut self,
+        b: &Bodies,
+        override_body: Option<(usize, [f64; 3])>,
+        positions: Option<&RenderPositions<'_>>,
+    ) {
         let n = b.len();
         self.lum_scratch.clear();
         self.lum_scratch.resize(n, 0.0);
@@ -1949,7 +1981,7 @@ impl Renderer {
                 continue;
             }
             self.lum_scratch[i] = l;
-            let (lx, ly, lz) = position_of(b, i, override_body);
+            let (lx, ly, lz) = position_of(b, i, override_body, positions);
             self.light_scratch.push((lx, ly, lz, l));
         }
     }
@@ -1960,6 +1992,7 @@ impl Renderer {
         b: &Bodies,
         view: &View3,
         override_body: Option<(usize, [f64; 3])>,
+        positions: Option<&RenderPositions<'_>>,
     ) {
         let zoom = view.zoom as f32;
         let cam = view.cam;
@@ -1979,7 +2012,7 @@ impl Renderer {
             if b.kind[i] == BodyKind::BlackHole {
                 continue; // Handled by the dedicated pipeline
             }
-            let (bx, by, bz) = position_of(b, i, override_body);
+            let (bx, by, bz) = position_of(b, i, override_body, positions);
             let color = body_color(b, i);
             self.color_scratch[i] = color;
             depth.push(view.project([bx, by, bz])[2]);
@@ -2042,6 +2075,7 @@ impl Renderer {
         b: &Bodies,
         view: &View3,
         override_body: Option<(usize, [f64; 3])>,
+        positions: Option<&RenderPositions<'_>>,
     ) {
         self.hz_scratch.clear();
         if !physics::hz_shell() {
@@ -2063,7 +2097,7 @@ impl Renderer {
             if !(r1 * zoom >= 3.0) {
                 continue;
             }
-            let (bx, by, bz) = position_of(b, i, override_body);
+            let (bx, by, bz) = position_of(b, i, override_body, positions);
             self.hz_scratch.push(HzInstance {
                 center: [
                     (bx - cam[0]) as f32,
@@ -2087,6 +2121,7 @@ impl Renderer {
         b: &Bodies,
         view: &View3,
         override_body: Option<(usize, [f64; 3])>,
+        positions: Option<&RenderPositions<'_>>,
     ) {
         self.ring_scratch.clear();
         self.ring_far_count = 0;
@@ -2102,7 +2137,7 @@ impl Renderer {
             if r.r_out * zoom < 3.0 {
                 continue; // too small to be worth a quad
             }
-            let (bx, by, bz) = position_of(b, p, override_body);
+            let (bx, by, bz) = position_of(b, p, override_body, positions);
             let mut inst = RingInstance {
                 center: [
                     (bx - cam[0]) as f32,
@@ -2165,6 +2200,7 @@ impl Renderer {
         view: &View3,
         zoom: f32,
         override_body: Option<(usize, [f64; 3])>,
+        positions: Option<&RenderPositions<'_>>,
     ) {
         let cam = view.cam;
         let n = b.len();
@@ -2182,7 +2218,7 @@ impl Renderer {
                 if act < 0.02 {
                     continue;
                 }
-                let (cx, cy, cz) = position_of(b, i, override_body);
+                let (cx, cy, cz) = position_of(b, i, override_body, positions);
                 let coma_px = 1.5 + 5.0 * act.sqrt();
                 self.glow_scratch.push(GlowInstance {
                     pos: [
@@ -2213,7 +2249,7 @@ impl Renderer {
                 1.0
             };
             let intensity = (base_intensity * lum_factor) as f32;
-            let (bx, by, bz) = position_of(b, i, override_body);
+            let (bx, by, bz) = position_of(b, i, override_body, positions);
             // Halo radius in world units. The floor is 6 screen pixels for a
             // Sun-like body, smaller for a dim one and larger for a bright
             // one, so a luminous star at wide zoom has a bigger glare.
@@ -2241,6 +2277,7 @@ impl Renderer {
         view: &View3,
         zoom: f32,
         override_body: Option<(usize, [f64; 3])>,
+        positions: Option<&RenderPositions<'_>>,
     ) {
         let cam = view.cam;
         let n = b.len();
@@ -2252,7 +2289,7 @@ impl Renderer {
             if b.kind[i] != BodyKind::BlackHole {
                 continue;
             }
-            let (bx, by, bz) = position_of(b, i, override_body);
+            let (bx, by, bz) = position_of(b, i, override_body, positions);
             // `r` is the event horizon (Schwarzschild radius). The shader draws
             // the shadow at BH_SHADOW_IN_RS times this, and the disk beyond it.
             // The floor keeps the shadow at least 4 px in radius, so a hole

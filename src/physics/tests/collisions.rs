@@ -986,6 +986,60 @@ fn m_find_collisions_skips_dead() {
 // i / d — disruption energy and contact geometry
 // ===========================================================================
 
+/// A high-speed collision between two dwarf planets must use the impact
+/// model. Before the routing fix every `DwarfPlanet` pair was an instant
+/// perfect merger, so the most common small-body collisions could never
+/// fragment or bounce.
+#[test]
+fn z_dwarf_planet_high_speed_impact_fragments() {
+    let mut b = pair(0.01, 0.005, 5.0, 0.2);
+    b.kind[0] = BodyKind::DwarfPlanet;
+    b.kind[1] = BodyKind::DwarfPlanet;
+    let m0 = mass(&b);
+    let s0 = snapshot(&b);
+    collision_pass(&mut b, DT, None);
+    assert_eq!(
+        b.stats.impacts, 1,
+        "a fast dwarf-planet hit must reach the impact branch"
+    );
+    assert!(
+        b.len() > 2,
+        "the impact should produce fragments, got {} bodies",
+        b.len()
+    );
+    assert!(
+        b.stats.merges == 0,
+        "routed impact must not be a mute merge"
+    );
+    assert_conserved(s0, &b);
+    assert!(
+        (mass(&b) - m0).abs() < 1e-12 * m0,
+        "fragment masses must sum to the original mass"
+    );
+}
+
+/// The live disruption law must add the strength regime for small bodies and
+/// prefer stronger materials at the same size.
+#[test]
+fn z_strength_regime_and_material_ordering() {
+    let mut b = Bodies::with_capacity(2);
+    let target = b.push(0.0, 0.0, 0.0, 0.0, 1e-12, BodyKind::DwarfPlanet);
+    let impactor = b.push(0.0, 0.0, 0.0, 0.0, 1e-13, BodyKind::DwarfPlanet);
+    b.r[target] = 1e-5; // 10 km
+    b.bulk_density[target] = 3.0;
+    b.class[target] = BodyClass::S;
+    let stony = q_star_d(&b, target, impactor);
+    let gravity = q_star_rd(b.m[target], b.m[impactor] / b.m[target]);
+    assert!(stony > gravity, "strength must add to the gravity term");
+
+    b.class[target] = BodyClass::Icy;
+    let icy = q_star_d(&b, target, impactor);
+    assert!(
+        stony > icy,
+        "stony target must be stronger than icy: {stony} vs {icy}"
+    );
+}
+
 /// `Q*_RD` must be positive, scale as `m^(2/3)` (the target's surface gravity
 /// times its radius), and be symmetric in the mass ratio: swapping impactor
 /// and target cannot change the energy needed to disperse half the mass.

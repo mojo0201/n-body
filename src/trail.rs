@@ -1,6 +1,7 @@
 //! Split out of `main.rs`.
 
 use super::*;
+use nbody_rust::present::RenderPositions;
 
 pub(super) struct TrailConfig {
     pub(super) max_age: f64,
@@ -114,6 +115,7 @@ impl TrailState {
         &self,
         b: &Bodies,
         override_pos: Option<(u64, [f64; 3])>,
+        positions: Option<&RenderPositions<'_>>,
     ) -> Vec<TrailSample> {
         if !self.cfg.enabled {
             return Vec::new();
@@ -143,12 +145,19 @@ impl TrailState {
                 .filter(|&p| p != i)
                 .map(|p| {
                     let o = crate::physics::orbit_info(b, i, p);
-                    (o.period, Some([b.x[p], b.y[p], b.z[p]]))
+                    let parent = match positions {
+                        Some(pos) => pos.get(p),
+                        None => [b.x[p], b.y[p], b.z[p]],
+                    };
+                    (o.period, Some(parent))
                 })
                 .unwrap_or((f64::INFINITY, None));
             let pos = match override_pos {
                 Some((id, pos)) if b.id[i] == id => pos,
-                _ => [b.x[i], b.y[i], b.z[i]],
+                _ => match positions {
+                    Some(pos) => pos.get(i),
+                    None => [b.x[i], b.y[i], b.z[i]],
+                },
             };
             out.push((b.id[i], b.time, pos, color, period, parent_pos));
         }

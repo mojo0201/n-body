@@ -34,6 +34,7 @@ src/sim_thread.rs      physics thread: owns the step loop, lock slices
 src/sim_frame.rs       per-frame readout published to the UI
 src/sim_actions.rs     UI actions → simulation changes
 src/sim_saves.rs       loading, saving, timeline replay
+src/present.rs         presentation-only interpolation between slow physics steps
 src/history.rs         timeline snapshots and replay state
 src/view.rs, trail.rs  camera; orbit and trail geometry
 src/theme.rs, ui/      egui: dock, stats, plots, inspector, saves, systems, ...
@@ -91,6 +92,10 @@ every later draw.
 - Adaptive block stepping: a body on rung r advances `DT / 2^r`, and the step is
   Yoshida 4th order with a per-step velocity limiter, so close encounters stay
   stable without global sub-stepping.
+- At slow playback the renderer interpolates body positions between the last two
+  completed physics steps. At `0.01×` a physics step is ~0.42 s of wall time, so
+  without this the scene would freeze and jump; the interpolation is
+  presentation-only and never changes the physics state.
 - 1PN and 2.5PN post-Newtonian terms: periapsis precession, and the
   gravitational-wave inspiral of very tight pairs.
 
@@ -231,6 +236,20 @@ every later draw.
   is not currently measured.
 - The octree, osculating elements, moon orbits, orbit lines and the timeline are
   all 3D; nothing is projected onto the ecliptic.
+
+**Collisions**
+- Planet-class bodies (`Planet` and `DwarfPlanet`) share one impact model:
+  slow head-on encounters merge, grazing fast ones hit-and-run, and
+  high-energy impacts fragment. Stars, brown dwarfs, and compact remnants
+  remain merge-only.
+- The live disruption threshold combines the gravity regime with a material
+  strength regime derived from `BodyClass`, bulk density, porosity, and radius;
+  `q_star_rd` remains the Earth-density gravity reference used by regression
+  tests. Small bodies get a proportionally lower resolved-fragment floor, so a
+  high-speed dwarf-planet collision can fragment instead of always merging.
+- Fragments conserve mass, momentum, and angular momentum. The fragment count
+  and the largest-remnant mass are still sub-grid estimates; there is no
+  collisional cascade or hydrocode.
 
 **Tides and spin**
 - Planets and moons have spin (day length lazily initialised: 10 h giants, 24 h
@@ -568,7 +587,7 @@ body count while building it, so its cap holds for whatever the preset contains
 
 ```
 cargo run --release --bin nbody-rust       # the app
-cargo test --lib                           # 868 headless physics tests
+cargo test --lib                           # 874 headless physics tests
 cargo clippy --all-targets -- -D warnings  # what CI enforces
 scripts/ci.sh                              # the whole gate
 scripts/ci-slow.sh                         # the 15 ignored tests, ~27 min

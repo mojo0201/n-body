@@ -18,7 +18,7 @@ Build and run:
 
 Test:
 
-- `cargo test --lib` — 868 headless physics tests; 15 are `#[ignore]`d.
+- `cargo test --lib` — 874 headless physics tests; 15 are `#[ignore]`d.
 - `scripts/ci-slow.sh` — the 15 ignored slow tests, run serially, ~27 min. Use before a release or when touching the spawner, early-evolution, or moon code.
 - `scripts/ci.sh` — the whole gate: clippy, rustfmt, unit tests, release headless, CLI contract, examples build, sweep.sh format. Run before pushing.
 
@@ -38,6 +38,7 @@ machine that built them.
 - `src/bin/` — `headless.rs` (harness) and `find_planets.rs` (intentional empty stub; leave it).
 - `src/physics/` — all simulation code; see `src/physics/AGENTS.md`.
 - `src/render.rs` + `src/render.wgsl` — instanced renderer, black-hole ray tracer, colours. They share a buffer-layout contract (instance structs, attribute offsets); change both together.
+- `src/present.rs` — render-only interpolation between slow physics steps.
 - `src/ui/*` — egui panels (dock, stats, plots, inspector, list, saves, systems, events, stability).
 - `assets/presets/*.json` — real systems, embedded with `include_str!`. `config/ui.json` — theme/fonts.
 - `user_presets/*.json` — optional user-authored systems, loaded at runtime and git-ignored.
@@ -49,6 +50,7 @@ Two threads share `Bodies` behind a mutex:
 
 - The render thread (winit) sets `render_wants` before taking the lock; the physics thread yields to it, so a busy simulation can never starve a frame.
 - The render thread must not block for long; `ui::draw` and renderer reads happen under that lock and stay read-only.
+- Slow playback is presentation-only: `present::PresentationClock` interpolates body positions between completed physics steps for the renderer. It never mutates `Bodies`, never changes collision timing, and is bypassed when paused, replaying, mid-step, or at high speed.
 - Lock order is always `bodies` -> `job` -> `history`. Never acquire them in a different order.
 - Any action that edits, deletes, saves, loads, or single-steps must call `shared.settle_step(&mut b)` first (it finishes a paused mid-step, whose indices/tree/momentum an edit would invalidate). World replacements (generate / load / preset) call `shared.world_replaced()` instead.
 

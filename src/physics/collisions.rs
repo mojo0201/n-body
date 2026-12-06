@@ -670,15 +670,76 @@ pub(super) fn interact_frac(rt: f64, rp: f64, bb: f64) -> f64 {
 /// the target. Scales with the target's surface gravity × radius
 /// (`∝ rc1²`) and with the impactor-to-target mass ratio `γ` via
 /// `(1 + γ)² / 4γ`.
+///
+/// This Earth-density form is kept as the pure reference used by the
+/// regression tests. The live collision path uses [`q_star_d`], which
+/// replaces the reference density and adds the strength regime.
 pub(super) fn q_star_rd(m_tot: f64, gamma: f64) -> f64 {
+    q_star_gravity(m_tot, EARTH_RHO_GCC, gamma)
+}
+
+/// Gravity-regime disruption energy for a target of mass `m_target` and bulk
+/// density `rho_gcc`.
+fn q_star_gravity(m_target: f64, rho_gcc: f64, gamma: f64) -> f64 {
+    if !(m_target > 0.0) || !(rho_gcc > 0.0) || !(gamma > 0.0) {
+        return 0.0;
+    }
     let pi = std::f64::consts::PI;
-    let rho1 = rho1_sim();
-    let rc1 = (3.0 * m_tot / (4.0 * pi * rho1)).cbrt();
-    let q11 = LS_C_STAR * 0.8 * pi * rho1 * G * rc1 * rc1;
+    let rho1 = rho1_sim() * (rho_gcc / EARTH_RHO_GCC).max(1e-6);
+    let rc1 = (3.0 * m_target / (4.0 * pi * rho1)).cbrt();
+    q_star_gravity_at(rho1, rc1, gamma)
+}
+
+/// Same gravity term at an explicit target radius. The live path uses the
+/// body's actual radius; the mass-derived form above is the pure reference.
+fn q_star_gravity_at(rho_sim: f64, r_target: f64, gamma: f64) -> f64 {
+    if !(rho_sim > 0.0) || !(r_target > 0.0) || !(gamma > 0.0) {
+        return 0.0;
+    }
+    let pi = std::f64::consts::PI;
+    let q11 = LS_C_STAR * 0.8 * pi * rho_sim * G * r_target * r_target;
     // Leinhardt & Stewart (2012): the mass-ratio factor has the exponent
     // 2/(3·μ̄) − 1, which is about 0.80 and not 1.
     let ratio_factor = (gamma + 1.0).powi(2) / (4.0 * gamma);
     q11 * ratio_factor.powf(2.0 / (3.0 * LS_MU_BAR) - 1.0)
+}
+
+/// Strength-regime disruption energy for target `i`, in simulation units.
+///
+/// The reference values are specific energies at a 1 km radius. Porosity
+/// weakens a body and the `r^-0.5` size term makes small bodies stronger per
+/// unit mass. Gas/ice giants are treated as strengthless.
+fn q_star_strength(b: &Bodies, i: usize) -> f64 {
+    let rho = b.bulk_density[i];
+    if !(rho > 0.0) || !b.r[i].is_finite() || b.r[i] <= 0.0 {
+        return 0.0;
+    }
+    if b.m[i] >= 10.0 && rho < 2.5 {
+        return 0.0;
+    }
+    let (q_ref, rho_solid) = match b.class[i] {
+        BodyClass::C => (Q_STRENGTH_CARBON_JKG, 1.8),
+        BodyClass::S => (Q_STRENGTH_STONY_JKG, 3.0),
+        BodyClass::M => (Q_STRENGTH_METAL_JKG, 7.5),
+        BodyClass::V => (Q_STRENGTH_BASALT_JKG, 3.0),
+        BodyClass::Icy => (Q_STRENGTH_ICE_JKG, 0.95),
+        BodyClass::Rocky => (Q_STRENGTH_ROCKY_JKG, 3.3),
+    };
+    let porosity = (1.0 - rho / rho_solid).clamp(0.0, 0.8);
+    let r_km = (b.r[i] * LEN_KM).max(1e-6);
+    let j_per_kg =
+        q_ref * r_km.powf(-Q_STRENGTH_SIZE_EXP) * (1.0 - STRENGTH_POROSITY_LOSS * porosity);
+    let v_unit = LEN_KM * 1000.0 / time_unit_s();
+    j_per_kg / (v_unit * v_unit)
+}
+
+/// Combined strength-plus-gravity disruption energy for the live collision
+/// path. The target is the more massive body `big`, `small` the impactor.
+pub(super) fn q_star_d(b: &Bodies, big: usize, small: usize) -> f64 {
+    let gamma = b.m[small] / b.m[big];
+    let rho = density_gcc(b, big);
+    let rho_sim = rho1_sim() * (rho / EARTH_RHO_GCC).max(1e-6);
+    q_star_gravity_at(rho_sim, b.r[big], gamma) + q_star_strength(b, big)
 }
 
 /// Draw `n` fragment masses from a power-law distribution with slope
@@ -1145,9 +1206,10 @@ pub(super) fn merge(b: &mut Bodies, i: usize, j: usize) -> usize {
 
 /// Resolve one detected pair. The branching order matters:
 ///
-/// 1. Non-planets always merge — stars, dwarfs, and compact remnants do
-///    not fragment or bounce in this model.
-/// 2. Rubble-pile pairs coalesce, bounce, or pass through depending on
+/// 1. Stars, brown dwarfs and compact remnants always merge; they do not
+///    fragment or bounce in this model.
+/// 2. Planet-class bodies (planets and dwarf planets) use the impact model:
+///    rubble-pile pairs coalesce, bounce, or pass through depending on
 ///    relative speed.
 /// 3. Fast, oblique impacts hit-and-run instead of merging.
 /// 4. Slow, near head-on impacts merge.
@@ -1175,8 +1237,16 @@ pub(super) fn inside_common_roche(b: &Bodies, i: usize, j: usize) -> bool {
     d < roche_limit(b, i, p).max(roche_limit(b, j, p))
 }
 
+/// Planet-class bodies that participate in the impact model. Dwarf planets
+/// are not star-like: a high-speed collision between two of them must be able
+/// to fragment or bounce instead of always merging.
+#[inline]
+pub(super) fn is_impact_body(kind: BodyKind) -> bool {
+    matches!(kind, BodyKind::Planet | BodyKind::DwarfPlanet)
+}
+
 pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn>) {
-    if b.kind[i] != BodyKind::Planet || b.kind[j] != BodyKind::Planet {
+    if !is_impact_body(b.kind[i]) || !is_impact_body(b.kind[j]) {
         merge(b, i, j);
         return;
     }
@@ -1290,8 +1360,8 @@ struct Disruption {
 ///
 /// `alpha` and `m_int` define the *interacting* part of the small body;
 /// `mu_a` is the reduced mass of that sub-collision. `x` is the impact
-/// energy in units of `Q*_RD`; `lr` is the surviving (largest-remnant) mass
-/// fraction after the impact.
+/// energy in units of the combined strength-plus-gravity `Q*_D`; `lr` is the
+/// surviving (largest-remnant) mass fraction after the impact.
 fn disruption_budget(
     b: &Bodies,
     big: usize,
@@ -1304,7 +1374,7 @@ fn disruption_budget(
     let alpha = interact_frac(b.contact_r(big), b.contact_r(small), bb).max(1e-3);
     let m_int = alpha * b.m[small];
     let mu_a = b.m[big] * m_int / (b.m[big] + m_int);
-    let x = 0.5 * mu_a * vrel * vrel / mtot / q_star_rd(mtot, b.m[small] / b.m[big]);
+    let x = 0.5 * mu_a * vrel * vrel / mtot / q_star_d(b, big, small);
     let lr = if x <= 1.8 {
         1.0 - 0.5 * x
     } else {
@@ -1318,17 +1388,23 @@ fn disruption_budget(
     };
     let cap = (DEBRIS_MAX_FRAC_HEADON + (DEBRIS_MAX_FRAC - DEBRIS_MAX_FRAC_HEADON) * bb) * mtot;
     let m_ejected = (m_erode + m_disk).min(cap);
+    // Resolve small bodies more finely than planets: a 1 km asteroid should
+    // not need to merge just because it is below the planet-scale fragment
+    // floor. The absolute floor still prevents zero/denormal bodies.
+    let min_frag = DEBRIS_MIN_MASS
+        .min(DEBRIS_MIN_MASS_REL * b.m[small].max(0.0))
+        .max(DEBRIS_MIN_MASS_FLOOR);
     let n_raw = FRAG_COUNT_BASE
         + FRAG_COUNT_SCALE * x.powf(FRAG_COUNT_EXP)
-        + FRAG_COUNT_DISK_GAIN * (m_disk / DEBRIS_MIN_MASS).ln_1p();
+        + FRAG_COUNT_DISK_GAIN * (m_disk / min_frag).ln_1p();
     // Clamp fragment count to: model, per-event maximum, what the ejected
     // mass can actually pay for, and remaining body-slot budget (+1 for
     // the survivor).
     let n_fragments = (n_raw.round() as usize)
         .min(FRAG_COUNT_MAX)
-        .min((m_ejected / DEBRIS_MIN_MASS) as usize)
+        .min((m_ejected / min_frag) as usize)
         .min(room(b, pending_spawns) + 1);
-    if m_ejected < DEBRIS_MIN_MASS || n_fragments < 2 {
+    if m_ejected < min_frag || n_fragments < 2 {
         return None;
     }
     Some(Disruption {

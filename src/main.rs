@@ -27,6 +27,7 @@ use std::time::{Duration, Instant};
 use nbody_rust::Preset;
 use nbody_rust::history::{self, History};
 use nbody_rust::physics::{self, Bodies, BodyKind, BodyOrigin};
+use nbody_rust::present::PresentationClock;
 use nbody_rust::render::{self, CometVertex, OrbitReq, OrbitVertex, Renderer};
 use nbody_rust::ui::{
     self, Actions, Edit, SpawnKind, TimelineAct, TimelineInfo, UiState, ViewInfo,
@@ -190,6 +191,8 @@ struct SimState {
     last_comets: usize,
     last_comet_verts: usize,
     trail: TrailState,
+    /// Presentation-only interpolation between slow physics steps.
+    presentation: PresentationClock,
     evolution_rate: f64,
     sn_kicks: bool,
     /// Stellar aging speed relative to real time.
@@ -298,6 +301,7 @@ impl SimState {
             last_comets: 0,
             last_comet_verts: 0,
             trail: TrailState::new(),
+            presentation: PresentationClock::new(),
             // Real time: one simulation time unit ages a star by exactly the
             // time it represents (`time_unit_s` seconds), so nothing visible
             // happens to a star during a session.

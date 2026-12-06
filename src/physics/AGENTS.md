@@ -39,6 +39,13 @@ and are never carried by `copy_from`.
 - Parallel force sums reproduce the serial result: split the j-loop at fixed `DIRECT_CHUNK` boundaries and fold partials in emission order — never `rayon::reduce`. The same rule applies to `potential_energy` and `account_gw_loss`.
 - `pn_pair` and `account_gw_loss` must stay in sync: the same pair set and the same `PN_COUPLING_MIN` distance cutoff. Update both together.
 
+## Collisions
+
+- `is_impact_body` covers `Planet | DwarfPlanet`; both route through the impact branches. Stars, brown dwarfs and compact remnants stay merge-only. Do not make dwarf planets merge implicitly again: that was the old behaviour and it hid every high-speed belt collision.
+- `q_star_d` is the live disruption energy: gravity from the target's actual radius and density plus a strength term derived from `BodyClass`, bulk density, porosity and radius. `q_star_rd` is the Earth-density gravity-only reference used by the regression tests; keep it in sync with `q_star_gravity`.
+- The resolved-fragment floor is `min(DEBRIS_MIN_MASS, DEBRIS_MIN_MASS_REL * m_small)`, with the hard `DEBRIS_MIN_MASS_FLOOR`. Fragment count is still capped by `FRAG_COUNT_MAX` and `room()`.
+- Collision tests must cover conservation, DwarfPlanet fragmentation, strength/material ordering, and the Moon regression. `scripts/ci-slow.sh` is the right place for the expensive spawn/moon cases; the fast suite covers the collision matrix.
+
 ## Integrator and force dispatch
 
 - `advance` (`integrator.rs`) dispatches: 4th-order Yoshida for small quiet systems (`YOSHIDA_MAX_N`, `YOSHIDA_WORK_MAX`) and rung-adaptive block leapfrog otherwise. `BlockJob` builds one Barnes-Hut tree per block and rebuilds it after a `compact`.
@@ -91,6 +98,6 @@ and are never carried by `copy_from`.
 
 ## Tests
 
-- One module per area under `src/physics/tests/` (868 tests; 15 `#[ignore]`d and slow).
+- One module per area under `src/physics/tests/` (874 tests; 15 `#[ignore]`d and slow).
 - The physical/accelerated switch is process-global: flip it in a test only through the `SimMode` guard (`src/physics/tests/shared.rs`), which serialises and restores it on drop.
 - Add regression tests next to the code they pin (forces, orbits, spawn, presets, save); the fuzz smoke test is the canonical place for broad no-panic checks.

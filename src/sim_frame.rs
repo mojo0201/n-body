@@ -65,6 +65,7 @@ impl SimState {
             }
             self.orbit_buf_valid = false;
             self.trail.clear();
+            self.presentation.reset();
         }
 
         let new_title = self.update_fps_title(&b, shared.failed.load(Ordering::Acquire));
@@ -95,8 +96,25 @@ impl SimState {
         if actions.changes_bodies() {
             shared.settle_step(&mut b);
         }
+        let changes_bodies = actions.changes_bodies();
         self.apply_actions(actions, ui_state, vp, &mut b, shared);
-        let trail_snapshot = self.trail.snapshot(&b, self.follow_smooth);
+        if changes_bodies {
+            self.presentation.reset();
+        }
+        // Presentation-only: at 0.01x a physics step takes ~0.42 s, so draw
+        // between the last two completed states instead of showing a freeze
+        // followed by a jump.
+        self.presentation.update(
+            &b,
+            self.speed * SPEED_SCALE,
+            self.paused,
+            replaying.is_some(),
+            shared.mid_step.load(Ordering::Acquire),
+        );
+        let positions = self.presentation.view(&b);
+        let trail_snapshot = self
+            .trail
+            .snapshot(&b, self.follow_smooth, positions.as_ref());
 
         self.pause_on_new_events(&b, replaying.is_some());
 
@@ -106,7 +124,7 @@ impl SimState {
             .store((self.speed * SPEED_SCALE).to_bits(), Ordering::Relaxed);
 
         let orbit_out = self.orbit_lines_for_frame(&b, shared, replaying, vp);
-        let comet_tail_verts = self.build_render_instances(&b, gfx, vp);
+        let comet_tail_verts = self.build_render_instances(&b, gfx, vp, positions.as_ref());
         let flashes_active = !b.flashes.is_empty();
         let n_bodies = b.len();
         if timing_log {
@@ -135,6 +153,7 @@ impl SimState {
         b: &Bodies,
         gfx: &mut GfxState,
         vp: [f32; 2],
+        positions: Option<&nbody_rust::present::RenderPositions<'_>>,
     ) -> Vec<CometVertex> {
         let t_inst0 = Instant::now();
         let override_body = self
@@ -142,10 +161,10 @@ impl SimState {
             .and_then(|(id, pos)| b.index_of_id(id).map(|idx| (idx, pos)));
         let scene_view = self.view();
         gfx.renderer
-            .build_instances(b, &scene_view, vp, override_body);
+            .build_instances(b, &scene_view, vp, override_body, positions);
         self.t_inst_accum += t_inst0.elapsed().as_secs_f64() * 1e6;
         let t_comet0 = Instant::now();
-        let verts = nbody_rust::render::build_comet_tails(b, &scene_view);
+        let verts = nbody_rust::render::build_comet_tails_with_positions(b, &scene_view, positions);
         self.t_comet_accum += t_comet0.elapsed().as_secs_f64() * 1e6;
         verts
     }

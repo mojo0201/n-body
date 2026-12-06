@@ -69,6 +69,7 @@ impl SimState {
             self.follow = false;
             shared.world_replaced();
             self.trail.clear();
+            self.presentation.reset();
         }
 
         if let Some(slug) = act.load_scenario.take()
@@ -104,6 +105,7 @@ impl SimState {
             self.orbit_buf_valid = false;
             shared.world_replaced();
             self.trail.clear();
+            self.presentation.reset();
         }
 
         if let Some(p) = act.preset.take() {

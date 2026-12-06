@@ -798,6 +798,31 @@ pub const LS_C_STAR: f64 = 1.9;
 /// Check the value against the paper for the regime that you model.
 pub const LS_MU_BAR: f64 = 0.37;
 
+/// Strength-regime reference specific disruption energy at a 1 km target
+/// radius, in J/kg. Values are order-of-magnitude material estimates; the
+/// gravity term dominates once the target is large enough.
+pub const Q_STRENGTH_CARBON_JKG: f64 = 2.0e4;
+pub const Q_STRENGTH_STONY_JKG: f64 = 1.0e5;
+pub const Q_STRENGTH_METAL_JKG: f64 = 5.0e5;
+pub const Q_STRENGTH_BASALT_JKG: f64 = 1.5e5;
+pub const Q_STRENGTH_ICE_JKG: f64 = 2.0e4;
+pub const Q_STRENGTH_ROCKY_JKG: f64 = 1.0e5;
+
+/// Strength falls as `r^-0.5` from the 1 km reference: small bodies are
+/// stronger per unit mass, while the gravity regime takes over for planets.
+pub const Q_STRENGTH_SIZE_EXP: f64 = 0.5;
+
+/// Fraction of the strength removed at full porosity.
+pub const STRENGTH_POROSITY_LOSS: f64 = 0.7;
+
+/// Smallest resolved fragment mass floor, relative to the smaller collider.
+/// The absolute cap is still `DEBRIS_MIN_MASS`; this lets small belt bodies
+/// fragment without pretending a 1 km asteroid can only merge.
+pub const DEBRIS_MIN_MASS_REL: f64 = 0.05;
+
+/// Hard numerical floor for a resolved fragment, in Earth masses.
+pub const DEBRIS_MIN_MASS_FLOOR: f64 = 1e-12;
+
 /// Power-law slope of the fragment mass distribution: dN/dm ∝ m^-slope.
 pub const FRAG_SLOPE: f64 = 2.85;
 
