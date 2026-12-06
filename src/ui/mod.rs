@@ -2319,6 +2319,16 @@ fn section_advanced(ui: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, act: &
         {
             ph::set_gas_disk(disk);
         }
+        let mut ddrag = ph::disk_drag_enabled();
+        if ui
+            .checkbox(&mut ddrag, "disk drag")
+            .on_hover_text(
+                "debris bound to a planet is dragged toward the circular orbit about it, as the solids are in a gas-rich protolunar disk. The eccentricity and tilt an impact leaves behind damp within a few orbits, which is what lets such a disk accrete into a moon instead of grinding itself up.",
+            )
+            .changed()
+        {
+            ph::set_disk_drag(ddrag);
+        }
         let mut early = ph::early_evolution();
         if ui
             .checkbox(&mut early, "early evolution on generate")

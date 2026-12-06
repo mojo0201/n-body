@@ -56,6 +56,7 @@ fn main() {
         aging_mult: 1.0,
         physical_mode: None,
         gas_disk: None,
+        disk_drag: None,
         early_evolution: None,
         inclination_scale: None,
     };

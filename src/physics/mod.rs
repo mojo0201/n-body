@@ -14,6 +14,7 @@ pub mod barnes_hut;
 pub mod climate;
 pub mod collisions;
 pub mod debris;
+pub mod disk_drag;
 pub mod dust;
 pub mod early;
 pub mod edit;
@@ -55,6 +56,7 @@ pub fn c_sim() -> f64 {
     *C.get_or_init(|| 299_792_458.0 * time_unit_s() / (LEN_KM * 1000.0))
 }
 pub use climate::*;
+pub use disk_drag::*;
 pub use early::*;
 pub use edit::*;
 pub use energy::*;

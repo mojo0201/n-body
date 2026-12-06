@@ -626,6 +626,7 @@ pub fn advance_run(
         tidal_dissipation(b, dt);
         yarkovsky(b, dt);
         gas_disk_migration(b, dt);
+        disk_drag(b, dt);
         evolve_stars(b, dt);
         job.dust = dust::evolve_begin(b, dt);
     }

@@ -231,6 +231,10 @@ pub struct AppSave {
     pub physical_mode: Option<bool>,
     #[serde(default)]
     pub gas_disk: Option<bool>,
+    /// Gas drag on circumplanetary (protolunar) disks; version 9+ added it as
+    /// an optional key, so older saves keep the current setting.
+    #[serde(default)]
+    pub disk_drag: Option<bool>,
     #[serde(default)]
     pub early_evolution: Option<bool>,
     #[serde(default)]
@@ -337,6 +341,7 @@ pub fn capture_save(b: &Bodies, app: AppSave) -> Result<SaveFile, String> {
     let mut app = app;
     app.physical_mode = Some(physical_mode());
     app.gas_disk = Some(gas_disk());
+    app.disk_drag = Some(disk_drag_enabled());
     app.early_evolution = Some(early_evolution());
     app.inclination_scale = Some(inclination_scale());
     let (bodies, remap) = capture_bodies(b)?;
@@ -582,6 +587,9 @@ pub fn apply_saved_switches(a: &AppSave) {
     }
     if let Some(v) = a.gas_disk {
         set_gas_disk(v);
+    }
+    if let Some(v) = a.disk_drag {
+        set_disk_drag(v);
     }
     if let Some(v) = a.early_evolution {
         set_early_evolution(v);
@@ -964,6 +972,7 @@ mod tests {
             aging_mult: 1.0,
             physical_mode: None,
             gas_disk: None,
+            disk_drag: None,
             early_evolution: None,
             inclination_scale: None,
         }
@@ -980,15 +989,17 @@ mod tests {
         // apply/no-op contract is pinned separately below.
         assert!(file.app.physical_mode.is_some());
         assert!(file.app.gas_disk.is_some());
+        assert!(file.app.disk_drag.is_some());
         assert!(file.app.early_evolution.is_some());
         assert!(file.app.inclination_scale.is_some());
 
-        // An old save has none of the four keys.
+        // An old save has none of the five keys.
         let mut v: serde_json::Value = serde_json::to_value(&file).unwrap();
         let app = v["app"].as_object_mut().unwrap();
         for k in [
             "physical_mode",
             "gas_disk",
+            "disk_drag",
             "early_evolution",
             "inclination_scale",
             "scenario",

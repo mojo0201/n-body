@@ -67,6 +67,7 @@ mod climate;
 mod collisions;
 mod conservation;
 mod debris;
+mod disk_drag;
 mod dust;
 mod evolution;
 mod forces;

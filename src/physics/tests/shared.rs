@@ -379,6 +379,37 @@ impl Drop for SimMode {
     }
 }
 
+/// Serialises the tests that flip the process-global disk-drag switch.
+///
+/// Deliberately *not* the `SimMode` lock: a drag test also holds `physical()`,
+/// and taking the same lock twice in one thread would deadlock.
+static DISK_DRAG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Holds the process-global disk-drag switch at a chosen value for the guard's
+/// lifetime and restores the previous one on drop, including on panic.
+pub(super) struct DiskDragMode {
+    _lock: std::sync::MutexGuard<'static, ()>,
+    previous: bool,
+}
+
+impl DiskDragMode {
+    pub(super) fn set(on: bool) -> Self {
+        let lock = DISK_DRAG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let previous = disk_drag_enabled();
+        set_disk_drag(on);
+        DiskDragMode {
+            _lock: lock,
+            previous,
+        }
+    }
+}
+
+impl Drop for DiskDragMode {
+    fn drop(&mut self) {
+        set_disk_drag(self.previous);
+    }
+}
+
 /// Accelerated (demo) mode: tides ×`TIDAL_BOOST`, PR drag ×`PR_DRAG_BOOST`,
 /// belt grinding on. Use it for any test that has to observe dissipation
 /// within a few thousand steps, which is why those tests exist at all.
