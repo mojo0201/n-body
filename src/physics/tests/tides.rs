@@ -451,6 +451,57 @@ fn total_angular_momentum_conserved() {
     assert!(rel < 1e-10, "L must be conserved to fp precision: {rel}");
 }
 
+/// An inclined orbit must exchange angular momentum along the orbit normal,
+/// not +z. The vector total (orbit plus all spin components) stays conserved,
+/// and the host's spin acquires x/y components.
+#[test]
+fn inclined_tide_conserves_vector_angular_momentum() {
+    let _mode = accelerated();
+    let mut b = Bodies::with_capacity(2);
+    let star = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    b.r[star] = R_SUN_GM;
+    let a = 0.02 * au_in_gm();
+    let inc = 40f64.to_radians();
+    let v = (G * (b.m[star] + JUPITER_MASS) / a).sqrt();
+    let planet = b.push(a, 0.0, 0.0, v * inc.cos(), JUPITER_MASS, BodyKind::Planet);
+    b.vz[planet] = v * inc.sin();
+    b.parent_cache = vec![None, Some(star)];
+    b.parent_cache_valid = true;
+
+    // r = (a, 0, 0), v = (0, v cos i, v sin i).
+    let h_hat = [0.0, -inc.sin(), inc.cos()];
+    let spin_p = corotation_spin(&b, star, planet, a);
+    b.set_spin_vec(
+        planet,
+        [spin_p * h_hat[0], spin_p * h_hat[1], spin_p * h_hat[2]],
+    );
+    b.pole[planet] = Some(h_hat);
+
+    let l0 = total_angular_momentum_vec(&b);
+    for _ in 0..20_000 {
+        tidal_dissipation(&mut b, DT);
+    }
+    let l1 = total_angular_momentum_vec(&b);
+    let diff = ((l1[0] - l0[0]).powi(2) + (l1[1] - l0[1]).powi(2) + (l1[2] - l0[2]).powi(2)).sqrt();
+    let scale = (l0[0] * l0[0] + l0[1] * l0[1] + l0[2] * l0[2])
+        .sqrt()
+        .max(1.0);
+    assert!(
+        diff / scale < 1e-9,
+        "vector L drifted by {:.3e} (relative {:.3e})",
+        diff,
+        diff / scale
+    );
+    assert!(
+        b.spin_mag(star) > 0.0,
+        "the host tide must spin the star up"
+    );
+    assert!(
+        b.spin_x[star].abs() + b.spin_y[star].abs() > 0.0,
+        "a tilted orbit must torque the host off the z axis"
+    );
+}
+
 #[test]
 fn one_step_matches_hut_rate() {
     let _mode = accelerated();
@@ -842,12 +893,52 @@ fn lock_despun_planets_locks_close_orbits_only() {
 
     let want = corotation_spin(&b, star, hot, 0.02 * au_in_gm());
     assert!(
-        want > 0.0 && (b.spin[hot] / want - 1.0).abs() < 1e-9,
+        want > 0.0 && (b.spin_mag(hot) / want - 1.0).abs() < 1e-9,
         "hot Jupiter must spawn at corotation, got {} vs {want}",
-        b.spin[hot]
+        b.spin_mag(hot)
     );
-    assert_eq!(b.spin[earth], 0.0, "Earth keeps its 24 h day");
-    assert_eq!(b.spin[jupiter], 0.0, "Jupiter keeps its 10 h day");
+    assert_eq!(b.spin_mag(earth), 0.0, "Earth keeps its 24 h day");
+    assert_eq!(b.spin_mag(jupiter), 0.0, "Jupiter keeps its 10 h day");
+}
+
+/// Tidal locking must align both the spin vector and the stored pole with the
+/// orbit normal, not merely set the z component.
+#[test]
+fn lock_despun_aligns_the_spin_axis_with_the_orbit() {
+    let mut b = Bodies::with_capacity(2);
+    let star = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    b.r[star] = R_SUN_GM;
+    b.age_gyr[star] = 4.6;
+    let a = 0.02 * au_in_gm();
+    let inc = 35f64.to_radians();
+    let v = (G * (b.m[star] + JUPITER_MASS) / a).sqrt();
+    let planet = b.push(a, 0.0, 0.0, v * inc.cos(), JUPITER_MASS, BodyKind::Planet);
+    b.vz[planet] = v * inc.sin();
+    b.pole[planet] = Some([0.0, 0.0, 1.0]);
+    b.refresh_parent_cache();
+
+    lock_despun_planets(&mut b);
+
+    let h_hat = [0.0, -inc.sin(), inc.cos()];
+    let want = corotation_spin(&b, star, planet, a);
+    let spin = b.spin_vec(planet);
+    for k in 0..3 {
+        assert!(
+            (spin[k] - want * h_hat[k]).abs() < 1e-12,
+            "spin[{k}] = {} (want {})",
+            spin[k],
+            want * h_hat[k]
+        );
+    }
+    let pole = b.pole[planet].expect("pole");
+    for k in 0..3 {
+        assert!(
+            (pole[k] - h_hat[k]).abs() < 1e-12,
+            "pole[{k}] = {} (want {})",
+            pole[k],
+            h_hat[k]
+        );
+    }
 }
 
 /// A spin that the spawner set deliberately (`spin != 0`, the "already

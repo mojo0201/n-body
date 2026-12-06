@@ -12,10 +12,10 @@
 //! with S the stellar flux at the body, giving ~10⁻⁴ AU/Myr for a 1 km
 //! asteroid at 2.5 AU. `f` falls off for large bodies (their thermal skin is
 //! thin compared with their size) and for rocks too small to hold a thermal
-//! gradient is not modelled. The spin sense is not tracked per body; it is a
-//! deterministic ± drawn from the body id, so there is no RNG use.
-//! The physical rate is far too slow to see, so `yarkovsky_boost` scales it
-//! up (1 in physical mode).
+//! gradient is not modelled. A body with a spin vector uses the sign of
+//! `spin · h_hat`; a small body with no spin falls back to a deterministic ±
+//! drawn from the body id, so there is no RNG use. The physical rate is far
+//! too slow to see, so `yarkovsky_boost` scales it up (1 in physical mode).
 
 use super::*;
 
@@ -124,8 +124,27 @@ pub(super) fn yarkovsky(b: &mut Bodies, dt: f64) {
         let f = 0.1 / (1.0 + (r_km / 40.0) * (r_km / 40.0));
         let force = f * std::f64::consts::PI * r_m * r_m * s_flux / C_SI;
         let a_si = force / (b.m[j] * MASS_KG);
-        // SI → simulation units, with the sign of the (hidden) spin.
-        let a_sim = spin_sign(b.id[j]) * a_si * boost * tu * tu / len_m;
+        // A real spin vector wins; the id fallback keeps every existing
+        // spin-less belt body bit-identical.
+        let sign = if b.spin_mag(j) > 0.0 {
+            let h = [
+                dy * dvz - dz * dvy,
+                dz * dvx - dx * dvz,
+                dx * dvy - dy * dvx,
+            ];
+            let hm = h[0].hypot(h[1]).hypot(h[2]);
+            if hm > 0.0 {
+                let s = b.spin_vec(j);
+                let dot = s[0] * h[0] + s[1] * h[1] + s[2] * h[2];
+                if dot >= 0.0 { 1.0 } else { -1.0 }
+            } else {
+                spin_sign(b.id[j])
+            }
+        } else {
+            spin_sign(b.id[j])
+        };
+        // SI → simulation units, with the sign of the spin.
+        let a_sim = sign * a_si * boost * tu * tu / len_m;
         let dv = a_sim * dt;
         let ke0 = 0.5 * b.m[j] * (b.vx[j] * b.vx[j] + b.vy[j] * b.vy[j] + b.vz[j] * b.vz[j]);
         // Diurnal Yarkovsky: along the orbital velocity.

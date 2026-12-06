@@ -3951,13 +3951,14 @@ fn spawn_locks_hot_planets_and_leaves_distant_ones_free() {
                 let want = corotation_spin(&b, host, i, o.semi_major);
                 if locked_by_rule {
                     assert!(
-                        want > 0.0 && (b.spin[i] / want - 1.0).abs() < 1e-9,
+                        want > 0.0 && (b.spin_mag(i) / want - 1.0).abs() < 1e-9,
                         "seed {seed}: planet at {a_au:.3} AU must spawn locked (spin {} vs {want})",
-                        b.spin[i]
+                        b.spin_mag(i)
                     );
                 } else {
                     assert_eq!(
-                        b.spin[i], 0.0,
+                        b.spin_mag(i),
+                        0.0,
                         "seed {seed}: a system younger than its despinning time keeps the birth day"
                     );
                 }

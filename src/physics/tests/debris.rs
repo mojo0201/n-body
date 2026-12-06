@@ -430,6 +430,42 @@ fn disrupt_conserves_angular_momentum() {
 }
 
 #[test]
+fn disrupt_conserves_vector_angular_momentum() {
+    // Out-of-plane motion and a tilted spin: the fragment cloud must carry
+    // the full vector deficit, not just the z component.
+    let mut b = Bodies::with_capacity(32);
+    b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let j = b.push(1.0, 0.0, 0.3, 0.9, 318.0, BodyKind::Planet);
+    b.z[j] = 0.4;
+    b.vz[j] = 0.2;
+    b.set_spin_vec(j, [0.1, -0.2, 0.3]);
+    b.imm[j] = 0.0;
+    let l0 = {
+        let o = l_orb_vec(&b, j);
+        let s = b.spin_vec(j);
+        [o[0] + s[0], o[1] + s[1], o[2] + s[2]]
+    };
+    assert!(disrupt(&mut b, j, 0));
+    b.compact();
+    let mut l1 = [0.0f64; 3];
+    for k in 0..b.len() {
+        let o = l_orb_vec(&b, k);
+        let s = b.spin_vec(k);
+        l1[0] += o[0] + s[0];
+        l1[1] += o[1] + s[1];
+        l1[2] += o[2] + s[2];
+    }
+    for k in 0..3 {
+        assert!(
+            (l1[k] - l0[k]).abs() < 1e-10 * (1.0 + l0[k].abs()),
+            "L[{k}] {} -> {}",
+            l0[k],
+            l1[k]
+        );
+    }
+}
+
+#[test]
 fn disrupt_fragments_inherit_class() {
     // Every fragment inherits the parent body's composition class, so
     // an icy planet leaves an icy debris string.

@@ -525,6 +525,37 @@ fn af_silent_merge_does_not_log_or_flash() {
     assert!((total_angular_momentum(&b) - l0).abs() < 1e-9);
 }
 
+/// A merge with out-of-plane motion and tilted spins must conserve the full
+/// angular-momentum vector, not only its z component.
+#[test]
+fn merge_conserves_vector_angular_momentum() {
+    let mut b = Bodies::with_capacity(2);
+    let i = b.push(1.0, 2.0, 0.3, -0.2, 1.0, BodyKind::Planet);
+    b.z[i] = 0.4;
+    b.vz[i] = 0.7;
+    b.set_spin_vec(i, [0.2, -0.1, 0.5]);
+    let j = b.push(2.0, 1.0, -0.1, 0.4, 2.0, BodyKind::Planet);
+    b.z[j] = -0.3;
+    b.vz[j] = -0.5;
+    b.set_spin_vec(j, [-0.2, 0.3, -0.4]);
+
+    let l0 = pair_l_vec(&b, i, j);
+    let keep = merge(&mut b, i, j);
+    let l1 = {
+        let a = l_orb_vec(&b, keep);
+        let s = b.spin_vec(keep);
+        [a[0] + s[0], a[1] + s[1], a[2] + s[2]]
+    };
+    for k in 0..3 {
+        assert!(
+            (l1[k] - l0[k]).abs() < 1e-12 * (1.0 + l0[k].abs()),
+            "L[{k}] {} -> {}",
+            l0[k],
+            l1[k]
+        );
+    }
+}
+
 /// The `[BD_M_MAX, STAR_M_MIN)` mass gap must be reached *without* mass
 /// creation: two brown dwarfs whose sum lands in the gap must stay a
 /// brown dwarf (below `STAR_M_MIN`) with total mass preserved. Guards

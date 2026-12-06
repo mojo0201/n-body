@@ -2621,6 +2621,38 @@ fn yarkovsky_drifts_a_small_belt_body_along_its_velocity() {
     );
 }
 
+/// A body with an explicit spin vector uses its alignment with the orbital
+/// angular momentum; opposite spins must drift in opposite directions.
+#[test]
+fn yarkovsky_spin_vector_sets_the_drift_direction() {
+    let _mode = accelerated();
+    let run = |spin_z: f64| {
+        let au = au_in_gm();
+        let mut b = Bodies::with_capacity(2);
+        b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+        let a = 2.5 * au;
+        let v = (G * M_SUN_ME / a).sqrt();
+        let rock = b.push(a, 0.0, 0.0, v, 1e-10, BodyKind::DwarfPlanet);
+        b.r[rock] = 1e-6;
+        b.origin[rock] = BodyOrigin::AsteroidBelt;
+        b.set_spin_vec(rock, [0.0, 0.0, spin_z]);
+        b.refresh_parent_cache();
+        let v0 = b.vy[rock];
+        yarkovsky(&mut b, DT);
+        b.vy[rock] - v0
+    };
+    let prograde = run(1.0);
+    let retrograde = run(-1.0);
+    assert!(
+        prograde > 0.0,
+        "prograde spin must drift outward: {prograde}"
+    );
+    assert!(
+        retrograde < 0.0,
+        "retrograde spin must drift inward: {retrograde}"
+    );
+}
+
 /// Bodies above the 100 km cut-off, and bodies whose origin is not a small
 /// body, are left untouched by the Yarkovsky pass.
 #[test]

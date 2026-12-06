@@ -390,7 +390,13 @@ pub(super) fn disrupt(b: &mut Bodies, i: usize, p: usize) -> bool {
     }
 
     mark_energy(b);
-    let l_before = l_orb(b, i) + b.spin[i];
+    let l_orb_i = l_orb_vec(b, i);
+    let spin_i = b.spin_vec(i);
+    let l_before = [
+        l_orb_i[0] + spin_i[0],
+        l_orb_i[1] + spin_i[1],
+        l_orb_i[2] + spin_i[2],
+    ];
     let text = format!("{} torn apart by {}", tag(b, i), tag(b, p));
 
     // A planet-class primary also keeps part of the debris as a ring (below).
@@ -420,11 +426,25 @@ pub(super) fn disrupt(b: &mut Bodies, i: usize, p: usize) -> bool {
     } else {
         None
     };
-    let l_ring: f64 = ring.as_ref().map_or(0.0, |r| {
-        r.iter().map(|s| s.m * (s.x * s.vy - s.y * s.vx)).sum()
-    });
+    let mut l_ring = [0.0f64; 3];
+    if let Some(r) = &ring {
+        for s in r {
+            l_ring[0] += s.m * (s.y * s.vz - s.z * s.vy);
+            l_ring[1] += s.m * (s.z * s.vx - s.x * s.vz);
+            l_ring[2] += s.m * (s.x * s.vy - s.y * s.vx);
+        }
+    }
     b.dead[i] = true;
-    spawn_fragments(b, pieces, bvel, l_before - l_ring);
+    spawn_fragments(
+        b,
+        pieces,
+        bvel,
+        [
+            l_before[0] - l_ring[0],
+            l_before[1] - l_ring[1],
+            l_before[2] - l_ring[2],
+        ],
+    );
     if let Some(ring) = ring {
         add_ring_particles(b, p, ring, bvel);
         let t = format!("ring formed around {}", tag(b, p));
@@ -645,7 +665,7 @@ fn keep_outside_primary(
 /// Add the fragments, correcting each velocity so the cloud's centre of mass
 /// moves with the original body (`bvel`). The orbital angular momentum the
 /// fragments lost goes into their spin.
-fn spawn_fragments(b: &mut Bodies, pieces: Vec<Spawn>, bvel: (f64, f64, f64), l_before: f64) {
+fn spawn_fragments(b: &mut Bodies, pieces: Vec<Spawn>, bvel: (f64, f64, f64), l_before: [f64; 3]) {
     // Momentum kick of the cloud relative to the original body.
     let (mut pvx, mut pvy, mut pvz, mut mt) = (0.0, 0.0, 0.0, 0.0);
     for s in &pieces {
@@ -656,7 +676,7 @@ fn spawn_fragments(b: &mut Bodies, pieces: Vec<Spawn>, bvel: (f64, f64, f64), l_
     }
     let t_imm = b.time + IMMUNITY_TIME;
     let first = b.len();
-    let mut l_after = 0.0;
+    let mut l_after = [0.0f64; 3];
     for s in pieces {
         let (vx, vy, vz) = (s.vx - pvx / mt, s.vy - pvy / mt, s.vz - pvz / mt);
         let k = b.push(s.x, s.y, vx, vy, s.m, s.kind);
@@ -666,11 +686,18 @@ fn spawn_fragments(b: &mut Bodies, pieces: Vec<Spawn>, bvel: (f64, f64, f64), l_
         b.imm[k] = t_imm;
         b.origin[k] = BodyOrigin::TidalDebris;
         b.class[k] = s.class;
-        l_after += s.m * (s.x * vy - s.y * vx);
+        l_after[0] += s.m * (s.y * vz - s.z * vy);
+        l_after[1] += s.m * (s.z * vx - s.x * vz);
+        l_after[2] += s.m * (s.x * vy - s.y * vx);
     }
-    let dl = l_before - l_after;
+    let dl = [
+        l_before[0] - l_after[0],
+        l_before[1] - l_after[1],
+        l_before[2] - l_after[2],
+    ];
     for k in first..b.len() {
-        b.spin[k] = dl * b.m[k] / mt;
+        let f = b.m[k] / mt;
+        b.set_spin_vec(k, [dl[0] * f, dl[1] * f, dl[2] * f]);
     }
 }
 

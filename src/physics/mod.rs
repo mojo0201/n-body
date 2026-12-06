@@ -1934,6 +1934,14 @@ impl Bodies {
         self.spin[i] = v[2];
     }
 
+    /// Add a vector to a body's spin angular momentum.
+    #[inline]
+    pub fn add_spin_vec(&mut self, i: usize, d: [f64; 3]) {
+        self.spin_x[i] += d[0];
+        self.spin_y[i] += d[1];
+        self.spin[i] += d[2];
+    }
+
     /// Magnitude of the spin angular momentum.
     #[inline]
     pub fn spin_mag(&self, i: usize) -> f64 {

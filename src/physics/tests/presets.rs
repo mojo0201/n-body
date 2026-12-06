@@ -2675,9 +2675,9 @@ fn preset_hot_jupiter_spawns_locked() {
     let want = corotation_spin(&b, host, planet, a);
     assert!(want > 0.0, "corotation spin must be positive");
     assert!(
-        (b.spin[planet] / want - 1.0).abs() < 1e-6,
+        (b.spin_mag(planet) / want - 1.0).abs() < 1e-6,
         "51 Peg b must spawn locked: spin {} vs corotation {want}",
-        b.spin[planet]
+        b.spin_mag(planet)
     );
 }
 

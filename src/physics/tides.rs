@@ -141,6 +141,46 @@ fn initial_planet_spin(m: f64, r: f64, hours: f64) -> f64 {
     spin_for_period(BodyKind::Planet, m, r, hours * 3600.0)
 }
 
+/// Unit vector, or `None` for a zero/non-finite one.
+fn unit_vec(v: [f64; 3]) -> Option<[f64; 3]> {
+    let len = v[0].hypot(v[1]).hypot(v[2]);
+    if len.is_finite() && len > 0.0 {
+        Some([v[0] / len, v[1] / len, v[2] / len])
+    } else {
+        None
+    }
+}
+
+/// A planet's birth spin vector: its stored pole when it has one, otherwise
+/// the reference +z axis. The scalar `initial_planet_spin` remains the
+/// magnitude, so a tilted planet now starts rotating about its true axis
+/// instead of about +z.
+fn initial_planet_spin_vec(b: &Bodies, i: usize, hours: f64) -> [f64; 3] {
+    let mag = initial_planet_spin(b.m[i], b.r[i], hours);
+    let axis = b.pole[i].and_then(unit_vec).unwrap_or([0.0, 0.0, 1.0]);
+    [mag * axis[0], mag * axis[1], mag * axis[2]]
+}
+
+/// Unit orbital angular-momentum direction of `child` about `host`.
+fn orbit_normal(b: &Bodies, host: usize, child: usize) -> [f64; 3] {
+    let r = [
+        b.x[child] - b.x[host],
+        b.y[child] - b.y[host],
+        b.z[child] - b.z[host],
+    ];
+    let v = [
+        b.vx[child] - b.vx[host],
+        b.vy[child] - b.vy[host],
+        b.vz[child] - b.vz[host],
+    ];
+    unit_vec([
+        r[1] * v[2] - r[2] * v[1],
+        r[2] * v[0] - r[0] * v[2],
+        r[0] * v[1] - r[1] * v[0],
+    ])
+    .unwrap_or([0.0, 0.0, 1.0])
+}
+
 /// Tidal dissipation in watts of body `j` raised by its parent `host`
 /// (Peale 1979, synchronous rotation): Ė = (21/2)(k₂/Q) G M_h² R⁵ n e² / a⁶.
 /// Uses the *physical* `k₂/Q` (no boost) and SI units, independent of the
@@ -201,8 +241,9 @@ pub fn despin_time_gyr(b: &Bodies, host: usize, child: usize, a_gm: f64) -> f64 
     if a_gm <= 0.0 || !a_gm.is_finite() || b.r[child] <= 0.0 {
         return f64::INFINITY;
     }
-    let l_spin = if b.spin[child] > 0.0 {
-        b.spin[child]
+    let spin = b.spin_mag(child);
+    let l_spin = if spin > 0.0 {
+        spin
     } else {
         default_spin(b, child)
     };
@@ -257,7 +298,7 @@ fn system_age_gyr(b: &Bodies, mut i: usize) -> f64 {
 pub fn lock_despun_planets(b: &mut Bodies) {
     let n = b.len();
     for j in 0..n {
-        if b.spin[j] != 0.0 || b.dead[j] {
+        if b.spin_mag(j) != 0.0 || b.dead[j] {
             continue;
         }
         if !matches!(b.kind[j], BodyKind::Planet | BodyKind::DwarfPlanet) {
@@ -290,7 +331,12 @@ pub fn lock_despun_planets(b: &mut Bodies) {
             continue;
         }
         if despin_time_gyr(b, host, j, o.semi_major) * LOCK_E_FOLDS < age {
-            b.spin[j] = corotation_spin(b, host, j, o.semi_major);
+            let n_hat = orbit_normal(b, host, j);
+            let mag = corotation_spin(b, host, j, o.semi_major);
+            b.set_spin_vec(j, [mag * n_hat[0], mag * n_hat[1], mag * n_hat[2]]);
+            if b.pole[j].is_some() {
+                b.pole[j] = Some(n_hat);
+            }
         }
     }
 }
@@ -305,14 +351,14 @@ pub(super) fn tidal_dissipation(b: &mut Bodies, dt: f64) {
     }
     // Give every planet a day the first time we see it.
     for j in 0..n {
-        if b.spin[j] == 0.0
+        if b.spin_mag(j) == 0.0
             && !b.dead[j]
             && matches!(b.kind[j], BodyKind::Planet | BodyKind::DwarfPlanet)
             && b.m[j] >= SPIN_M_MIN
             && b.r[j] > 0.0
         {
             let hours = if b.m[j] >= GIANT_M_MIN { 10.0 } else { 24.0 };
-            b.spin[j] = initial_planet_spin(b.m[j], b.r[j], hours);
+            b.set_spin_vec(j, initial_planet_spin_vec(b, j, hours));
         }
     }
 
@@ -389,83 +435,123 @@ fn tide_pair(b: &mut Bodies, dt: f64, j: usize, host: usize, raised: usize) {
     };
     let r_raised = if raised == host { r_host } else { b.r[j] };
 
-    // Spin angular velocity of the raised body: Ω = L_spin / I.
+    // Spin angular velocity of the raised body about its own spin vector.
     let inertia = inertia_factor(b.kind[raised]) * b.m[raised] * r_raised * r_raised;
-    let omega = if inertia > 0.0 {
-        b.spin[raised] / inertia
-    } else {
-        0.0
-    };
-
-    // `b.spin` is signed (positive = counter-clockwise), so the mean motion
-    // must be signed too: the sign of the orbital angular momentum gives the
-    // sense of the orbit.
-    // Spin is measured about +z, so a tilted orbit's sense is that of its
-    // angular momentum's z component.
-    let n_signed = if dx * dvy - dy * dvx >= 0.0 {
-        n_mean
-    } else {
-        -n_mean
-    };
-    // Decay factor 1 − Ω/n: slow spin → inward, fast spin → outward.
-    let mut frac = (rate * (1.0 - omega / n_signed) * dt).clamp(-TIDAL_MAX_FRAC, TIDAL_MAX_FRAC);
-    if frac == 0.0 {
-        return;
-    }
-
     let inv_r = 1.0 / r;
     let ux = dx * inv_r;
     let uy = dy * inv_r;
     let uz = dz * inv_r;
     let vr = dvx * ux + dvy * uy + dvz * uz;
-    // Planar pairs keep the original 2D expressions so z = 0 runs stay
-    // bit-identical; otherwise the tangential part is the remainder of the
-    // relative velocity, signed by the orbit's sense about +z.
-    let planar = dz == 0.0 && dvz == 0.0;
-    let (tx, ty, tz) = (dvx - vr * ux, dvy - vr * uy, dvz - vr * uz);
-    let vt = if planar {
-        dvy * ux - dvx * uy
-    } else {
-        let tm = (tx * tx + ty * ty + tz * tz).sqrt();
-        if dx * dvy - dy * dvx >= 0.0 { tm } else { -tm }
-    };
     let mu_red = m_host * b.m[j] / (m_host + b.m[j]);
+    // Planar pairs keep the original 2D arithmetic so z = 0 runs stay
+    // bit-identical. A tilted spin vector forces the 3D branch even when the
+    // orbit itself is planar.
+    let planar = dz == 0.0 && dvz == 0.0 && b.spin_x[raised] == 0.0 && b.spin_y[raised] == 0.0;
+    if planar {
+        let omega = if inertia > 0.0 {
+            b.spin[raised] / inertia
+        } else {
+            0.0
+        };
+        // `b.spin` is signed (positive = counter-clockwise), so the mean motion
+        // must be signed too: the sign of the orbital angular momentum gives
+        // the sense of the orbit.
+        let n_signed = if dx * dvy - dy * dvx >= 0.0 {
+            n_mean
+        } else {
+            -n_mean
+        };
+        // Decay factor 1 − Ω/n: slow spin → inward, fast spin → outward.
+        let mut frac =
+            (rate * (1.0 - omega / n_signed) * dt).clamp(-TIDAL_MAX_FRAC, TIDAL_MAX_FRAC);
+        if frac == 0.0 {
+            return;
+        }
+        let vt = dvy * ux - dvx * uy;
+        // Spin takes the orbit's lost angular momentum,
+        // ΔL = ½·frac·μ_red·r·v_t. Cap it so the spin stops at corotation
+        // (I·n) instead of overshooting; a light planet has far less spin L
+        // than the orbit exchanges per step.
+        let mut dl = 0.5 * frac * mu_red * r * vt;
+        if inertia > 0.0 && vt.abs() > 1e-30 {
+            let l_sync = inertia * n_signed;
+            let gap = l_sync - b.spin[raised];
+            if dl.abs() > gap.abs() || dl * gap < 0.0 {
+                let allowed = if dl * gap > 0.0 { gap } else { 0.0 };
+                dl = allowed;
+                frac = dl / (0.5 * mu_red * r * vt);
+            }
+        }
+        if frac == 0.0 {
+            return;
+        }
+        let new_vr = vr * (1.0 - frac);
+        let new_vt = vt * (1.0 - 0.5 * frac);
+        let (new_dvx, new_dvy, new_dvz) =
+            (new_vr * ux - new_vt * uy, new_vr * uy + new_vt * ux, 0.0);
+        share_relative_kick(b, j, host, (new_dvx - dvx, new_dvy - dvy, new_dvz - dvz));
+        b.spin[raised] += dl;
+        return;
+    }
 
-    // Spin takes the orbit's lost angular momentum, ΔL = ½·frac·μ_red·r·v_t.
-    // Cap it so the spin stops at corotation (I·n) instead of overshooting;
-    // a light planet has far less spin L than the orbit exchanges per step.
-    let mut dl = 0.5 * frac * mu_red * r * vt;
-    if inertia > 0.0 && vt.abs() > 1e-30 {
-        let l_sync = inertia * n_signed;
-        let gap = l_sync - b.spin[raised];
+    // 3D branch: the orbital angular momentum defines the spin axis. The
+    // torque is along `h_hat`, and Ω is the spin component projected on it.
+    let h_hat = unit_vec([
+        dy * dvz - dz * dvy,
+        dz * dvx - dx * dvz,
+        dx * dvy - dy * dvx,
+    ])
+    .unwrap_or([0.0, 0.0, 1.0]);
+    let spin = b.spin_vec(raised);
+    let omega = if inertia > 0.0 {
+        (spin[0] * h_hat[0] + spin[1] * h_hat[1] + spin[2] * h_hat[2]) / inertia
+    } else {
+        0.0
+    };
+    let mut frac = (rate * (1.0 - omega / n_mean) * dt).clamp(-TIDAL_MAX_FRAC, TIDAL_MAX_FRAC);
+    if frac == 0.0 {
+        return;
+    }
+    let t = [dvx - vr * ux, dvy - vr * uy, dvz - vr * uz];
+    let t_mag = t[0].hypot(t[1]).hypot(t[2]);
+    let mut dl = 0.5 * frac * mu_red * r * t_mag;
+    if inertia > 0.0 && t_mag > 1e-30 {
+        let l_sync = inertia * n_mean;
+        let along = spin[0] * h_hat[0] + spin[1] * h_hat[1] + spin[2] * h_hat[2];
+        let gap = l_sync - along;
         if dl.abs() > gap.abs() || dl * gap < 0.0 {
-            // Would pass (or move away from) corotation: stop at it.
             let allowed = if dl * gap > 0.0 { gap } else { 0.0 };
             dl = allowed;
-            frac = dl / (0.5 * mu_red * r * vt);
+            frac = dl / (0.5 * mu_red * r * t_mag);
         }
     }
     if frac == 0.0 {
         return;
     }
-
-    // Split the relative velocity into radial and tangential pieces:
-    // damping v_r circularizes, damping v_t changes the semimajor axis.
     let new_vr = vr * (1.0 - frac);
-    let new_vt = vt * (1.0 - 0.5 * frac);
-    let (new_dvx, new_dvy, new_dvz) = if planar {
-        (new_vr * ux - new_vt * uy, new_vr * uy + new_vt * ux, 0.0)
-    } else {
-        let s = 1.0 - 0.5 * frac;
-        (
-            new_vr * ux + s * tx,
-            new_vr * uy + s * ty,
-            new_vr * uz + s * tz,
-        )
-    };
-
-    share_relative_kick(b, j, host, (new_dvx - dvx, new_dvy - dvy, new_dvz - dvz));
-    b.spin[raised] += dl;
+    let s = 1.0 - 0.5 * frac;
+    let new_dv = [
+        new_vr * ux + s * t[0],
+        new_vr * uy + s * t[1],
+        new_vr * uz + s * t[2],
+    ];
+    share_relative_kick(
+        b,
+        j,
+        host,
+        (new_dv[0] - dvx, new_dv[1] - dvy, new_dv[2] - dvz),
+    );
+    let new_spin = [
+        spin[0] + dl * h_hat[0],
+        spin[1] + dl * h_hat[1],
+        spin[2] + dl * h_hat[2],
+    ];
+    b.set_spin_vec(raised, new_spin);
+    if b.pole[raised].is_some()
+        && let Some(axis) = unit_vec(new_spin)
+    {
+        b.pole[raised] = Some(axis);
+    }
 }
 
 /// Semi-major axis and mean motion of a bound orbit worth applying tides to,

@@ -596,12 +596,48 @@ pub(super) fn l_orb(b: &Bodies, i: usize) -> f64 {
     b.m[i] * (b.x[i] * b.vy[i] - b.y[i] * b.vx[i])
 }
 
+/// Full orbital angular momentum vector of body `i` about the origin.
+#[inline]
+pub(super) fn l_orb_vec(b: &Bodies, i: usize) -> [f64; 3] {
+    let m = b.m[i];
+    [
+        m * (b.y[i] * b.vz[i] - b.z[i] * b.vy[i]),
+        m * (b.z[i] * b.vx[i] - b.x[i] * b.vz[i]),
+        m * (b.x[i] * b.vy[i] - b.y[i] * b.vx[i]),
+    ]
+}
+
 /// Total angular momentum of a pair: both orbital terms plus both spin
 /// terms. Callers snapshot this before an inelastic event and rebalance
 /// the difference into spin afterward, so `L` is conserved to round-off
 /// across merges, bounces, and hit-and-run stripping.
 pub(super) fn pair_l(b: &Bodies, i: usize, j: usize) -> f64 {
     l_orb(b, i) + l_orb(b, j) + b.spin[i] + b.spin[j]
+}
+
+/// Full vector form of `pair_l`.
+pub(super) fn pair_l_vec(b: &Bodies, i: usize, j: usize) -> [f64; 3] {
+    let a = l_orb_vec(b, i);
+    let c = l_orb_vec(b, j);
+    let si = b.spin_vec(i);
+    let sj = b.spin_vec(j);
+    [
+        a[0] + c[0] + si[0] + sj[0],
+        a[1] + c[1] + si[1] + sj[1],
+        a[2] + c[2] + si[2] + sj[2],
+    ]
+}
+
+/// Keep a planet's stored pole aligned with its spin after a collision.
+fn align_pole(b: &mut Bodies, i: usize) {
+    if b.pole[i].is_none() {
+        return;
+    }
+    let v = b.spin_vec(i);
+    let len = v[0].hypot(v[1]).hypot(v[2]);
+    if len.is_finite() && len > 0.0 {
+        b.pole[i] = Some([v[0] / len, v[1] / len, v[2] / len]);
+    }
 }
 
 /// Reciprocal of Earth's mass in sim units — the reference density used
@@ -710,7 +746,7 @@ pub(super) fn contact_normal(
 /// not immediately re-collide next step.
 pub(super) fn hit_and_run(b: &mut Bodies, big: usize, small: usize, rr: f64, bb: f64, ratio: f64) {
     mark_energy(b);
-    let l_before = pair_l(b, big, small);
+    let l_before = pair_l_vec(b, big, small);
     let (dx, dy, dz) = (
         b.x[small] - b.x[big],
         b.y[small] - b.y[big],
@@ -761,8 +797,16 @@ pub(super) fn hit_and_run(b: &mut Bodies, big: usize, small: usize, rr: f64, bb:
         b.set_mass(big, nb);
         b.set_mass(small, ms - mt);
     }
-    let l_after = pair_l(b, big, small);
-    b.spin[big] += l_before - l_after;
+    let l_after = pair_l_vec(b, big, small);
+    b.add_spin_vec(
+        big,
+        [
+            l_before[0] - l_after[0],
+            l_before[1] - l_after[1],
+            l_before[2] - l_after[2],
+        ],
+    );
+    align_pole(b, big);
     let t_imm = b.time + IMMUNITY_TIME;
     b.imm[big] = t_imm;
     b.imm[small] = t_imm;
@@ -803,7 +847,7 @@ pub(super) fn rubble_bounce(b: &mut Bodies, i: usize, j: usize, rr: f64) {
     }
 
     mark_energy(b);
-    let l_before = pair_l(b, i, j);
+    let l_before = pair_l_vec(b, i, j);
     let (mi, mj) = (b.m[i], b.m[j]);
     let mtot = mi + mj;
     let dvn = -(1.0 + RUBBLE_BOUNCE_E) * vn;
@@ -814,9 +858,16 @@ pub(super) fn rubble_bounce(b: &mut Bodies, i: usize, j: usize, rr: f64) {
     b.vy[j] += mi / mtot * dvn * ny;
     b.vz[j] += mi / mtot * dvn * nz;
 
-    let dl = l_before - pair_l(b, i, j);
-    b.spin[i] += dl * mi / mtot;
-    b.spin[j] += dl * mj / mtot;
+    let after = pair_l_vec(b, i, j);
+    let dl = [
+        l_before[0] - after[0],
+        l_before[1] - after[1],
+        l_before[2] - after[2],
+    ];
+    b.add_spin_vec(i, [dl[0] * mi / mtot, dl[1] * mi / mtot, dl[2] * mi / mtot]);
+    b.add_spin_vec(j, [dl[0] * mj / mtot, dl[1] * mj / mtot, dl[2] * mj / mtot]);
+    align_pole(b, i);
+    align_pole(b, j);
 
     let t_imm = b.time + RUBBLE_BOUNCE_IMMUNITY;
     b.imm[i] = t_imm;
@@ -944,9 +995,33 @@ fn merge_motion(b: &mut Bodies, keep: usize, kill: usize, total: f64) -> (f64, f
     // Reduce to the two-body problem: relative L about the centre of mass
     // becomes the survivor's spin contribution.
     let mu = b.m[keep] * b.m[kill] / total;
-    let rl = (b.x[kill] - b.x[keep]) * (b.vy[kill] - b.vy[keep])
-        - (b.y[kill] - b.y[keep]) * (b.vx[kill] - b.vx[keep]);
-    b.spin[keep] += b.spin[kill] + mu * rl;
+    let r = [
+        b.x[kill] - b.x[keep],
+        b.y[kill] - b.y[keep],
+        b.z[kill] - b.z[keep],
+    ];
+    let v = [
+        b.vx[kill] - b.vx[keep],
+        b.vy[kill] - b.vy[keep],
+        b.vz[kill] - b.vz[keep],
+    ];
+    let l_rel = [
+        mu * (r[1] * v[2] - r[2] * v[1]),
+        mu * (r[2] * v[0] - r[0] * v[2]),
+        mu * (r[0] * v[1] - r[1] * v[0]),
+    ];
+    let rl = r[0] * v[1] - r[1] * v[0];
+    // Keep the z arithmetic exactly as it was; add the new x/y components.
+    let z = b.spin[keep] + (b.spin[kill] + mu * rl);
+    b.set_spin_vec(
+        keep,
+        [
+            b.spin_x[keep] + b.spin_x[kill] + l_rel[0],
+            b.spin_y[keep] + b.spin_y[kill] + l_rel[1],
+            z,
+        ],
+    );
+    align_pole(b, keep);
 
     b.x[keep] = cx;
     b.y[keep] = cy;
@@ -1145,7 +1220,7 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
 
     // Snapshot the pair's total L before the merge so the post-impact
     // configuration can be rebalanced to match.
-    let l_before = pair_l(b, i, j);
+    let l_before = pair_l_vec(b, i, j);
     let rel_pos = (b.x[j] - b.x[i], b.y[j] - b.y[i], b.z[j] - b.z[i]);
     let plane = impact_plane(rel_pos, (rvx, rvy, rvz));
     let idg = (b.id[i], b.id[j]);
@@ -1166,11 +1241,21 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
     apply_recoil(b, rem, m_rem, &recoil);
 
     // Spin absorbs whatever L the fragment population could not carry.
-    let mut l_after = l_orb(b, rem);
+    let mut l_after = l_orb_vec(b, rem);
     for s in &spawns[s0..] {
-        l_after += s.m * (s.x * s.vy - s.y * s.vx);
+        l_after[0] += s.m * (s.y * s.vz - s.z * s.vy);
+        l_after[1] += s.m * (s.z * s.vx - s.x * s.vz);
+        l_after[2] += s.m * (s.x * s.vy - s.y * s.vx);
     }
-    b.spin[rem] = l_before - l_after;
+    b.set_spin_vec(
+        rem,
+        [
+            l_before[0] - l_after[0],
+            l_before[1] - l_after[1],
+            l_before[2] - l_after[2],
+        ],
+    );
+    align_pole(b, rem);
 
     b.stats.impacts += 1;
     let text = format!(

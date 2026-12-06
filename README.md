@@ -236,9 +236,10 @@ every later draw.
   massive stars faster) and a 0.12-dex scatter: the Sun gets ~24 d, a 100-Myr
   star ~3.6 d, a 10-Gyr star ~38 d. Brown dwarfs start at 0.5–2 d. The spin
   *magnitude* comes from a private stream keyed on the body; the separate
-  `Bodies::pole` carries obliquity for satellite and ring geometry. Tides still
-  use the scalar spin about +z, so a strongly tilted planet's tidal torque is
-  not yet projected onto its true axis. Every bound pair runs a tide in *both* directions: the host's bulge
+  `Bodies::pole` carries obliquity for satellite and ring geometry. Spin is a
+  full angular-momentum vector: a planet's birth day starts along its pole,
+  and tides and collisions torque that vector (and update the pole) rather
+  than assuming +z. Every bound pair runs a tide in *both* directions: the host's bulge
   takes angular momentum from the orbit into the host's spin (inward migration
   while the host rotates slower than the orbit, outward while it spins faster),
   and the planet's bulge despins it toward corotation — tidal locking — and
@@ -539,12 +540,10 @@ scripts/ci-slow.sh                         # the 15 ignored tests, ~27 min
 
 ## Not yet modelled
 
-- **Spin dynamics.** Random planets have a stored pole (and presets can pin it),
-  but it is static: no precession, no YORP, and no tidal realignment. `spin` is
-  still a scalar angular momentum about +z, so tides assume the spin axis is
-  aligned with the orbit normal — exact for a prograde, low-obliquity planet
-  and increasingly wrong for a Uranus-like tilt. Stellar rotation is
-  initialized from the Skumanich law, but stars have no stored pole.
+- **Spin dynamics (partial).** Spin is a full vector and tides/collisions
+  torque it, but there is no precession, YORP, or seasonal Yarkovsky term yet;
+  the diurnal Yarkovsky sign uses the spin axis when one is set. Stellar
+  rotation is initialized from the Skumanich law, but stars have no stored pole.
 - **Live instabilities (partly).** Most spawned architectures are relaxed in the
   sandboxed `early_evolution` pass at spawn time. About 12 % of systems are left
   unrelaxed on purpose, so their packed giants scatter (eject, merge) in the
