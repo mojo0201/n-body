@@ -967,6 +967,9 @@ pub(super) fn merge_impl(b: &mut Bodies, i: usize, j: usize, silent: bool) -> us
     b.origin[keep] = combine_origin(b.origin[keep], b.origin[kill]);
     promote_by_mass(b, keep, cx, cy);
     climb_stellar_ladder(b, keep, cx, cy);
+    if !matches!(b.kind[keep], BodyKind::Planet | BodyKind::DwarfPlanet) {
+        b.pole[keep] = None;
+    }
     reset_clocks_after_merge(b, keep, keep_was_star, keep_kind_before, kill_kind);
     b.r[keep] = b.radius_now(keep);
 

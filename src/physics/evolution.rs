@@ -866,6 +866,10 @@ pub(super) fn become_remnant(b: &mut Bodies, i: usize) {
         b.spin[i] = ns_birth_spin(b, i);
         b.spin_x[i] = 0.0;
         b.spin_y[i] = 0.0;
+        b.pole[i] = None;
+    } else if matches!(kind, BodyKind::WhiteDwarf | BodyKind::BlackHole) {
+        b.set_spin_vec(i, [0.0, 0.0, 0.0]);
+        b.pole[i] = None;
     }
     b._px[i] = b.x[i];
     b._py[i] = b.y[i];
