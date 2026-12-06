@@ -104,7 +104,7 @@ impl SimState {
         let positions = self.presentation.view(&b);
         // After `view`, so the camera follows what is actually drawn rather than
         // the live columns (see `update_follow`).
-        self.update_follow(&b, selected_idx, frame_dt, positions.as_ref());
+        self.update_follow(&b, selected_idx, positions.as_ref());
         let trail_snapshot = self
             .trail
             .snapshot(&b, self.follow_smooth, positions.as_ref());
@@ -149,12 +149,8 @@ impl SimState {
         positions: Option<&nbody_rust::present::RenderPositions<'_>>,
     ) -> Vec<CometVertex> {
         let t_inst0 = Instant::now();
-        let override_body = self
-            .follow_smooth
-            .and_then(|(id, pos)| b.index_of_id(id).map(|idx| (idx, pos)));
         let scene_view = self.view();
-        gfx.renderer
-            .build_instances(b, &scene_view, vp, override_body, positions);
+        gfx.renderer.build_instances(b, &scene_view, vp, positions);
         self.t_inst_accum += t_inst0.elapsed().as_secs_f64() * 1e6;
         let t_comet0 = Instant::now();
         let verts = nbody_rust::render::build_comet_tails_with_positions(b, &scene_view, positions);
@@ -212,21 +208,21 @@ impl SimState {
         new_title
     }
 
-    /// Move the camera to the followed body, or drop follow mode when that body
-    /// no longer exists.
+    /// Move the camera onto the followed body, or drop follow mode when that
+    /// body no longer exists.
     ///
-    /// The target is the *drawn* position, not the live one. At slow playback
-    /// the live columns are up to a whole step ahead of what is on screen — 42
-    /// R⊕ for Earth at 1 AU — and the followed body is pinned to the camera, so
-    /// chasing the live position makes everything *else* lurch by that much
-    /// once per step. With the overlay active the drawn position is already
-    /// continuous, so the camera tracks it exactly; without it (high speed, a
-    /// replay) the raw frame-sampled steps are smoothed as before.
+    /// The camera goes exactly to the position the body is *drawn* at — the
+    /// presentation overlay when it is active, the live column otherwise — with
+    /// no smoothing. Any lag here is a relative offset between the followed
+    /// body and everything else on screen: it is proportional to speed (60 ms
+    /// of filter on Earth at 1 AU is over a thousand planet radii) and it
+    /// collapses the moment the sim is paused, which reads as the rest of the
+    /// scene snapping back onto the planet. Switching target cuts; nothing else
+    /// in the app needs the old ease.
     pub(super) fn update_follow(
         &mut self,
         b: &Bodies,
         selected_idx: Option<usize>,
-        frame_dt: f64,
         positions: Option<&nbody_rust::present::RenderPositions<'_>>,
     ) {
         if self.follow {
@@ -235,20 +231,7 @@ impl SimState {
                     let id = b.id[i];
                     let new_pos = match positions {
                         Some(p) => p.get(i),
-                        None => {
-                            const TAU: f64 = 0.06;
-                            let alpha = 1.0 - (-frame_dt / TAU).exp();
-                            let live = [b.x[i], b.y[i], b.z[i]];
-                            let prev = match self.follow_smooth {
-                                Some((prev_id, pos)) if prev_id == id => pos,
-                                _ => live,
-                            };
-                            [
-                                prev[0] + (live[0] - prev[0]) * alpha,
-                                prev[1] + (live[1] - prev[1]) * alpha,
-                                prev[2] + (live[2] - prev[2]) * alpha,
-                            ]
-                        }
+                        None => [b.x[i], b.y[i], b.z[i]],
                     };
                     self.follow_smooth = Some((id, new_pos));
                     self.cam = [new_pos[0], new_pos[1]];
