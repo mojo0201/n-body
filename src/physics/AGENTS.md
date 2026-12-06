@@ -85,11 +85,11 @@ and are never carried by `copy_from`.
 
 ## Scenarios and user presets
 
-- `scenarios.rs` builders are deterministic and must leave a fully finalised `Bodies`: `recenter_com`, `compute_accel`, `rebase_energy`, `refresh_parent_cache`, `lock_despun_planets`, `dust::init_fields`. The UI applies the scenario settings (speed, aging, gas disk, mass transfer, physical mode, focus) after the spawn.
+- `scenarios.rs` builders are deterministic and must leave a fully finalised `Bodies`: `recenter_com`, `compute_accel`, `rebase_energy`, `refresh_parent_cache`, `lock_despun_planets`, `dust::init_fields`. `Scenario::apply` then sets the per-Bodies switches and the evolution rate from the aging multiplier; the UI applies the process-wide gas-disk / physical-mode switches, speed, pause and focus. Load and Reset must both go through `Scenario::apply`.
 - User presets live in `user_presets/*.json` (git-ignored). `parse_preset_checked` and `BeltPreset::try_to_spec` are the non-panicking paths; embedded presets may still panic on a build-time typo through `parse_preset`/`to_spec`. Reject a user slug that collides with an embedded preset or another user file. `load_any_preset_by_slug` is the load path for both sources.
 
 ## Tests
 
-- One module per area under `src/physics/tests/` (862 tests; 15 `#[ignore]`d and slow).
+- One module per area under `src/physics/tests/` (868 tests; 15 `#[ignore]`d and slow).
 - The physical/accelerated switch is process-global: flip it in a test only through the `SimMode` guard (`src/physics/tests/shared.rs`), which serialises and restores it on drop.
 - Add regression tests next to the code they pin (forces, orbits, spawn, presets, save); the fuzz smoke test is the canonical place for broad no-panic checks.

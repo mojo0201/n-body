@@ -485,11 +485,11 @@ type, planet count and age; selecting a row shows its reference, mass,
 metallicity, moons, companions and belts, with a **Load system** button. The
 Solar System keeps its dedicated spawn path.
 
-Below it, **Scenarios** offers five curated experiments: a moon-forming
-impact, hot-Jupiter migration in a gas disk, Algol mass transfer, the late life
+Below it, **Scenarios** offers five curated experiments: a giant impact,
+hot-Jupiter migration in a gas disk, Algol-type mass transfer, the late life
 of a Sun-like star, and accretion onto a 10 M☉ black hole. Loading one also
 sets the speed, star-aging multiplier, gas-disk / mass-transfer switches and
-camera focus that make the process visible.
+camera focus that make the process visible, and opens the scenario paused.
 
 Any JSON file dropped into `user_presets/` appears in the same library with a
 **user** badge; parse errors appear as red rows instead of stopping the app.
@@ -566,7 +566,7 @@ body count while building it, so its cap holds for whatever the preset contains
 
 ```
 cargo run --release --bin nbody-rust       # the app
-cargo test --lib                           # 862 headless physics tests
+cargo test --lib                           # 868 headless physics tests
 cargo clippy --all-targets -- -D warnings  # what CI enforces
 scripts/ci.sh                              # the whole gate
 scripts/ci-slow.sh                         # the 15 ignored tests, ~27 min
