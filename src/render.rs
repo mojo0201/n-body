@@ -1949,7 +1949,7 @@ impl Renderer {
         self.build_flash_instances(b, view, zoom);
         self.build_glow_instances(b, view, zoom, override_body, positions);
         self.build_black_hole_instances(b, view, zoom, override_body, positions);
-        self.update_dust(b, view, vp);
+        self.update_dust(b, view, vp, positions);
     }
 
     /// One pass computes each luminous body's luminosity (used for the glow
@@ -2334,7 +2334,13 @@ impl Renderer {
 
     /// Choose which dust fields are visible, rebuild their point list when the
     /// set (or, throttled, the grains) changed, and refresh the field centres.
-    fn update_dust(&mut self, b: &Bodies, view: &View3, vp: [f32; 2]) {
+    fn update_dust(
+        &mut self,
+        b: &Bodies,
+        view: &View3,
+        vp: [f32; 2],
+        positions: Option<&RenderPositions<'_>>,
+    ) {
         let zoom = view.zoom as f32;
         let cam = view.cam;
         let n = b.len();
@@ -2349,7 +2355,8 @@ impl Renderer {
             if f.primary >= n || f.grains.is_empty() {
                 continue;
             }
-            let c = view.project([b.x[f.primary], b.y[f.primary], b.z[f.primary]]);
+            let (cx, cy, cz) = position_of(b, f.primary, None, positions);
+            let c = view.project([cx, cy, cz]);
             let (dx, dy) = (c[0], c[1]);
             let ext = f.extent_gm;
             if ext * z >= DUST_MIN_PX && dx.abs() - ext < hw && dy.abs() - ext < hh {
@@ -2401,10 +2408,14 @@ impl Renderer {
             if let Some(f) = b.dust_fields.get(i)
                 && f.primary < n
             {
+                // The primary's *drawn* position: anchoring the field to the
+                // live column leaves it a whole step away from its planet at
+                // slow playback.
+                let (px, py, pz) = position_of(b, f.primary, None, positions);
                 self.dust_centres[slot] = [
-                    (b.x[f.primary] - cam[0]) as f32,
-                    (b.y[f.primary] - cam[1]) as f32,
-                    (b.z[f.primary] - cam[2]) as f32,
+                    (px - cam[0]) as f32,
+                    (py - cam[1]) as f32,
+                    (pz - cam[2]) as f32,
                     0.0,
                 ];
             }

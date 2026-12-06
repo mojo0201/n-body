@@ -62,7 +62,6 @@ impl SimState {
         let new_title = self.update_fps_title(&b, shared.failed.load(Ordering::Acquire));
 
         let selected_idx = self.selected.and_then(|id| b.index_of_id(id));
-        self.update_follow(&b, selected_idx, frame_dt);
         if self.selected.is_some() && selected_idx.is_none() {
             self.selected = None;
             self.follow = false;
@@ -103,6 +102,9 @@ impl SimState {
             shared.mid_step.load(Ordering::Acquire),
         );
         let positions = self.presentation.view(&b);
+        // After `view`, so the camera follows what is actually drawn rather than
+        // the live columns (see `update_follow`).
+        self.update_follow(&b, selected_idx, frame_dt, positions.as_ref());
         let trail_snapshot = self
             .trail
             .snapshot(&b, self.follow_smooth, positions.as_ref());
@@ -210,24 +212,44 @@ impl SimState {
         new_title
     }
 
-    /// Move the camera to the followed body (smoothed), or drop follow mode
-    /// when that body no longer exists.
-    pub(super) fn update_follow(&mut self, b: &Bodies, selected_idx: Option<usize>, frame_dt: f64) {
+    /// Move the camera to the followed body, or drop follow mode when that body
+    /// no longer exists.
+    ///
+    /// The target is the *drawn* position, not the live one. At slow playback
+    /// the live columns are up to a whole step ahead of what is on screen — 42
+    /// R⊕ for Earth at 1 AU — and the followed body is pinned to the camera, so
+    /// chasing the live position makes everything *else* lurch by that much
+    /// once per step. With the overlay active the drawn position is already
+    /// continuous, so the camera tracks it exactly; without it (high speed, a
+    /// replay) the raw frame-sampled steps are smoothed as before.
+    pub(super) fn update_follow(
+        &mut self,
+        b: &Bodies,
+        selected_idx: Option<usize>,
+        frame_dt: f64,
+        positions: Option<&nbody_rust::present::RenderPositions<'_>>,
+    ) {
         if self.follow {
             match selected_idx {
                 Some(i) => {
                     let id = b.id[i];
-                    const TAU: f64 = 0.06;
-                    let alpha = 1.0 - (-frame_dt / TAU).exp();
-                    let prev = match self.follow_smooth {
-                        Some((prev_id, pos)) if prev_id == id => pos,
-                        _ => [b.x[i], b.y[i], b.z[i]],
+                    let new_pos = match positions {
+                        Some(p) => p.get(i),
+                        None => {
+                            const TAU: f64 = 0.06;
+                            let alpha = 1.0 - (-frame_dt / TAU).exp();
+                            let live = [b.x[i], b.y[i], b.z[i]];
+                            let prev = match self.follow_smooth {
+                                Some((prev_id, pos)) if prev_id == id => pos,
+                                _ => live,
+                            };
+                            [
+                                prev[0] + (live[0] - prev[0]) * alpha,
+                                prev[1] + (live[1] - prev[1]) * alpha,
+                                prev[2] + (live[2] - prev[2]) * alpha,
+                            ]
+                        }
                     };
-                    let new_pos = [
-                        prev[0] + (b.x[i] - prev[0]) * alpha,
-                        prev[1] + (b.y[i] - prev[1]) * alpha,
-                        prev[2] + (b.z[i] - prev[2]) * alpha,
-                    ];
                     self.follow_smooth = Some((id, new_pos));
                     self.cam = [new_pos[0], new_pos[1]];
                     self.cam_z = new_pos[2];
