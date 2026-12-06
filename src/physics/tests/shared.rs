@@ -197,10 +197,12 @@ pub(super) fn fuzz_assert_sane(b: &Bodies, ctx: &str) {
             b.bulk_density[i]
         );
         assert!(
-            b.spin[i].is_finite(),
-            "{}: spin[{}] = {}",
+            b.spin[i].is_finite() && b.spin_x[i].is_finite() && b.spin_y[i].is_finite(),
+            "{}: spin[{}] = ({}, {}, {})",
             ctx,
             i,
+            b.spin_x[i],
+            b.spin_y[i],
             b.spin[i]
         );
         assert!(!b.dead[i], "{}: body {} dead post-step", ctx, i);

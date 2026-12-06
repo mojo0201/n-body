@@ -220,6 +220,8 @@ pub fn evolve_early_scaled(b: &mut Bodies, relax_frac: f64) -> EarlyReport {
                     b.bulk_density[i] = sb.bulk_density[j];
                     b.class[i] = sb.class[j];
                     b.spin[i] = sb.spin[j];
+                    b.spin_x[i] = sb.spin_x[j];
+                    b.spin_y[i] = sb.spin_y[j];
                     b.m_init[i] = sb.m_init[j];
                 }
             }

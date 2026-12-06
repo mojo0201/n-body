@@ -749,6 +749,7 @@ fn frame_rotation_is_rigid_and_preserves_every_orbit() {
 
     // Planar frame: exactly a no-op, body for body.
     b.pole[probe] = Some([0.0, 0.0, 1.0]);
+    b.set_spin_vec(probe, [0.2, -0.3, 0.4]);
     let snapshot: Vec<[f64; 6]> = (0..b.len())
         .map(|i| [b.x[i], b.y[i], b.z[i], b.vx[i], b.vy[i], b.vz[i]])
         .collect();
@@ -762,6 +763,7 @@ fn frame_rotation_is_rigid_and_preserves_every_orbit() {
         );
     }
     assert_eq!(b.pole[probe], Some([0.0, 0.0, 1.0]));
+    assert_eq!(b.spin_vec(probe), [0.2, -0.3, 0.4]);
 
     let normal = {
         let v = [0.3f64, -0.4, 0.5];
@@ -795,6 +797,16 @@ fn frame_rotation_is_rigid_and_preserves_every_orbit() {
             "pole[{k}] = {} (want {})",
             pole[k],
             want[k]
+        );
+    }
+    let spin = b.spin_vec(probe);
+    let want_spin = rot([0.2, -0.3, 0.4]);
+    for k in 0..3 {
+        assert!(
+            (spin[k] - want_spin[k]).abs() < 1e-12,
+            "spin[{k}] = {} (want {})",
+            spin[k],
+            want_spin[k]
         );
     }
     // The frame's local +z now points along `want`.

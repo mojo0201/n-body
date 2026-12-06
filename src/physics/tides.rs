@@ -128,7 +128,7 @@ pub fn spin_for_period(kind: BodyKind, m: f64, r: f64, period_s: f64) -> f64 {
 /// been spun (spin zero, or a degenerate radius), which `class_name` reads as
 /// "not a pulsar" without needing a separate guard.
 pub fn spin_period_s(b: &Bodies, i: usize) -> f64 {
-    let spin = b.spin[i];
+    let spin = b.spin_mag(i);
     let inertia = inertia_factor(b.kind[i]) * b.m[i] * b.r[i] * b.r[i];
     if !(spin > 0.0) || !spin.is_finite() || !(inertia > 0.0) {
         return f64::INFINITY;

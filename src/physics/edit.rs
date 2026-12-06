@@ -128,6 +128,8 @@ fn set_kind_raw(b: &mut Bodies, i: usize, kind: BodyKind) {
     } else {
         0.0
     };
+    b.spin_x[i] = 0.0;
+    b.spin_y[i] = 0.0;
     let text = format!("{} changed type", tag(b, i));
     b.log(EventKind::User, text, b.x[i], b.y[i]);
 }

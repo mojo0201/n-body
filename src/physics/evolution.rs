@@ -864,6 +864,8 @@ pub(super) fn become_remnant(b: &mut Bodies, i: usize) {
     // is a private id-seeded draw, so it does not shift the SN-kick stream above.
     if kind == BodyKind::NeutronStar {
         b.spin[i] = ns_birth_spin(b, i);
+        b.spin_x[i] = 0.0;
+        b.spin_y[i] = 0.0;
     }
     b._px[i] = b.x[i];
     b._py[i] = b.y[i];

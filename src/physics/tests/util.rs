@@ -884,14 +884,23 @@ fn w_spin_period_round_trips() {
     for kind in [BodyKind::NeutronStar, BodyKind::Planet, BodyKind::Star] {
         b.kind[i] = kind;
         for p in [NS_SPIN_MS_MIN_S, 0.5, 24.0 * 3600.0, 1e9] {
-            b.spin[i] = spin_for_period(kind, b.m[i], b.r[i], p);
+            let spin = spin_for_period(kind, b.m[i], b.r[i], p);
+            b.set_spin_vec(i, [0.0, 0.0, spin]);
             let back = spin_period_s(&b, i);
             assert!(
                 (back / p - 1.0).abs() < 1e-12,
                 "{kind:?}: {p} s came back as {back} s"
             );
+            // A tilted vector with the same magnitude has the same period.
+            let spin = b.spin[i];
+            b.set_spin_vec(i, [0.6 * spin, 0.8 * spin, 0.0]);
+            let tilted = spin_period_s(&b, i);
+            assert!(
+                (tilted / p - 1.0).abs() < 1e-12,
+                "{kind:?}: tilted {p} s came back as {tilted} s"
+            );
         }
-        b.spin[i] = 0.0;
+        b.set_spin_vec(i, [0.0, 0.0, 0.0]);
         assert_eq!(spin_period_s(&b, i), f64::INFINITY, "{kind:?} with no spin");
         // A nonsensical period must not produce a phantom spin.
         assert_eq!(

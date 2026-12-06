@@ -12,7 +12,7 @@ changing them.
 
 ## The `Bodies` struct-of-arrays invariant
 
-`Bodies` (`mod.rs`) stores every per-body value in a parallel `Vec`; all ~33
+`Bodies` (`mod.rs`) stores every per-body value in a parallel `Vec`; all ~34
 columns must have equal length. Adding a column means touching every one of
 these hand-written lists, or you will silently break it:
 
@@ -73,7 +73,7 @@ and are never carried by `copy_from`.
 ## Save format
 
 - Types live in `save.rs`; `serde_json`'s `float_roundtrip` gives bit-exact floats on load. `capture_save` refuses NaN. `restore_save` is all-or-nothing and rebuilds `compute_accel` plus the parent cache.
-- Version 5 added `BodySave::pole`; version 4 files load with `pole = None`. Poles are normalised on save and load, and a zero or non-finite pole is refused. Bump `SAVE_VERSION` for any further layout change and keep the older-version load test alongside the round-trip test.
+- Version 6 added `BodySave::spin_x`/`spin_y`; version 5 files load with both at zero, preserving their z-only spin. Version 5 added `BodySave::pole`; version 4 files load with `pole = None`. Poles are normalised on save and load, and a zero or non-finite pole is refused. Bump `SAVE_VERSION` for any further layout change and keep the older-version load test alongside the round-trip test.
 - Process-wide physics switches (physical mode, gas disk, early evolution, inclination scale) are captured into `AppSave` on save and reapplied on load. Add a new such global to both paths, with `#[serde(default)]` on the field, or old saves silently lose it.
 
 ## Tests

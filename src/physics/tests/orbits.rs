@@ -1314,6 +1314,18 @@ fn q_l_single_body_returns_spin() {
     assert!((total_angular_momentum(&b) - 0.75).abs() < 1e-15);
 }
 
+/// The vector form includes all three spin components; the scalar form keeps
+/// returning only the z component for backward-compatible diagnostics.
+#[test]
+fn q_l_vector_includes_all_spin_components() {
+    let mut b = Bodies::with_capacity(1);
+    let i = b.push(1.0, 2.0, 3.0, 4.0, 1.0, BodyKind::Planet);
+    b.set_spin_vec(i, [1.0, -2.0, 0.75]);
+    let l = total_angular_momentum_vec(&b);
+    assert_eq!(l, [1.0, -2.0, 0.75]);
+    assert!((total_angular_momentum(&b) - 0.75).abs() < 1e-15);
+}
+
 /// Radial motion: r × v = 0 per body → L vanishes.
 #[test]
 fn q_l_two_body_radial_is_zero() {

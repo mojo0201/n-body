@@ -1002,6 +1002,8 @@ fn am_copy_from_matches_clone() {
         src.dtl[i] = 10.0 + f;
         src.rung[i] = (i % 7) as u8;
         src.spin[i] = 11.0 + f;
+        src.spin_x[i] = 12.0 + f;
+        src.spin_y[i] = 13.0 + f;
         src.pole[i] = Some([0.6, 0.0, 0.8]);
         src.dead[i] = i % 3 == 0;
     }
@@ -1028,6 +1030,8 @@ fn am_copy_from_matches_clone() {
         assert_eq!(dst.dtl[i], src.dtl[i], "dtl {i}");
         assert_eq!(dst.rung[i], src.rung[i], "rung {i}");
         assert_eq!(dst.spin[i], src.spin[i], "spin {i}");
+        assert_eq!(dst.spin_x[i], src.spin_x[i], "spin_x {i}");
+        assert_eq!(dst.spin_y[i], src.spin_y[i], "spin_y {i}");
         assert_eq!(dst.pole[i], src.pole[i], "pole {i}");
         assert_eq!(dst.dead[i], src.dead[i], "dead {i}");
         assert_eq!(dst.m[i], src.m[i], "m {i}");
@@ -1049,6 +1053,30 @@ fn am_copy_from_matches_clone() {
     assert!(dst.parent_cache.is_empty(), "parent cache must be empty");
     assert!(dst.fx_all.is_empty(), "identity scratch must be empty");
     assert!(dst.fx_out.is_empty(), "result scratch must be empty");
+}
+
+/// The three spin components must follow a body through compaction and the
+/// cluster append path, not just through `copy_from`.
+#[test]
+fn spin_vector_columns_survive_compact_and_append() {
+    let mut a = Bodies::with_capacity(3);
+    let i0 = a.push(0.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+    let i1 = a.push(1.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+    let i2 = a.push(2.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+    a.set_spin_vec(i0, [1.0, 2.0, 3.0]);
+    a.set_spin_vec(i1, [4.0, 5.0, 6.0]);
+    a.set_spin_vec(i2, [7.0, 8.0, 9.0]);
+    a.dead[i1] = true;
+    a.compact();
+    assert_eq!(a.len(), 2);
+    assert_eq!(a.spin_vec(0), [1.0, 2.0, 3.0]);
+    assert_eq!(a.spin_vec(1), [7.0, 8.0, 9.0]);
+
+    let mut dst = Bodies::with_capacity(1);
+    let (start, end) = append_system(&mut dst, &a, 10.0, 20.0);
+    assert_eq!((start, end), (0, 2));
+    assert_eq!(dst.spin_vec(0), [1.0, 2.0, 3.0]);
+    assert_eq!(dst.spin_vec(1), [7.0, 8.0, 9.0]);
 }
 
 #[test]

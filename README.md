@@ -361,7 +361,7 @@ every later draw.
   injects an interstellar object or a rogue planet into the live system.
   The three new preset files are `damocloid.json`, `active_asteroid.json`
   and `irregular_moon.json`; the canonical names are accepted by the preset
-  parser and by saves (format version 5).
+  parser and by saves (format version 6).
 - Rings are up to 30 icy particles in the planet's equatorial plane (`add_ring`
   and `add_ring_with_equatorial`: the panel's slider spawns 1e-4 of the planet's
   mass over 1.4–2.6 R_p — visible but ~4000× Saturn's 2.6e-8). The legacy

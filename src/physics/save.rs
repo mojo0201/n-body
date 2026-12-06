@@ -35,10 +35,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const SAVE_FORMAT: &str = "nbody-rust-save";
 /// Bump when the layout changes in a way old code cannot read.
 ///
-/// Version 5 added the per-body `pole` (equatorial spin axis). Version 4
-/// files load unchanged with `pole = None`, so their satellites and rings fall
-/// back to the mean regular-satellite plane, then the orbital plane. Poles are
-/// normalised on save and load; a zero or non-finite pole is rejected.
+/// Version 6 added the `spin_x`/`spin_y` components of the spin angular
+/// momentum; version 5 files load with both at zero, so their z-only spin is
+/// unchanged. Version 5 added the per-body `pole` (equatorial spin axis).
+/// Version 4 files load unchanged with `pole = None`, so their satellites and
+/// rings fall back to the mean regular-satellite plane, then the orbital plane.
+/// Poles are normalised on save and load; a zero or non-finite pole is rejected.
 ///
 /// Version 4 added the `damocloid`, `active_asteroid`, `interstellar_comet`
 /// and `irregular_moon` origins. Version 3 files load unchanged (no field was
@@ -46,7 +48,7 @@ pub const SAVE_FORMAT: &str = "nbody-rust-save";
 /// exists so a *v3* build rejects a v4 file through the version check instead
 /// of failing on an unknown origin string. Version 3 added `centaur` and
 /// `near_earth`; version 2 files still load.
-pub const SAVE_VERSION: u32 = 5;
+pub const SAVE_VERSION: u32 = 6;
 /// Folder for save files, relative to the working directory.
 pub const SAVE_DIR: &str = "saves";
 /// End of every save file name.
@@ -134,7 +136,13 @@ pub struct BodySave {
     pub imm: Option<f64>,
     pub dtl: Option<f64>,
     pub bulk_density: f64,
+    /// z component of the spin angular momentum. Version 6 adds the x/y
+    /// components below; older files load with both at zero.
     pub spin: f64,
+    #[serde(default)]
+    pub spin_x: f64,
+    #[serde(default)]
+    pub spin_y: f64,
     /// Equatorial spin pole in world coordinates (version 5). Absent in older
     /// saves and for bodies that never had one.
     #[serde(default)]
@@ -367,6 +375,8 @@ fn capture_bodies(b: &Bodies) -> Result<(Vec<BodySave>, Vec<usize>), String> {
                 b.r[i],
                 b.bulk_density[i],
                 b.spin[i],
+                b.spin_x[i],
+                b.spin_y[i],
                 b.age_gyr[i],
                 b.m_init[i],
             ],
@@ -400,6 +410,8 @@ fn capture_body(b: &Bodies, i: usize, pole: Option<[f64; 3]>) -> BodySave {
         dtl: b.dtl[i].is_finite().then_some(b.dtl[i]),
         bulk_density: b.bulk_density[i],
         spin: b.spin[i],
+        spin_x: b.spin_x[i],
+        spin_y: b.spin_y[i],
         pole,
         age_gyr: b.age_gyr[i],
         m_init: b.m_init[i],
@@ -581,6 +593,8 @@ fn restore_bodies(nb: &mut Bodies, s: &SimSave) -> Result<(), String> {
                 bs.r,
                 bs.bulk_density,
                 bs.spin,
+                bs.spin_x,
+                bs.spin_y,
                 bs.age_gyr,
                 bs.m_init,
             ],
@@ -613,6 +627,8 @@ fn restore_body(nb: &mut Bodies, bs: &BodySave) -> Result<(), String> {
     nb.dtl[i] = bs.dtl.filter(|v| v.is_finite()).unwrap_or(f64::INFINITY);
     nb.bulk_density[i] = bs.bulk_density;
     nb.spin[i] = bs.spin;
+    nb.spin_x[i] = bs.spin_x;
+    nb.spin_y[i] = bs.spin_y;
     nb.pole[i] = match bs.pole {
         Some(p) => Some(normalize_pole(&format!("body #{}", bs.id), p)?),
         None => None,
@@ -920,6 +936,9 @@ mod tests {
             assert_eq!(a.z[i].to_bits(), c.z[i].to_bits());
             assert_eq!(a.vz[i].to_bits(), c.vz[i].to_bits());
             assert_eq!(a.m[i].to_bits(), c.m[i].to_bits());
+            assert_eq!(a.spin[i].to_bits(), c.spin[i].to_bits());
+            assert_eq!(a.spin_x[i].to_bits(), c.spin_x[i].to_bits());
+            assert_eq!(a.spin_y[i].to_bits(), c.spin_y[i].to_bits());
             match (a.pole[i], c.pole[i]) {
                 (Some(p), Some(q)) => {
                     for k in 0..3 {
@@ -1029,6 +1048,30 @@ mod tests {
         assert!(c.pole.iter().all(Option::is_none));
     }
 
+    /// A version 5 file predates the vector spin columns. It must load with
+    /// `spin_x = spin_y = 0`, preserving its z-only spin exactly.
+    #[test]
+    fn version_5_files_load_without_vector_spin() {
+        let mut a = Bodies::with_capacity(64);
+        spawn_solar_system(&mut a);
+        let file = capture_save(&a, test_app()).unwrap();
+        let mut v = serde_json::to_value(&file).unwrap();
+        v["version"] = serde_json::json!(5);
+        for body in v["sim"]["bodies"].as_array_mut().unwrap() {
+            body.as_object_mut().unwrap().remove("spin_x");
+            body.as_object_mut().unwrap().remove("spin_y");
+        }
+        let old: SaveFile = serde_json::from_value(v).unwrap();
+        let mut c = Bodies::with_capacity(0);
+        restore_save(&mut c, &old).unwrap();
+        assert_eq!(c.len(), a.len());
+        for i in 0..c.len() {
+            assert_eq!(c.spin[i], a.spin[i], "z spin[{i}]");
+            assert_eq!(c.spin_x[i], 0.0, "spin_x[{i}]");
+            assert_eq!(c.spin_y[i], 0.0, "spin_y[{i}]");
+        }
+    }
+
     /// A v4 save has no poles. Its rings and new moons fall back to the mean
     /// regular-satellite plane, which is the only way to recover an equatorial
     /// plane for a planet that had one; it is not the old orbital plane once a
@@ -1061,6 +1104,19 @@ mod tests {
                 "{name} v4 fallback is {angle:.2}° from its orbit, expected [{lo}, {hi}]"
             );
         }
+    }
+
+    #[test]
+    fn vector_spin_round_trips_exactly() {
+        let mut a = Bodies::with_capacity(1);
+        let i = a.push(1.0, 2.0, 0.1, 0.2, 1.0, BodyKind::Planet);
+        a.set_spin_vec(i, [0.25, -0.5, 0.75]);
+        let file = capture_save(&a, test_app()).unwrap();
+        let mut c = Bodies::with_capacity(0);
+        restore_save(&mut c, &file).unwrap();
+        assert_eq!(c.spin_x[0].to_bits(), 0.25f64.to_bits());
+        assert_eq!(c.spin_y[0].to_bits(), (-0.5f64).to_bits());
+        assert_eq!(c.spin[0].to_bits(), 0.75f64.to_bits());
     }
 
     /// Poles are stored as unit vectors. A non-unit pole is normalised on save

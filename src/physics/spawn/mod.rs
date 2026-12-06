@@ -687,6 +687,10 @@ pub(in crate::physics) fn orient_system(temp: &mut Bodies, key: u64) {
         if let Some(pole) = temp.pole[i] {
             temp.pole[i] = Some(rot(pole));
         }
+        let spin = rot([temp.spin_x[i], temp.spin_y[i], temp.spin[i]]);
+        temp.spin_x[i] = spin[0];
+        temp.spin_y[i] = spin[1];
+        temp.spin[i] = spin[2];
     }
 }
 
@@ -1001,6 +1005,10 @@ pub(super) fn rotate_frame_to_normal(
         if let Some(pole) = b.pole[i] {
             b.pole[i] = Some(rot(pole));
         }
+        let spin = rot([b.spin_x[i], b.spin_y[i], b.spin[i]]);
+        b.spin_x[i] = spin[0];
+        b.spin_y[i] = spin[1];
+        b.spin[i] = spin[2];
     }
 }
 

@@ -238,9 +238,8 @@ pub fn energy_dissipated_pct(b: &Bodies) -> Option<f64> {
 }
 
 /// Full angular-momentum vector about the centre of mass: the orbital
-/// `Σ m_i (r_i - R) × (v_i - V)`, with every body's scalar spin added to the z
-/// component. Magnitude is the number to watch for conservation when orbits are
-/// inclined.
+/// `Σ m_i (r_i - R) × (v_i - V)`, plus every body's full spin vector. Magnitude
+/// is the number to watch for conservation when orbits are inclined.
 pub fn total_angular_momentum_vec(b: &Bodies) -> [f64; 3] {
     let n = b.len();
     let mt: f64 = b.m.iter().take(n).sum();
@@ -263,8 +262,8 @@ pub fn total_angular_momentum_vec(b: &Bodies) -> [f64; 3] {
         let mi = b.m[i];
         let (dx, dy, dz) = (b.x[i] - cx, b.y[i] - cy, b.z[i] - cz);
         let (dvx, dvy, dvz) = (b.vx[i] - vx, b.vy[i] - vy, b.vz[i] - vz);
-        l[0] += mi * (dy * dvz - dz * dvy);
-        l[1] += mi * (dz * dvx - dx * dvz);
+        l[0] += mi * (dy * dvz - dz * dvy) + b.spin_x[i];
+        l[1] += mi * (dz * dvx - dx * dvz) + b.spin_y[i];
         l[2] += mi * (dx * dvy - dy * dvx) + b.spin[i];
     }
     l

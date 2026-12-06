@@ -2138,6 +2138,8 @@ pub(super) fn append_system(dst: &mut Bodies, src: &Bodies, cx: f64, cy: f64) ->
         dst.age_gyr[idx] = src.age_gyr[i];
         dst.m_init[idx] = src.m_init[i];
         dst.spin[idx] = src.spin[i];
+        dst.spin_x[idx] = src.spin_x[i];
+        dst.spin_y[idx] = src.spin_y[i];
         dst.pole[idx] = src.pole[i];
         dst.imm[idx] = src.imm[i];
         dst.rlof[idx] = src.rlof[i];

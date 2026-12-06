@@ -252,8 +252,9 @@ pub(super) fn climate_rows(ui: &mut egui::Ui, b: &Bodies, i: usize, parent: Opti
     // Rotation and tidal heating (needs a parent to compare against).
     if let Some(p) = parent {
         let inertia = 0.3 * b.m[i] * b.r[i] * b.r[i];
-        if inertia > 0.0 && b.spin[i] != 0.0 {
-            let omega = b.spin[i] / inertia;
+        let spin = b.spin_mag(i);
+        if inertia > 0.0 && spin != 0.0 {
+            let omega = spin / inertia;
             let o = ph::orbit_info(b, i, p);
             let day_s = std::f64::consts::TAU / omega.abs() * ph::time_unit_s();
             let locked = o.bound
@@ -394,8 +395,9 @@ pub(super) fn state_rows(ui: &mut egui::Ui, si: bool, b: &Bodies, i: usize, pare
     kv(ui, "speed (frame)", fmt_speed(v, si));
     kv(ui, "momentum", format!("{:.3e}", m * v));
     kv(ui, "kinetic energy", format!("{:.3e}", 0.5 * m * v * v));
-    if b.spin[i] != 0.0 {
-        kv(ui, "spin ang. momentum", format!("{:.3e}", b.spin[i]));
+    let spin = b.spin_mag(i);
+    if spin != 0.0 {
+        kv(ui, "spin ang. momentum", format!("{:.3e}", spin));
     }
     if let Some(prim) = ph::primary_index(b)
         && prim != i

@@ -1566,7 +1566,14 @@ pub struct Bodies {
     pub class: Vec<BodyClass>,
     pub rung: Vec<u8>,
     pub dtl: Vec<f64>,
+    /// z component of the spin angular momentum. Kept as a scalar for
+    /// compatibility with the planar tide/collision code; `spin_x`/`spin_y`
+    /// complete the vector.
     pub spin: Vec<f64>,
+    /// x and y components of the spin angular momentum. Zero for planar
+    /// systems and for every body until a 3D torque or frame rotation acts.
+    pub spin_x: Vec<f64>,
+    pub spin_y: Vec<f64>,
     /// Optional spin pole in world coordinates, as a unit vector. Planets draw
     /// one at spawn; presets may declare it with `obliquity_deg`. `None` means
     /// "not set" (stars, debris, old saves), and satellite/ring placement falls
@@ -1654,6 +1661,8 @@ impl Bodies {
             rung: Vec::with_capacity(n),
             dtl: Vec::with_capacity(n),
             spin: Vec::with_capacity(n),
+            spin_x: Vec::with_capacity(n),
+            spin_y: Vec::with_capacity(n),
             pole: Vec::with_capacity(n),
             disrupting: Vec::with_capacity(n),
             coalesce_counter: Vec::with_capacity(n),
@@ -1738,6 +1747,8 @@ impl Bodies {
         self.rung.clone_from(&src.rung);
         self.dtl.clone_from(&src.dtl);
         self.spin.clone_from(&src.spin);
+        self.spin_x.clone_from(&src.spin_x);
+        self.spin_y.clone_from(&src.spin_y);
         self.pole.clone_from(&src.pole);
         self.disrupting.clone_from(&src.disrupting);
         self.coalesce_counter.clone_from(&src.coalesce_counter);
@@ -1789,7 +1800,7 @@ impl Bodies {
 
     /// Every per-body column has the same length.
     ///
-    /// The state is 33 parallel vectors indexed by body, and all but one of
+    /// The state is 34 parallel vectors indexed by body, and all but one of
     /// them have to agree on `len()`. A forgotten `push` — or a `compact` that
     /// skips a column — does not fail where it happens: it surfaces later as a
     /// wrong mass, a missing name, or an index panic deep in the force loop,
@@ -1807,7 +1818,7 @@ impl Bodies {
     /// are what `debug_assertions` gates.
     pub fn assert_columns_consistent(&self) {
         let n = self.x.len();
-        let columns: [(&str, usize); 31] = [
+        let columns: [(&str, usize); 33] = [
             ("y", self.y.len()),
             ("vx", self.vx.len()),
             ("vy", self.vy.len()),
@@ -1832,6 +1843,8 @@ impl Bodies {
             ("rung", self.rung.len()),
             ("dtl", self.dtl.len()),
             ("spin", self.spin.len()),
+            ("spin_x", self.spin_x.len()),
+            ("spin_y", self.spin_y.len()),
             ("pole", self.pole.len()),
             ("disrupting", self.disrupting.len()),
             ("coalesce_counter", self.coalesce_counter.len()),
@@ -1883,6 +1896,8 @@ impl Bodies {
         self.rung.push(MAX_RUNG);
         self.dtl.push(f64::INFINITY);
         self.spin.push(0.0);
+        self.spin_x.push(0.0);
+        self.spin_y.push(0.0);
         self.pole.push(None);
         self.disrupting.push(false);
         self.coalesce_counter.push(0);
@@ -1903,6 +1918,26 @@ impl Bodies {
     /// Linear scan for a body by stable ID. O(n); not on any hot path.
     pub fn index_of_id(&self, id: u64) -> Option<usize> {
         self.id.iter().position(|&v| v == id)
+    }
+
+    /// Spin angular momentum vector `[x, y, z]`.
+    #[inline]
+    pub fn spin_vec(&self, i: usize) -> [f64; 3] {
+        [self.spin_x[i], self.spin_y[i], self.spin[i]]
+    }
+
+    /// Replace all three spin components.
+    #[inline]
+    pub fn set_spin_vec(&mut self, i: usize, v: [f64; 3]) {
+        self.spin_x[i] = v[0];
+        self.spin_y[i] = v[1];
+        self.spin[i] = v[2];
+    }
+
+    /// Magnitude of the spin angular momentum.
+    #[inline]
+    pub fn spin_mag(&self, i: usize) -> f64 {
+        self.spin_x[i].hypot(self.spin_y[i]).hypot(self.spin[i])
     }
 
     /// Update a body's mass and recompute its radius from the mass–radius law.
@@ -1998,6 +2033,8 @@ impl Bodies {
                 self.rung[write] = self.rung[read];
                 self.dtl[write] = self.dtl[read];
                 self.spin[write] = self.spin[read];
+                self.spin_x[write] = self.spin_x[read];
+                self.spin_y[write] = self.spin_y[read];
                 self.pole[write] = self.pole[read];
                 self.disrupting[write] = self.disrupting[read];
                 self.coalesce_counter[write] = self.coalesce_counter[read];
@@ -2035,6 +2072,8 @@ impl Bodies {
         self.rung.truncate(write);
         self.dtl.truncate(write);
         self.spin.truncate(write);
+        self.spin_x.truncate(write);
+        self.spin_y.truncate(write);
         self.pole.truncate(write);
         self.disrupting.truncate(write);
         self.coalesce_counter.truncate(write);
