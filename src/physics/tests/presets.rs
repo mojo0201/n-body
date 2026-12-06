@@ -18,6 +18,7 @@
 //! panics inside `spawn_from_preset`.
 
 use super::super::*;
+use super::shared::physical;
 
 /// Every slug the library is expected to contain. Keeping the list in one
 /// place means a newly embedded preset updates exactly one constant and
@@ -3273,6 +3274,223 @@ fn every_scenario_spawns_a_usable_world() {
     hole.spawn(&mut b);
     assert!(b.kind.contains(&BodyKind::BlackHole));
     assert!(b.kind.contains(&BodyKind::Star));
+}
+
+fn scenario_body(b: &Bodies, name: &str) -> usize {
+    b.name
+        .iter()
+        .position(|n| n.as_deref() == Some(name))
+        .unwrap_or_else(|| panic!("scenario is missing '{name}'"))
+}
+
+/// `Scenario::apply` is the single bridge from settings to Bodies state. It
+/// must carry the aging multiplier into `evolution_rate` (the old load path
+/// wrote the previous rate before assigning the multiplier), the mass-transfer
+/// flag, and the UI/process switches it reports.
+#[test]
+fn scenario_apply_sets_the_expected_physics_state() {
+    for sc in all_scenarios() {
+        let mut b = Bodies::with_capacity(0);
+        sc.spawn(&mut b);
+        let run = sc.apply(&mut b);
+        let aging = sc.settings.aging_mult.max(1.0);
+        assert_eq!(run.aging_mult, aging, "{} aging multiplier", sc.slug);
+        assert_eq!(
+            run.speed,
+            sc.settings.speed.clamp(0.01, 100.0),
+            "{} speed",
+            sc.slug
+        );
+        assert_eq!(run.paused, sc.settings.paused, "{} paused", sc.slug);
+        assert_eq!(
+            run.mass_transfer, sc.settings.mass_transfer,
+            "{} mass transfer",
+            sc.slug
+        );
+        assert_eq!(run.gas_disk, sc.settings.gas_disk, "{} gas disk", sc.slug);
+        assert_eq!(
+            run.physical_mode, sc.settings.physical_mode,
+            "{} physical mode",
+            sc.slug
+        );
+        assert_eq!(
+            b.mass_transfer, sc.settings.mass_transfer,
+            "{} Bodies::mass_transfer",
+            sc.slug
+        );
+        assert_eq!(
+            b.evolution_rate,
+            evolution_rate_for_aging(aging),
+            "{} evolution rate",
+            sc.slug
+        );
+        assert!(b.evolution_rate > 0.0, "{} evolution disabled", sc.slug);
+    }
+}
+
+/// The giant-impact demo must actually reach the disruption regime and leave
+/// a debris disk. The old initial conditions crossed at only ~3 km/s, below
+/// the merge threshold, so the pair merged with no debris. The model's
+/// coalescence pass needs a dense sibling disk, so this demo stops at the
+/// impact and debris, not a coalesced moon.
+#[test]
+fn moon_impact_makes_a_debris_disk() {
+    let _mode = physical();
+    let sc = find_scenario("moon_impact").unwrap();
+    let mut b = Bodies::with_capacity(0);
+    sc.spawn(&mut b);
+    sc.apply(&mut b);
+
+    let mut impacted = false;
+    for _ in 0..60_000 {
+        advance(&mut b, DT);
+        if b.stats.impacts > 0 {
+            impacted = true;
+            break;
+        }
+    }
+    assert!(impacted, "Theia never produced a disruptive impact");
+    assert!(
+        b.origin.iter().any(|o| o.is_rubble()),
+        "the impact produced no debris"
+    );
+}
+
+/// The Algol-type demo must begin Roche-lobe transfer and keep both stars
+/// intact. The old preset-based version turned its 3.17 M☉ primary into a
+/// white dwarf before the transfer step, and its q = 4.5 exceeded the
+/// common-envelope limit even if it had survived.
+#[test]
+fn algol_scenario_transfers_mass_without_a_merger() {
+    let _mode = physical();
+    let sc = find_scenario("algol_transfer").unwrap();
+    let mut b = Bodies::with_capacity(0);
+    sc.spawn(&mut b);
+    sc.apply(&mut b);
+    let donor = scenario_body(&b, "Donor");
+    let companion = scenario_body(&b, "Companion");
+    let (donor0, companion0) = (b.m[donor], b.m[companion]);
+
+    for _ in 0..1_000 {
+        advance(&mut b, DT);
+    }
+    assert!(
+        b.events
+            .iter()
+            .any(|e| e.text.contains("began transferring mass")),
+        "the donor never began transferring mass"
+    );
+    assert!(
+        b.m[donor] < donor0,
+        "the donor did not lose mass: {} -> {}",
+        donor0,
+        b.m[donor]
+    );
+    assert!(
+        b.m[companion] > companion0,
+        "the companion did not gain mass: {} -> {}",
+        companion0,
+        b.m[companion]
+    );
+    assert_eq!(b.stats.merges, 0, "the pair merged instead of transferring");
+}
+
+/// The black-hole demo must feed the hole. The old 0.12 AU donor was outside
+/// both the 25-radii proximity gate and its Roche lobe, so it never transferred.
+#[test]
+fn black_hole_scenario_feeds_the_hole() {
+    let _mode = physical();
+    let sc = find_scenario("black_hole_accretion").unwrap();
+    let mut b = Bodies::with_capacity(0);
+    sc.spawn(&mut b);
+    sc.apply(&mut b);
+    let donor = scenario_body(&b, "Donor");
+    let hole = b
+        .kind
+        .iter()
+        .position(|k| *k == BodyKind::BlackHole)
+        .expect("scenario has no black hole");
+    let (donor0, hole0) = (b.m[donor], b.m[hole]);
+
+    for _ in 0..1_000 {
+        advance(&mut b, DT);
+    }
+    assert!(
+        b.events
+            .iter()
+            .any(|e| e.text.contains("began transferring mass")),
+        "the donor never began transferring mass"
+    );
+    assert!(
+        b.m[donor] < donor0,
+        "the donor lost no mass: {} -> {}",
+        donor0,
+        b.m[donor]
+    );
+    assert!(
+        b.m[hole] > hole0,
+        "the black hole gained no mass: {} -> {}",
+        hole0,
+        b.m[hole]
+    );
+    assert!(
+        b.rlof[donor],
+        "the donor detached; the accretion disk would go dark"
+    );
+    assert!(
+        accretion_level(&b, hole) > 0.9,
+        "the accretion disk was not fed"
+    );
+}
+
+/// The hot-Jupiter demo must move its giant inward. The test deliberately
+/// leaves the forced gas disk off and relies on the 5 Myr star's natural disk,
+/// so it does not toggle a process-global switch in the parallel suite.
+#[test]
+fn hot_jupiter_scenario_migrates_inward() {
+    let _mode = physical();
+    let sc = find_scenario("hot_jupiter_migration").unwrap();
+    let mut b = Bodies::with_capacity(0);
+    sc.spawn(&mut b);
+    sc.apply(&mut b);
+    let sun = 0;
+    let giant = scenario_body(&b, "Giant");
+    let before = orbit_info(&b, giant, sun).semi_major;
+    for _ in 0..20_000 {
+        advance(&mut b, DT);
+    }
+    let after = orbit_info(&b, giant, sun).semi_major;
+    assert!(
+        after < 0.999 * before,
+        "the giant did not migrate: {before} -> {after}"
+    );
+}
+
+/// The stellar-death demo's aging multiplier must reach the simulation. With
+/// the old ordering, the rate stayed at the previous value and the star never
+/// left the giant branch; with the rate applied, 1e8 should reach the remnant.
+#[test]
+fn stellar_death_scenario_reaches_a_remnant() {
+    let _mode = physical();
+    let sc = find_scenario("stellar_death").unwrap();
+    let mut b = Bodies::with_capacity(0);
+    sc.spawn(&mut b);
+    sc.apply(&mut b);
+    let sun = scenario_body(&b, "Sun");
+
+    let mut remnant = None;
+    for _ in 0..60_000 {
+        advance(&mut b, DT);
+        if b.kind[sun] != BodyKind::Star {
+            remnant = Some(b.kind[sun]);
+            break;
+        }
+    }
+    assert_eq!(
+        remnant,
+        Some(BodyKind::WhiteDwarf),
+        "the Sun did not reach the white-dwarf stage"
+    );
 }
 
 /// A user preset is parsed without panicking, and a bad belt kind becomes an

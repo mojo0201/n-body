@@ -2372,7 +2372,7 @@ fn section_generate(ui: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, act: &
         system_library(ui, st, view, act);
         ui.add_space(6.0);
         ui.separator();
-        scenario_list(ui, act);
+        scenario_list(ui, view, act);
         ui.add_space(6.0);
         ui.separator();
         random_system_controls(ui, st, view, act);
@@ -2381,7 +2381,7 @@ fn section_generate(ui: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, act: &
 
 /// Curated demonstration scenarios. They are separate from the measured
 /// library because they are experiments, not a catalogue entry.
-fn scenario_list(ui: &mut egui::Ui, act: &mut Actions) {
+fn scenario_list(ui: &mut egui::Ui, view: &ViewInfo, act: &mut Actions) {
     ui.label(
         RichText::new("Scenarios")
             .small()
@@ -2392,10 +2392,18 @@ fn scenario_list(ui: &mut egui::Ui, act: &mut Actions) {
             .small()
             .color(theme().colors.dim()),
     );
+    // A timeline replay is view-only: `update_locked` strips loads and edits
+    // from the action set. Disable the button rather than letting a click do
+    // nothing with no feedback.
+    let replaying = view.timeline.as_ref().is_some_and(|t| t.t_now.is_some());
     for sc in ph::all_scenarios() {
         ui.horizontal(|ui| {
-            if ui.button("Load").clicked() {
+            let load = ui.add_enabled(!replaying, egui::Button::new("Load"));
+            if load.clicked() {
                 act.load_scenario = Some(sc.slug.to_string());
+            }
+            if replaying {
+                load.on_hover_text("exit the timeline replay to load a scenario");
             }
             ui.label(RichText::new(sc.name).strong());
         });

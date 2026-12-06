@@ -75,33 +75,30 @@ impl SimState {
         {
             let warnings = sc.spawn(b);
             physics::log_preset_warnings(b, &warnings);
-            physics::set_gas_disk(sc.settings.gas_disk);
-            physics::set_physical_mode(sc.settings.physical_mode);
+            let run = sc.apply(b);
+            physics::set_gas_disk(run.gas_disk);
+            physics::set_physical_mode(run.physical_mode);
             b.sn_kicks = self.sn_kicks;
-            b.mass_transfer = sc.settings.mass_transfer;
-            self.mass_transfer = sc.settings.mass_transfer;
-            physics::set_evolution_rate(b, self.evolution_rate);
-            self.speed = sc.settings.speed.clamp(0.01, 100.0);
-            self.aging_mult = sc.settings.aging_mult.max(1.0);
-            self.paused = sc.settings.paused;
+            self.speed = run.speed;
+            self.aging_mult = run.aging_mult;
+            self.evolution_rate = b.evolution_rate;
+            self.paused = run.paused;
+            self.mass_transfer = run.mass_transfer;
             self.body_count = b.len();
             self.preset = Preset::Random;
             self.systems = 1;
+            self.spawn_job = None;
+            self.queued_spawn = None;
             self.last_loaded_preset = None;
             self.last_loaded_scenario = Some(slug.clone());
             ui_state.loaded_preset_slug = None;
             ui_state.selected_preset_slug = None;
             ui_state.pending_count = b.len();
+            lock_ok(&shared.history).clear();
+            self.replay = None;
+            self.replay_cache = None;
             self.fit(b, vp);
-            if let Some(name) = sc.settings.focus
-                && let Some(i) = b.name.iter().position(|n| n.as_deref() == Some(name))
-            {
-                self.selected = Some(b.id[i]);
-                self.follow = true;
-            } else {
-                self.selected = None;
-                self.follow = false;
-            }
+            self.focus_scenario(b, run.focus);
             self.orbit_buf_valid = false;
             shared.world_replaced();
             self.trail.clear();
@@ -375,7 +372,7 @@ impl SimState {
         }
         if let Some(v) = act.aging_mult {
             self.aging_mult = v.max(1.0);
-            self.evolution_rate = physics::time_unit_s() / SECONDS_PER_GYR * self.aging_mult;
+            self.evolution_rate = physics::evolution_rate_for_aging(self.aging_mult);
             physics::set_evolution_rate(b, self.evolution_rate);
         }
         if let Some(p) = act.pause_on_event {
@@ -385,6 +382,22 @@ impl SimState {
 }
 
 impl SimState {
+    /// Select and follow the body called `name`, if it exists.
+    ///
+    /// Used by the scenario Load and Reset paths. It also clears
+    /// `follow_smooth`, which otherwise interpolates from the previous
+    /// scenario's focus for a few frames.
+    pub(super) fn focus_scenario(&mut self, b: &Bodies, name: Option<&str>) {
+        self.selected = name.and_then(|name| {
+            b.name
+                .iter()
+                .position(|n| n.as_deref() == Some(name))
+                .map(|i| b.id[i])
+        });
+        self.follow = self.selected.is_some();
+        self.follow_smooth = None;
+    }
+
     /// Generate a random population on a worker thread and install it from
     /// `poll_spawn` when it is ready. Generating many systems takes seconds
     /// (each one runs its early evolution), which would otherwise freeze the
@@ -392,6 +405,9 @@ impl SimState {
     /// a request made meanwhile is queued, and a newer one replaces it, so
     /// dragging sliders cannot pile up heavy jobs.
     pub(super) fn begin_spawn(&mut self, count: usize, seed: u128) {
+        // A Generate action leaves any loaded scenario: otherwise pressing R
+        // later would reload the scenario the user thought they had left.
+        self.last_loaded_scenario = None;
         let systems = self.systems.clamp(1, physics::MAX_SOLAR_SYSTEMS);
         let options = self.random_options.for_system_count(systems);
         if self.spawn_job.is_some() {
@@ -449,12 +465,18 @@ impl SimState {
         };
         // A newer request supersedes this result: start it instead.
         if let Some((count, seed, systems, options)) = self.queued_spawn.take() {
-            if self.preset == Preset::Random && self.last_loaded_preset.is_none() {
+            if self.preset == Preset::Random
+                && self.last_loaded_preset.is_none()
+                && self.last_loaded_scenario.is_none()
+            {
                 self.start_spawn(count, seed, systems, options);
             }
             return;
         }
-        if self.preset != Preset::Random || self.last_loaded_preset.is_some() {
+        if self.preset != Preset::Random
+            || self.last_loaded_preset.is_some()
+            || self.last_loaded_scenario.is_some()
+        {
             return;
         }
         self.systems = job.systems;

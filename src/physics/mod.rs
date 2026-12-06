@@ -439,8 +439,8 @@ pub const WIND_ACCRETION_MAX_GM: f64 = 1000.0;
 pub const SN_KICK_SIGMA_KMS: f64 = 265.0;
 
 /// Demo rate: a 1 M☉ star would live about 10 time units (about 500 days).
-/// Not used by the app. `main.rs` sets the real rate, `time_unit_s() /
-/// SECONDS_PER_GYR`, times `aging_mult` (default 1.0).
+/// Not used by the app. The app sets the real rate through
+/// `evolution_rate_for_aging(aging_mult)` (default 1.0).
 pub const EVO_RATE_DEMO: f64 = 1.0;
 
 // White dwarf cooling, L ∝ M · t^(-α) with t the cooling age, in two regimes.
@@ -1106,6 +1106,26 @@ pub const CLASS_THERMAL_ULTRA_HOT_MAX: f64 = 2000.0;
 /// Seconds per simulation time unit, derived from `G`, `LEN_KM` and `MASS_KG`.
 pub fn time_unit_s() -> f64 {
     (G * (LEN_KM * 1000.0).powi(3) / (G_SI * MASS_KG)).sqrt()
+}
+
+/// Seconds in one Julian gigayear. The UI's star-aging multiplier is turned
+/// into `Bodies::evolution_rate` through this constant.
+pub const SECONDS_PER_GYR: f64 = 3.15576e16;
+
+/// Evolution rate in Gyr per simulation time unit for a star-aging multiplier.
+///
+/// A multiplier of 1 means a simulation time unit ages a star by the real time
+/// it represents, so stars do not visibly change during a session. The value
+/// is clamped to the sensible domain here so every caller (the UI slider, a
+/// scenario's `ScenarioSettings`, and save/restore) agrees on what an invalid
+/// multiplier means.
+pub fn evolution_rate_for_aging(aging_mult: f64) -> f64 {
+    let mult = if aging_mult.is_finite() {
+        aging_mult.max(1.0)
+    } else {
+        1.0
+    };
+    time_unit_s() / SECONDS_PER_GYR * mult
 }
 
 // ---- Enums -----------------------------------------------------------------

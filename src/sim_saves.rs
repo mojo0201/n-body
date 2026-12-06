@@ -186,24 +186,22 @@ impl SimState {
             self.replay_cache = None;
             let warnings = sc.spawn(b);
             physics::log_preset_warnings(b, &warnings);
-            physics::set_gas_disk(sc.settings.gas_disk);
-            physics::set_physical_mode(sc.settings.physical_mode);
+            let run = sc.apply(b);
+            physics::set_gas_disk(run.gas_disk);
+            physics::set_physical_mode(run.physical_mode);
             b.sn_kicks = self.sn_kicks;
-            b.mass_transfer = sc.settings.mass_transfer;
-            physics::set_evolution_rate(b, self.evolution_rate);
-            self.speed = sc.settings.speed.clamp(0.01, 100.0);
-            self.aging_mult = sc.settings.aging_mult.max(1.0);
-            self.paused = sc.settings.paused;
+            self.speed = run.speed;
+            self.aging_mult = run.aging_mult;
+            self.evolution_rate = b.evolution_rate;
+            self.paused = run.paused;
+            self.mass_transfer = run.mass_transfer;
             self.body_count = b.len();
-            if let Some(name) = sc.settings.focus
-                && let Some(i) = b.name.iter().position(|n| n.as_deref() == Some(name))
-            {
-                self.selected = Some(b.id[i]);
-                self.follow = true;
-            } else {
-                self.selected = None;
-                self.follow = false;
-            }
+            self.preset = Preset::Random;
+            self.systems = 1;
+            self.spawn_job = None;
+            self.queued_spawn = None;
+            self.last_loaded_preset = None;
+            self.focus_scenario(b, run.focus);
             self.orbit_buf_valid = false;
             shared.world_replaced();
             self.trail.clear();

@@ -54,9 +54,6 @@ mod trail;
 use trail::*;
 
 // Zoom range for the view: 1e-7 .. 1e5 px per Gm.
-/// Seconds in one Gyr (Julian years). Used to age stars in real time.
-const SECONDS_PER_GYR: f64 = 3.15576e16;
-
 const ZOOM_MIN: f32 = 1e-7;
 const ZOOM_MAX: f32 = 1e5;
 // A click that moves less than this many pixels is treated as a click
@@ -302,7 +299,7 @@ impl SimState {
             // Real time: one simulation time unit ages a star by exactly the
             // time it represents (`time_unit_s` seconds), so nothing visible
             // happens to a star during a session.
-            evolution_rate: physics::time_unit_s() / SECONDS_PER_GYR,
+            evolution_rate: physics::evolution_rate_for_aging(1.0),
             sn_kicks: true,
             aging_mult: 1.0,
             mass_transfer: true,
