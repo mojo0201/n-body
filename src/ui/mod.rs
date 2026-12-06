@@ -2448,7 +2448,6 @@ fn random_system_controls(ui: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, 
             .color(theme().colors.dim()),
         );
     }
-    early_evolution_row(ui, st);
     seed_row(ui, st, view);
     population_status_line(ui, view);
     if view.generating {
@@ -2547,38 +2546,6 @@ fn age_row(ui: &mut egui::Ui, st: &mut UiState) {
             .small()
             .color(theme().colors.dim()),
         );
-    }
-}
-
-/// Early evolution is on by default, but only where it is physical.
-///
-/// The checkbox is disabled and shown unchecked when the single-system
-/// constraints exclude young systems (a fixed old age or a remnant primary).
-/// Multi-system generation leaves it enabled: each young system in the field
-/// mixture gets its own early pass.
-fn early_evolution_row(ui: &mut egui::Ui, st: &UiState) {
-    let allowed = st.random_options().allows_early_evolution();
-    let mut early = ph::early_evolution() && allowed;
-    let response = ui.add_enabled(
-        allowed,
-        egui::Checkbox::new(&mut early, "early evolution (young systems)"),
-    );
-    if response
-        .on_hover_text(
-            "young systems first run a time-compressed gas-disk and relaxation \
-             phase; older systems are taken as already settled",
-        )
-        .changed()
-    {
-        ph::set_early_evolution(early);
-    }
-    if !allowed {
-        let reason = if st.random_primary.is_remnant() {
-            "remnant systems have no young star to evolve"
-        } else {
-            "only systems younger than 0.5 Gyr run early evolution"
-        };
-        ui.label(RichText::new(reason).small().color(theme().colors.dim()));
     }
 }
 

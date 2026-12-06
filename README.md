@@ -485,7 +485,8 @@ arbitrary overrides: a black hole is a massive progenitor that has had time to
 die, a 12 Gyr single star is necessarily low-mass, and a remnant's slider has a
 type-dependent minimum age. Early evolution is on by default but only runs for
 systems younger than 0.5 Gyr (the gas-disk phase is part of that young pass);
-the control is disabled when the chosen type or age excludes young systems.
+old and remnant systems skip it automatically. The global switch lives in
+**Advanced > Physics**.
 
 With more than one system, the type and age controls are hidden and the
 population uses the realistic field mixture. Forcing every system in a cluster
