@@ -1259,21 +1259,25 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
     let (big, small) = if b.m[i] >= b.m[j] { (i, j) } else { (j, i) };
 
     if b.origin[i].is_rubble() && b.origin[j].is_rubble() {
-        // Inside a planet's Roche limit nothing sticks, and the tiny escape
-        // speeds of ring-sized bodies would make even the gentle shear of a
-        // ring look like a catastrophic impact: bounce instead.
+        // A pair of rubble-pile bodies never fragments. Their mutual escape
+        // speed is set by their tiny masses, so the impact model's
+        // "relative speed × escape speed" test reads ordinary disk shear as a
+        // catastrophic collision: a circumplanetary disk would turn itself
+        // into a fragment cascade, and nothing here damps it (there is no gas
+        // and no strength model). Rubble merges when it is slow and bounces
+        // when it is fast; the unresolved part of a real cascade is what the
+        // `dust` field models. Inside a planet's Roche limit nothing sticks at
+        // all — the ejection speeds are low enough that accretion there would
+        // be an artefact.
         if ratio < ROCHE_BOUNCE_VRATIO && inside_common_roche(b, i, j) {
             rubble_bounce(b, i, j, rr);
-            return;
-        }
-        if ratio < RUBBLE_COALESCE_VRATIO {
+        } else if ratio < RUBBLE_COALESCE_VRATIO {
             merge(b, i, j);
             b.stats.coalesces += 1;
-            return;
-        } else if ratio < RUBBLE_BOUNCE_VRATIO.max(RUBBLE_COALESCE_VRATIO) {
+        } else {
             rubble_bounce(b, i, j, rr);
-            return;
         }
+        return;
     }
 
     if bb > HIT_RUN_B && ratio > HIT_RUN_VEL_RATIO {
