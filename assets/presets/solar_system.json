@@ -214,7 +214,8 @@
                     "a_au": 0.0766050,
                     "e": 0.1623,
                     "m_earth": 1.12e-6,
-                    "density_gcc": 2.6
+                    "density_gcc": 2.6,
+                    "origin": "irregular_moon"
                 }
             ]
         },
@@ -299,7 +300,8 @@
                     "a_au": 0.08655,
                     "e": 0.1634,
                     "m_earth": 1.398e-6,
-                    "density_gcc": 1.65
+                    "density_gcc": 1.65,
+                    "origin": "irregular_moon"
                 }
             ]
         },
@@ -397,7 +399,8 @@
                     "a_au": 0.0023714,
                     "e": 0.000016,
                     "m_earth": 0.00359,
-                    "density_gcc": 2.06
+                    "density_gcc": 2.06,
+                    "origin": "irregular_moon"
                 },
                 {
                     "name": "Nereid",
@@ -405,7 +408,8 @@
                     "a_au": 0.0368576,
                     "e": 0.7507,
                     "m_earth": 5.19e-6,
-                    "density_gcc": 1.5
+                    "density_gcc": 1.5,
+                    "origin": "irregular_moon"
                 }
             ]
         },

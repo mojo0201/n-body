@@ -790,8 +790,9 @@ pub(in crate::physics) fn spawn_ms_frame(
         let a_moon = a_lo_m * (a_hi_m / a_lo_m).powf(mrng.next_f64());
         let angle = mrng.next_f64() * std::f64::consts::TAU;
         let m_moon = pm * 10f64.powf(-2.5 + mrng.next_f64() * 1.0);
-        // Giant-impact moons start close to the planet's equatorial plane
-        // (the Moon: 5 degrees from the ecliptic, not Earth's equator).
+        // Giant-impact moons start close to the planet's equatorial plane.
+        // The Moon's present 5° tilt to the ecliptic is a later tidal/orbital
+        // history, not its formation plane.
         let n_orb = satellite_plane_normal(b, pi);
         let tilt = tilt_rayleigh(tilt_key(&[angle, a_moon]), 4.0);
         let moon_idx =

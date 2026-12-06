@@ -1461,6 +1461,26 @@ fn preset_moon_can_be_irregular() {
     assert!(!b.origin[moon].is_small_body());
 }
 
+/// The Solar System's captured moons are tagged as irregular, while its
+/// regular satellites keep the ordinary spawn origin. This is what keeps the
+/// captured moons out of the mean regular-satellite plane used by rings and
+/// newly added moons.
+#[test]
+fn solar_system_irregular_moons_are_tagged() {
+    let mut b = Bodies::with_capacity(0);
+    spawn_solar_system(&mut b);
+    for name in ["Himalia", "Phoebe", "Triton", "Nereid"] {
+        let i = find_named(&b, name).unwrap_or_else(|| panic!("missing {name}"));
+        assert_eq!(b.origin[i], BodyOrigin::IrregularMoon, "{name}");
+        assert!(!b.origin[i].is_small_body(), "{name} must stay a moon");
+        assert_eq!(class_name(&b, i), "irregular moon", "{name}");
+    }
+    for name in ["Ganymede", "Iapetus", "Titania"] {
+        let i = find_named(&b, name).unwrap_or_else(|| panic!("missing {name}"));
+        assert_eq!(b.origin[i], BodyOrigin::Spawned, "{name} is a regular moon");
+    }
+}
+
 /// A preset ring spawns its declared particle count, inside its declared band,
 /// with the declared share of the planet's mass.
 #[test]

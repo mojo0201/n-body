@@ -3575,6 +3575,47 @@ fn m_add_ring_particles_in_radii_band() {
     assert!(add_ring(&mut b, 0, 25, &mut rng).is_empty());
 }
 
+/// The public equatorial wrapper follows the planet's stored pole; the legacy
+/// `add_ring_with` remains the orbital-plane entry point.
+#[test]
+fn m_ring_with_equatorial_and_legacy_orbital_planes() {
+    let au = au_in_gm();
+    let mut b = Bodies::with_capacity(64);
+    b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let p = b.push(5.0 * au, 0.0, 0.0, 10.0, 317.8, BodyKind::Planet);
+    b.r[p] = 1e6;
+    b.bulk_density[p] = 1.0;
+    b.pole[p] = Some([0.6, 0.0, 0.8]);
+    let c = [b.x[p], b.y[p], b.z[p], b.vx[p], b.vy[p], b.vz[p]];
+
+    let mut rng = XorShift::new(3);
+    let eq = add_ring_with_equatorial(&mut b, p, 8, 1e-4, 1.4, 2.6, &mut rng);
+    assert_eq!(eq.len(), 8);
+    for &k in &eq {
+        let n = orbit_normal(&b, k, c);
+        let dot = (n[0] * 0.6 + n[2] * 0.8).clamp(-1.0, 1.0);
+        assert!(
+            dot > 0.9999,
+            "equatorial ring particle is {:.2}° from the pole",
+            dot.acos().to_degrees()
+        );
+    }
+
+    let orbit = planet_orbital_normal(&b, p);
+    let mut rng = XorShift::new(4);
+    let old = add_ring_with(&mut b, p, 8, 1e-4, 1.4, 2.6, &mut rng);
+    assert_eq!(old.len(), 8);
+    for &k in &old {
+        let n = orbit_normal(&b, k, c);
+        let dot = (n[0] * orbit[0] + n[1] * orbit[1] + n[2] * orbit[2]).clamp(-1.0, 1.0);
+        assert!(
+            dot > 0.9999,
+            "legacy ring particle is {:.2}° from the orbital plane",
+            dot.acos().to_degrees()
+        );
+    }
+}
+
 /// `body_count` is a *soft* ceiling: the primary is always spawned, even
 /// when `body_count` is 0. This documents the actual behaviour of
 /// `spawn_system` (the body budget applies to everything after the primary).
@@ -3690,6 +3731,47 @@ fn m_satellite_plane_prefers_pole_then_existing_moons() {
     b.pole[p] = Some([0.0, 0.6, 0.8]);
     let from_pole = satellite_plane_normal(&b, p);
     assert!((from_pole[1] - 0.6).abs() < 1e-12 && (from_pole[2] - 0.8).abs() < 1e-12);
+}
+
+/// A captured moon must not tilt the mean regular-satellite plane. The regular
+/// moon lies in +z and the irregular one in +x; averaging both would move the
+/// normal away from +z.
+#[test]
+fn m_satellite_plane_ignores_irregular_moons() {
+    let au = au_in_gm();
+    let mut b = Bodies::with_capacity(8);
+    b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let p = b.push(5.0 * au, 0.0, 0.0, 10.0, 317.8, BodyKind::Planet);
+    b.bulk_density[p] = 1.0;
+    b.r[p] = b.radius_now(p);
+
+    let regular = push_circular_about(
+        &mut b,
+        p,
+        [0.0, 0.0, 1.0],
+        (0.0, 0.0),
+        0.02 * au,
+        0.3,
+        1e-6,
+        BodyKind::Planet,
+    );
+    let irregular = push_circular_about(
+        &mut b,
+        p,
+        [1.0, 0.0, 0.0],
+        (0.0, 0.0),
+        0.03 * au,
+        1.1,
+        1e-6,
+        BodyKind::Planet,
+    );
+    b.origin[irregular] = BodyOrigin::IrregularMoon;
+    b.refresh_parent_cache();
+    assert_eq!(find_parent(&b, regular), Some(p));
+    assert_eq!(find_parent(&b, irregular), Some(p));
+
+    let n = satellite_plane_normal(&b, p);
+    assert!(n[2] > 0.9999, "irregular moon pulled the plane to {n:?}");
 }
 
 /// The irregular-moon tilt is 120–160° at the realistic scale and exactly

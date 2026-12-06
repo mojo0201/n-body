@@ -37,7 +37,8 @@ pub const SAVE_FORMAT: &str = "nbody-rust-save";
 ///
 /// Version 5 added the per-body `pole` (equatorial spin axis). Version 4
 /// files load unchanged with `pole = None`, so their satellites and rings fall
-/// back to the mean regular-satellite plane, then the orbital plane.
+/// back to the mean regular-satellite plane, then the orbital plane. Poles are
+/// normalised on save and load; a zero or non-finite pole is rejected.
 ///
 /// Version 4 added the `damocloid`, `active_asteroid`, `interstellar_comet`
 /// and `irregular_moon` origins. Version 3 files load unchanged (no field was
@@ -282,6 +283,19 @@ fn need_finite(what: &str, vals: &[f64]) -> Result<(), String> {
     }
 }
 
+/// Normalise a saved spin pole, rejecting zero, non-finite or overflowing
+/// vectors. `hypot` is used instead of squaring so a large-but-finite pole
+/// does not overflow to infinity before it can be normalised.
+fn normalize_pole(what: &str, p: [f64; 3]) -> Result<[f64; 3], String> {
+    let len = p[0].hypot(p[1]).hypot(p[2]);
+    if !p.iter().all(|v| v.is_finite()) || !len.is_finite() || !(len > 0.0) {
+        return Err(format!(
+            "{what} has a spin pole that is not a finite, non-zero vector"
+        ));
+    }
+    Ok([p[0] / len, p[1] / len, p[2] / len])
+}
+
 fn finite_or(v: f64, fallback: f64) -> f64 {
     if v.is_finite() { v } else { fallback }
 }
@@ -339,8 +353,9 @@ fn capture_bodies(b: &Bodies) -> Result<(Vec<BodySave>, Vec<usize>), String> {
     let mut remap = vec![usize::MAX; n];
     let mut bodies: Vec<BodySave> = Vec::with_capacity(n);
     for i in (0..n).filter(|&i| !b.dead[i]) {
+        let what = format!("body #{}", b.id[i]);
         need_finite(
-            &format!("body #{}", b.id[i]),
+            &what,
             &[
                 b.x[i],
                 b.y[i],
@@ -356,16 +371,17 @@ fn capture_bodies(b: &Bodies) -> Result<(Vec<BodySave>, Vec<usize>), String> {
                 b.m_init[i],
             ],
         )?;
-        if let Some(pole) = b.pole[i] {
-            need_finite(&format!("body #{}", b.id[i]), &pole)?;
-        }
+        let pole = match b.pole[i] {
+            Some(p) => Some(normalize_pole(&what, p)?),
+            None => None,
+        };
         remap[i] = bodies.len();
-        bodies.push(capture_body(b, i));
+        bodies.push(capture_body(b, i, pole));
     }
     Ok((bodies, remap))
 }
 
-fn capture_body(b: &Bodies, i: usize) -> BodySave {
+fn capture_body(b: &Bodies, i: usize, pole: Option<[f64; 3]>) -> BodySave {
     BodySave {
         id: b.id[i],
         name: b.name[i].clone(),
@@ -384,7 +400,7 @@ fn capture_body(b: &Bodies, i: usize) -> BodySave {
         dtl: b.dtl[i].is_finite().then_some(b.dtl[i]),
         bulk_density: b.bulk_density[i],
         spin: b.spin[i],
-        pole: b.pole[i],
+        pole,
         age_gyr: b.age_gyr[i],
         m_init: b.m_init[i],
         rung: b.rung[i],
@@ -569,9 +585,6 @@ fn restore_bodies(nb: &mut Bodies, s: &SimSave) -> Result<(), String> {
                 bs.m_init,
             ],
         )?;
-        if let Some(pole) = bs.pole {
-            need_finite(&what, &pole)?;
-        }
         if bs.m < 0.0 || bs.r < 0.0 {
             return Err(format!("{what} has a mass or radius that is not valid"));
         }
@@ -601,13 +614,7 @@ fn restore_body(nb: &mut Bodies, bs: &BodySave) -> Result<(), String> {
     nb.bulk_density[i] = bs.bulk_density;
     nb.spin[i] = bs.spin;
     nb.pole[i] = match bs.pole {
-        Some(p) => {
-            let len = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
-            if !(len > 0.0) {
-                return Err(format!("body #{} has a zero pole", bs.id));
-            }
-            Some([p[0] / len, p[1] / len, p[2] / len])
-        }
+        Some(p) => Some(normalize_pole(&format!("body #{}", bs.id), p)?),
         None => None,
     };
     nb.age_gyr[i] = bs.age_gyr;
@@ -1020,6 +1027,34 @@ mod tests {
         restore_save(&mut c, &old).unwrap();
         assert_eq!(c.len(), n);
         assert!(c.pole.iter().all(Option::is_none));
+    }
+
+    /// Poles are stored as unit vectors. A non-unit pole is normalised on save
+    /// and load; a zero or non-finite pole is refused instead of becoming a
+    /// silent fallback to the orbital plane.
+    #[test]
+    fn saved_poles_are_normalized_and_invalid_ones_are_rejected() {
+        let mut a = Bodies::with_capacity(1);
+        let i = a.push(1.0, 2.0, 0.1, 0.2, 1.0, BodyKind::Planet);
+        a.pole[i] = Some([0.0, 3.0, 4.0]);
+        let file = capture_save(&a, test_app()).unwrap();
+        assert_eq!(file.sim.bodies[0].pole, Some([0.0, 0.6, 0.8]));
+
+        let mut b = Bodies::with_capacity(1);
+        restore_save(&mut b, &file).unwrap();
+        let p = b.pole[0].expect("normalised pole survives the restore");
+        assert!((p[1] - 0.6).abs() < 1e-12 && (p[2] - 0.8).abs() < 1e-12);
+
+        a.pole[i] = Some([0.0, 0.0, 0.0]);
+        assert!(capture_save(&a, test_app()).is_err());
+        a.pole[i] = Some([f64::NAN, 0.0, 1.0]);
+        assert!(capture_save(&a, test_app()).is_err());
+
+        let mut bad = file.clone();
+        bad.sim.bodies[0].pole = Some([0.0, 0.0, 0.0]);
+        assert!(restore_save(&mut b, &bad).is_err());
+        assert_eq!(b.len(), 1, "a failed restore must not replace the state");
+        assert!(b.pole[0].is_some());
     }
 
     #[test]

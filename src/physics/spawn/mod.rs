@@ -205,8 +205,8 @@ pub const RING_WARN_MASS_FRAC: f64 = 1e-3;
 
 /// Add a ring of up to 30 particles between 1.4 and 2.6 planet radii, with the
 /// edit panel's default mass, in the planet's equatorial plane. Logs the event,
-/// since the panel path is a user action; `add_ring_with` stays silent for the
-/// preset path.
+/// since the panel path is a user action; `add_ring_with_equatorial` stays
+/// silent for the preset path.
 pub fn add_ring(b: &mut Bodies, i: usize, n: usize, rng: &mut XorShift) -> Vec<usize> {
     let out = add_ring_with_satellite_plane(
         b,
@@ -226,6 +226,28 @@ pub fn add_ring(b: &mut Bodies, i: usize, n: usize, rng: &mut XorShift) -> Vec<u
 }
 
 /// Add a ring of up to 30 particles of `mass_frac · m_planet` between `r_in` and
+/// `r_out` planet radii, on circular orbits in the planet's equatorial plane.
+///
+/// This is the public equatorial counterpart to the legacy orbital-plane
+/// `add_ring_with`. The radial band and mass are parameters because a preset
+/// wants the measured numbers (Saturn: 1.24–2.33 R_Saturn, ~2.6e-8 of its mass)
+/// while the edit panel wants something visible. Draws come from the caller's
+/// stream; a preset passes a private one, since `place_preset_planet`'s draw
+/// order is a reproducibility contract. Unlike `add_ring`, this does not log a
+/// user event.
+pub fn add_ring_with_equatorial(
+    b: &mut Bodies,
+    i: usize,
+    n: usize,
+    mass_frac: f64,
+    r_in: f64,
+    r_out: f64,
+    rng: &mut XorShift,
+) -> Vec<usize> {
+    add_ring_with_satellite_plane(b, i, n, mass_frac, r_in, r_out, rng)
+}
+
+/// Add a ring of up to 30 particles of `mass_frac · m_planet` between `r_in` and
 /// `r_out` planet radii, on circular orbits in the planet's orbital plane.
 ///
 /// The radial band and mass are parameters because a *preset* wants the measured
@@ -234,9 +256,9 @@ pub fn add_ring(b: &mut Bodies, i: usize, n: usize, rng: &mut XorShift) -> Vec<u
 /// passes a private one, since `place_preset_planet`'s draw order is a
 /// reproducibility contract.
 ///
-/// This is the old orbital-plane entry point. New callers should use
-/// `add_ring_with_satellite_plane` so the ring follows the planet's equator;
-/// `add_ring_with_tilt` exists for a preset that explicitly overrides it.
+/// This is the legacy orbital-plane entry point. New callers that want the
+/// planet's equator should use `add_ring_with_equatorial`; a preset that
+/// explicitly overrides the plane uses the private `add_ring_with_tilt`.
 pub fn add_ring_with(
     b: &mut Bodies,
     i: usize,
@@ -705,8 +727,9 @@ pub(super) fn planet_orbital_normal(b: &Bodies, planet: usize) -> [f64; 3] {
 /// Plane that a new regular satellite or ring should follow.
 ///
 /// Priority: the planet's stored spin pole; the mass-weighted mean orbit normal
-/// of its regular satellites and ring particles (which keeps a v4 save, whose
-/// bodies have no pole, visually unchanged); the planet's orbital plane.
+/// of its regular satellites and ring particles (for a v4 save, whose bodies
+/// have no pole, this preserves the old result only when the planet has no
+/// regular satellites); the planet's orbital plane.
 pub(in crate::physics) fn satellite_plane_normal(b: &Bodies, planet: usize) -> [f64; 3] {
     if let Some(pole) = b.pole[planet]
         && let Some(n) = unit3(pole)

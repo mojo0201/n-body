@@ -221,8 +221,8 @@ every later draw.
   177.4°, Earth 23.44°, Mars 25.19°, Jupiter 3.13°, Saturn 26.73°, Uranus
   97.77°, Neptune 28.32°, Pluto 122.53° and Chariklo 57.8°. This is what puts
   Saturn's rings at 26.7° and Uranus' at 97.8° instead of nearly flat. Pole
-  nodes default to 0, matching the preset moons' `node_deg` convention; the
-  measured magnitudes are what the ring/moon alignment pins.
+  nodes default to 0; the measured magnitudes are what the ring/moon alignment
+  pins, while the azimuth is not currently measured.
 - The octree, osculating elements, moon orbits, orbit lines and the timeline are
   all 3D; nothing is projected onto the ecliptic.
 
@@ -359,10 +359,11 @@ every later draw.
   The three new preset files are `damocloid.json`, `active_asteroid.json`
   and `irregular_moon.json`; the canonical names are accepted by the preset
   parser and by saves (format version 5).
-- Rings are up to 30 icy particles in the planet's equatorial plane (`add_ring`:
-  the panel's slider spawns 1e-4 of the planet's mass over 1.4–2.6 R_p — visible
-  but ~4000× Saturn's 2.6e-8). A preset declares the measured ring instead, in
-  planet radii: `"rings": { "particles": 30, "mass_frac": 2.6e-8, "r_in": 1.24,
+- Rings are up to 30 icy particles in the planet's equatorial plane (`add_ring`
+  and `add_ring_with_equatorial`: the panel's slider spawns 1e-4 of the planet's
+  mass over 1.4–2.6 R_p — visible but ~4000× Saturn's 2.6e-8). The legacy
+  `add_ring_with` keeps the old orbital-plane behaviour. A preset declares the
+  measured ring instead, in planet radii: `"rings": { "particles": 30, "mass_frac": 2.6e-8, "r_in": 1.24,
   "r_out": 2.33 }`; an optional `"inc_deg"`/`"node_deg"` overrides the
   planet's pole for a deliberately non-equatorial ring. The particles come from
   their own seeded stream, so a ring never renumbers a preset's phases, and an
