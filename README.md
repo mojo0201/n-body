@@ -353,16 +353,16 @@ every later draw.
   no system exceeds its requested body count; single-star systems only,
   since a 5–30 AU orbit is not stable beside a companion. A preset can author
   either with `"origin": "centaur"` / `"neo"`.
-- Four more origins are available to presets and the spawn menu:
+- Four more origins are available to presets:
   **Damocloid** (dark Halley-type asteroid), **active asteroid** (main-belt
   body with a coma; it feeds the same tail/dust path as a comet),
   **interstellar comet** (an icy 2I/Borisov-like visitor) and **irregular
   moon** (a captured retrograde moon declared inside a preset planet's
-  `moons` array with `"origin": "irregular_moon"`). The panel's Spawn row
-  injects an interstellar object or a rogue planet into the live system.
-  The three new preset files are `damocloid.json`, `active_asteroid.json`
-  and `irregular_moon.json`; the canonical names are accepted by the preset
-  parser and by saves (format version 6).
+  `moons` array with `"origin": "irregular_moon"`). The canonical names are
+  accepted by the preset parser and by saves (format version 6). The
+  underlying `spawn_interstellar_object` / `spawn_rogue_planet` helpers stay
+  available to code and tests; the Generate tab no longer exposes direct
+  visitor buttons.
 - Rings are up to 30 icy particles in the planet's equatorial plane (`add_ring`
   and `add_ring_with_equatorial`: the panel's slider spawns 1e-4 of the planet's
   mass over 1.4–2.6 R_p — visible but ~4000× Saturn's 2.6e-8). The legacy
@@ -469,6 +469,28 @@ every later draw.
   the hole are painted before its shadow and bodies in front of it after, so the
   shadow occludes what is behind it without swallowing what is in front.
 
+### Generate tab
+
+The Generate tab is a scrollable library of the 39 real-system presets. Each
+row shows the system name, primary type, planet count and age; selecting a row
+shows its reference, mass, metallicity, moons, companions and belts, with a
+**Load system** button. The Solar System keeps its dedicated spawn path.
+
+Below the library, **Random system** generates a realistic field population.
+For a single system, the primary-type selector offers Any, single star,
+binary/multiple, brown dwarf, white dwarf, neutron star and black hole, and the
+age can be drawn from the star-formation history or fixed with a slider. These
+are *constraints on the same IMF, age distribution and remnant relations*, not
+arbitrary overrides: a black hole is a massive progenitor that has had time to
+die, a 12 Gyr single star is necessarily low-mass, and a remnant's slider has a
+type-dependent minimum age. Early evolution is on by default but only runs for
+systems younger than 0.5 Gyr (the gas-disk phase is part of that young pass);
+the control is disabled when the chosen type or age excludes young systems.
+
+With more than one system, the type and age controls are hidden and the
+population uses the realistic field mixture. Forcing every system in a cluster
+to the same primary type or age would be an artificial population.
+
 ## Boosts and physical mode
 
 Real tidal, Poynting–Robertson and Yarkovsky rates are far too slow to see, so they
@@ -502,7 +524,7 @@ body count while building it, so its cap holds for whatever the preset contains
 
 ```
 cargo run --release --bin nbody-rust       # the app
-cargo test --lib                           # 839 headless physics tests
+cargo test --lib                           # 847 headless physics tests
 cargo clippy --all-targets -- -D warnings  # what CI enforces
 scripts/ci.sh                              # the whole gate
 scripts/ci-slow.sh                         # the 15 ignored tests, ~27 min

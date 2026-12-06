@@ -17,7 +17,7 @@ Build and run:
 
 Test:
 
-- `cargo test --lib` — 839 headless physics tests; 15 are `#[ignore]`d.
+- `cargo test --lib` — 847 headless physics tests; 15 are `#[ignore]`d.
 - `scripts/ci-slow.sh` — the 15 ignored slow tests, run serially, ~27 min. Use before a release or when touching the spawner, early-evolution, or moon code.
 - `scripts/ci.sh` — the whole gate: clippy, rustfmt, unit tests, release headless, CLI contract, examples build, sweep.sh format. Run before pushing.
 
@@ -54,6 +54,7 @@ Two threads share `Bodies` behind a mutex:
 
 - Rust 2024; match surrounding conventions (struct-of-arrays indexing, `matches!`, let-chains).
 - NaN-safe numeric comparisons: write `!(x > 0.0)`, not `x <= 0.0`.
+- Random Generate type/age are constraints on the realistic sampler, not free overrides. `SpawnOptions::default()` must stay bit-identical to the pre-options path; multi-system generation drops the constraints, and early evolution stays young-only (default on, never forced onto old systems).
 - Never change `XorShift::next_u32` (`src/physics/rng.rs`) — its exact bit sequence is a reproducibility contract.
 - Only use glyphs the embedded fonts carry. egui is built without its bundled fonts (`epaint_default_fonts` is not in `Cargo.lock`), so `theme::MONO_CHAIN` and friends *are* the whole font stack, and a code point none of them maps renders as a blank box with no warning. `theme::tests::every_literal_glyph_exists_in_the_embedded_fonts` walks every string and char literal under `src/` and fails on anything undrawable; DejaVu Sans has the widest coverage and closes every chain.
 - Never add a random draw to an existing spawn path: it renumbers every later generated system. New features use a private RNG seeded from the object (see `src/physics/AGENTS.md`).
