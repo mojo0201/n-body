@@ -242,14 +242,26 @@ every later draw.
   slow head-on encounters merge, grazing fast ones hit-and-run, and
   high-energy impacts fragment. Stars, brown dwarfs, and compact remnants
   remain merge-only.
+- Each pair is resolved at its own **time of contact**, reconstructed from the
+  swept segment, then advanced over the rest of the step. A fast impactor
+  therefore merges/flashes where it actually hit, not where it ended the step.
 - The live disruption threshold combines the gravity regime with a material
   strength regime derived from `BodyClass`, bulk density, porosity, and radius;
-  `q_star_rd` remains the Earth-density gravity reference used by regression
-  tests. Small bodies get a proportionally lower resolved-fragment floor, so a
-  high-speed dwarf-planet collision can fragment instead of always merging.
-- Fragments conserve mass, momentum, and angular momentum. The fragment count
-  and the largest-remnant mass are still sub-grid estimates; there is no
-  collisional cascade or hydrocode.
+  it is evaluated for the **more fragile** collider, so a comparable-mass hit
+  disrupts both. `q_star_rd` remains the Earth-density gravity reference used by
+  regression tests.
+- The accretion→erosion transition is a ramp over `MERGE_BLEND` of the merge
+  velocity boundary, not a hard threshold; grazing impacts above `X_HIT_RUN_MAX`
+  in `Q/Q*_D` disrupt instead of hit-and-running. A slow graze lofts less disk.
+- Fragments conserve mass, momentum, and angular momentum, inherit (or blend)
+  the parents' bulk density, and get a mass–velocity ejecta law; the disk is
+  sampled with an inward-weighted surface-density profile. A survivor whose
+  spin exceeds the strengthless breakup limit sheds the excess as an equatorial
+  debris pair instead of keeping an impossible rotation.
+- Resolved pairs carry no post-collision immunity; only newborn fragments do
+  (they are created inside another body's contact sphere).
+- The fragment count and the largest-remnant mass are still sub-grid estimates;
+  there is no collisional cascade or hydrocode.
 
 **Tides and spin**
 - Planets and moons have spin (day length lazily initialised: 10 h giants, 24 h

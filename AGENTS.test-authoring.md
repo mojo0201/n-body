@@ -14,7 +14,7 @@ For every change, walk this list and cover whatever applies:
    - integrator dispatch: `BH_THRESHOLD` (600), `PAR_DIRECT_MIN` (150),
      `DIRECT_ACTIVE_MAX` (64), `PAR_WORK_MIN`, `YOSHIDA_MAX_N` (1500),
      `YOSHIDA_WORK_MAX`; rung edges in `rung_for` / `MAX_RUNG` (8).
-   - collisions: `MERGE_VEL_RATIO`, `HIT_RUN_VEL_RATIO`, `HIT_RUN_B` (b→0 vs b→1).
+   - collisions: `MERGE_VEL_RATIO`, `MERGE_B_WEIGHT`, `MERGE_BLEND`, `X_HIT_RUN_MAX`, `HIT_RUN_VEL_RATIO`, `HIT_RUN_B` (b→0 vs b→1).
    - post-Newtonian: `PN_COUPLING_MIN`, `GW_REL_V2_MIN`.
    - evolution: `STAR_M_MIN`, `EVO_MASSIVE_M`, `EVO_BH_PROGENITOR_M`, plus each
      remnant branch.
