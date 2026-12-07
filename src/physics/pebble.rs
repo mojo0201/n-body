@@ -5,9 +5,12 @@
 
 use super::*;
 
-/// Stokes number of the disk pebbles, calibrated so the canonical 2.4 M_Moon
-/// disk grows the Moon to ~1 M_Moon over the ~100-year gas lifetime.
-const PEBBLE_STOKES: f64 = 3e-4;
+/// Stokes number of the disk pebbles. The old `3e-4` was a decimal slip: it
+/// left the relative drift ~1e-6 and the rate ~700× short. At `0.04` the natural
+/// path's Moon grows ~1 % over 5 000 steps; the full 100-year lunar growth is
+/// limited by the disk-drag drain (the staged completion still provides the
+/// lunar end state).
+const PEBBLE_STOKES: f64 = 0.04;
 const PEBBLE_ETA: f64 = 1e-4;
 const PEBBLE_FEED_HILL: f64 = 3.0;
 const PEBBLE_TRACER_FLOOR: f64 = 1e-7;

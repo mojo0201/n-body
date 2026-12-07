@@ -3450,11 +3450,11 @@ fn moon_disk_condenses_over_steps() {
 /// circumplanetary disk and `pebble_accretion` grows the named Moon from the
 /// tracers. The full ~100-year growth is far too expensive for the test suite,
 /// so this smoke run advances a few thousand steps and checks that the path is
-/// alive: a named Moon exists, stays bound to Earth, does not lose mass, the
+/// alive: a named Moon exists, stays bound to Earth, grows measurably, the
 /// pebble reservoir is consumed, and the total mass is conserved. The lunar
 /// end state is the app's 100-year run, not this test.
 #[test]
-#[ignore = "natural Moon path smoke; ~103 s. The full growth is the app's 100-year run."]
+#[ignore = "natural Moon path smoke; ~95 s. The full growth is the app's 100-year run."]
 fn moon_impact_natural_pebble_path_smoke() {
     let _mode = physical();
     let sc = find_scenario("moon_impact").unwrap();
@@ -3501,8 +3501,8 @@ fn moon_impact_natural_pebble_path_smoke() {
     assert!(o.bound, "the Moon is not bound to Earth");
     assert_eq!(b.parent_cache[moon], Some(earth), "the Moon left Earth");
     assert!(
-        b.m[moon] >= moon0 * 0.99,
-        "the Moon lost mass: {moon0} -> {}",
+        b.m[moon] >= moon0 * 1.005,
+        "the Moon did not grow: {moon0} -> {}",
         b.m[moon]
     );
     let tracers1: f64 = (0..b.len())

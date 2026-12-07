@@ -12,9 +12,9 @@
 # carry the preset's belts, comets and rings, and the dev profile is already
 # opt-level 2, so a release build does not make them cheaper.
 #
-# Total ~1785 s (~30 min) for all seventeen, measured end to end on a 12-core
+# Total ~1780 s (~30 min) for all seventeen, measured end to end on a 12-core
 # box with --test-threads=1; the per-test values in the table below are
-# single-test runs, so they sum to ~1785 s, the difference being process
+# single-test runs, so they sum to ~1780 s, the difference being process
 # startup and teardown. The spawn tests grew by ~200 s in total when each star
 # of an S-type pair got its own system: the early-evolution sandbox then holds
 # two planetary systems instead of one. The inclined-pair test at the end of
@@ -54,7 +54,7 @@ TESTS=(
     "physics::tests::spawn::g_ic_imf_median_mass:33"
     "physics::tests::presets::moon_stays_bound_and_parented:544"
     "physics::tests::presets::moon_impact_staged_path_reaches_a_lunar_moon:103"
-    "physics::tests::presets::moon_impact_natural_pebble_path_smoke:103"
+    "physics::tests::presets::moon_impact_natural_pebble_path_smoke:98"
     "physics::tests::presets::every_preset_spawns_and_runs:40"
     "physics::tests::evolution::smoke_evolution_runs_without_panic:282"
     "physics::tests::evolution::al_spawned_ages_within_universe_age:25"
