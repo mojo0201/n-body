@@ -28,6 +28,7 @@ pub mod names;
 pub mod naming;
 pub mod orbit_lines;
 pub mod orbits;
+mod pebble;
 pub mod presets;
 pub mod rng;
 pub mod save;
@@ -847,13 +848,25 @@ pub const FRAG_COUNT_MAX: usize = 64;
 /// Fraction of a disrupted body's mass that goes into the coalescence disk.
 pub const DISK_MASS_FRAC: f64 = 0.3;
 
+/// Disk-mass share of the impactor for a planet-scale giant impact: the
+/// canonical 45 deg, ~1 v_esc Earth-Theia impact makes 2-3 M_Moon (Canup 2004).
+pub const DISK_MASS_FRAC_PLANET: f64 = 0.35;
+pub const DISK_PLANET_HOST_MIN: f64 = 0.3;
+pub const DISK_FRAGMENT_MASS: f64 = 1e-4;
+pub const DISK_FRAGMENT_MIN_COUNT: usize = 120;
+pub const FRAG_COUNT_MAX_PLANET: usize = 256;
+pub const DISK_GAS_YEARS: f64 = 100.0;
+pub const DISK_GAS_MIN_MASS: f64 = 0.005;
+/// Gravitational-mass scale for pebble-fluid tracers.
+pub const RUBBLE_GRAV_FRAC: f64 = 1e-3;
+
 /// Cap on the number of disk bodies per host.
 pub const DISK_MAX_N: usize = 1500;
 
 /// Innermost disk orbital radius and radial span, in simulation units.
-pub const DISK_R_MIN: f64 = 2.5;
+pub const DISK_R_MIN: f64 = 3.5;
 
-pub const DISK_R_SPAN: f64 = 5.0;
+pub const DISK_R_SPAN: f64 = 2.0;
 
 /// Threshold below which a body counts as "small" for the mass-radius law.
 pub const SMALL_BODY_M: f64 = 0.1;
@@ -1591,6 +1604,7 @@ struct Spawn {
     /// it via `class_for`; debris fragments inherit the parent's class so an
     /// icy moon sheds ice and a rocky planet sheds rock.
     class: BodyClass,
+    name: Option<&'static str>,
 }
 
 // ---- The simulation container ----------------------------------------------
@@ -1726,6 +1740,9 @@ pub struct Bodies {
     /// assembled Moon into Earth through dynamical friction over decades.
     /// `f64::INFINITY` (the default) means no cut-off.
     pub disk_gas_until: f64,
+    /// Gravitational source mass for the force kernels (pebble tracers are
+    /// scaled). Transient.
+    pub grav_mass: Vec<f64>,
     pub time: f64,
     pub next_id: u64,
     pub stats: Stats,
@@ -1760,6 +1777,7 @@ impl Bodies {
             _py: Vec::with_capacity(n),
             _pz: Vec::with_capacity(n),
             m: Vec::with_capacity(n),
+            grav_mass: Vec::with_capacity(n),
             r: Vec::with_capacity(n),
             kind: Vec::with_capacity(n),
             dead: Vec::with_capacity(n),
@@ -1850,6 +1868,7 @@ impl Bodies {
         self._py.clone_from(&src._py);
         self._pz.clone_from(&src._pz);
         self.m.clone_from(&src.m);
+        self.grav_mass.clone_from(&src.grav_mass);
         self.r.clone_from(&src.r);
         self.kind.clone_from(&src.kind);
         self.dead.clone_from(&src.dead);
@@ -1937,7 +1956,7 @@ impl Bodies {
     /// are what `debug_assertions` gates.
     pub fn assert_columns_consistent(&self) {
         let n = self.x.len();
-        let columns: [(&str, usize); 33] = [
+        let columns: [(&str, usize); 34] = [
             ("y", self.y.len()),
             ("vx", self.vx.len()),
             ("vy", self.vy.len()),
@@ -1950,6 +1969,7 @@ impl Bodies {
             ("_py", self._py.len()),
             ("_pz", self._pz.len()),
             ("m", self.m.len()),
+            ("grav_mass", self.grav_mass.len()),
             ("r", self.r.len()),
             ("kind", self.kind.len()),
             ("dead", self.dead.len()),
@@ -2001,6 +2021,7 @@ impl Bodies {
         self._py.push(y);
         self._pz.push(0.0);
         self.m.push(m);
+        self.grav_mass.push(m);
         let rho_default = default_bulk_density(kind, m);
         self.r.push(physical_radius(kind, m));
         self.kind.push(kind);
@@ -2149,6 +2170,7 @@ impl Bodies {
                 self._py[write] = self._py[read];
                 self._pz[write] = self._pz[read];
                 self.m[write] = self.m[read];
+                self.grav_mass[write] = self.grav_mass[read];
                 self.r[write] = self.r[read];
                 self.kind[write] = self.kind[read];
                 self.id[write] = self.id[read];
@@ -2187,6 +2209,7 @@ impl Bodies {
         self._py.truncate(write);
         self._pz.truncate(write);
         self.m.truncate(write);
+        self.grav_mass.truncate(write);
         self.r.truncate(write);
         self.kind.truncate(write);
         self.dead.truncate(write);

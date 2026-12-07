@@ -586,6 +586,11 @@ pub(super) fn collision_pass_scratch(
         b.imm[k] = t_imm;
         b.origin[k] = s.origin;
         b.class[k] = s.class;
+        if let Some(name) = s.name
+            && !b.name.iter().any(|n| n.as_deref() == Some(name))
+        {
+            b.name[k] = Some(name.to_string());
+        }
     }
 }
 
@@ -1079,6 +1084,9 @@ pub(super) fn merge_impl(b: &mut Bodies, i: usize, j: usize, silent: bool) -> us
     blend_age_and_density(b, keep, kill, total);
     b.set_mass(keep, total);
     b.origin[keep] = combine_origin(b.origin[keep], b.origin[kill]);
+    if b.name[kill].as_deref() == Some("Moon") && b.origin[keep].is_rubble() {
+        b.name[keep] = b.name[kill].take();
+    }
     promote_by_mass(b, keep, cx, cy);
     climb_stellar_ladder(b, keep, cx, cy);
     if !matches!(b.kind[keep], BodyKind::Planet | BodyKind::DwarfPlanet) {
@@ -1329,7 +1337,10 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
         // `dust` field models. Inside a planet's Roche limit nothing sticks at
         // all — the ejection speeds are low enough that accretion there would
         // be an artefact.
-        if ratio < ROCHE_BOUNCE_VRATIO && inside_common_roche(b, i, j) {
+        let gas_disk = b.disk_gas_until.is_finite()
+            && b.time < b.disk_gas_until
+            && b.parent_cache.get(i).copied().flatten().is_some();
+        if gas_disk || (ratio < ROCHE_BOUNCE_VRATIO && inside_common_roche(b, i, j)) {
             rubble_bounce(b, i, j, rr);
         } else if ratio < RUBBLE_COALESCE_VRATIO {
             merge(b, i, j);
@@ -1350,7 +1361,7 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
     }
 
     // Disruption regime.
-    let Some(d) = disruption_budget(b, big, small, bb, vrel, mtot, spawns.len()) else {
+    let Some(d) = disruption_budget(b, big, small, bb, vrel, mtot, ratio, spawns.len()) else {
         merge(b, i, j);
         return;
     };
@@ -1383,6 +1394,9 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
     let s0 = spawns.len();
     let recoil = eject_debris(b, rem, &d, m_rem, &plane, spawns);
     apply_recoil(b, rem, m_rem, &recoil);
+    if d.m_disk >= DISK_GAS_MIN_MASS {
+        b.disk_gas_until = b.time + DISK_GAS_YEARS * SECONDS_PER_GYR / 1e9 / time_unit_s();
+    }
 
     // Spin absorbs whatever L the fragment population could not carry.
     let mut l_after = l_orb_vec(b, rem);
@@ -1440,6 +1454,7 @@ fn disruption_budget(
     bb: f64,
     vrel: f64,
     mtot: f64,
+    ratio: f64,
     pending_spawns: usize,
 ) -> Option<Disruption> {
     let alpha = interact_frac(b.contact_r(big), b.contact_r(small), bb).max(1e-3);
@@ -1452,8 +1467,14 @@ fn disruption_budget(
         0.1 * (x / 1.8).powf(-1.5)
     };
     let m_erode = mtot * (1.0 - lr);
+    let planet_disk = b.kind[big] == BodyKind::Planet && b.m[big] >= DISK_PLANET_HOST_MIN;
     let m_disk = if b.len() <= DISK_MAX_N {
-        DISK_MASS_FRAC * m_int * 4.0 * bb * bb * (1.0 - bb * bb)
+        if planet_disk {
+            let speed = 1.0 / (1.0 + 5.0 * (ratio - 1.0).max(0.0).powi(2));
+            DISK_MASS_FRAC_PLANET * b.m[small] * 4.0 * bb * bb * (1.0 - bb * bb) * speed
+        } else {
+            DISK_MASS_FRAC * m_int * 4.0 * bb * bb * (1.0 - bb * bb)
+        }
     } else {
         0.0
     };
@@ -1471,10 +1492,21 @@ fn disruption_budget(
     // Clamp fragment count to: model, per-event maximum, what the ejected
     // mass can actually pay for, and remaining body-slot budget (+1 for
     // the survivor).
-    let n_fragments = (n_raw.round() as usize)
-        .min(FRAG_COUNT_MAX)
-        .min((m_ejected / min_frag) as usize)
-        .min(room(b, pending_spawns) + 1);
+    let n_disk = if planet_disk {
+        ((m_disk / DISK_FRAGMENT_MASS).round() as usize)
+            .clamp(DISK_FRAGMENT_MIN_COUNT, FRAG_COUNT_MAX_PLANET)
+            .min((m_ejected / DISK_FRAGMENT_MASS) as usize)
+    } else {
+        0
+    };
+    let n_fragments = if n_disk >= 2 {
+        n_disk.min(room(b, pending_spawns) + 1)
+    } else {
+        (n_raw.round() as usize)
+            .min(FRAG_COUNT_MAX)
+            .min((m_ejected / min_frag) as usize)
+            .min(room(b, pending_spawns) + 1)
+    };
     if m_ejected < min_frag || n_fragments < 2 {
         return None;
     }
@@ -1546,7 +1578,7 @@ fn eject_debris(
     plane: &ImpactPlane,
     spawns: &mut Vec<Spawn>,
 ) -> Recoil {
-    let (e1, e2, sense) = (plane.e1, plane.e2, plane.sense);
+    let (e1, e2, _sense) = (plane.e1, plane.e2, plane.sense);
     let (n, md, m_disk) = (d.n_fragments, d.m_ejected, d.m_disk);
     let ms = frag_masses(&mut b.rng, n, md);
     // Dust source term: a bonus population, see `DUST_YIELD_FRAC`.
@@ -1568,6 +1600,38 @@ fn eject_debris(
     let v_esc = (2.0 * G * m_rem / r_rem.max(1e-6)).sqrt();
     let disk_share = (m_disk / md).clamp(0.0, 1.0);
     let base = b.rng.next_f64() * std::f64::consts::TAU;
+    let ldir = b.last_impact_l_dir;
+    let nl = ldir[0].hypot(ldir[1]).hypot(ldir[2]);
+    let (dn, d1, d2) = if nl > 0.5 {
+        let dn = [ldir[0] / nl, ldir[1] / nl, ldir[2] / nl];
+        let a = if dn[0].abs() < 0.9 {
+            [1.0, 0.0, 0.0]
+        } else {
+            [0.0, 1.0, 0.0]
+        };
+        let mut d1 = [
+            a[1] * dn[2] - a[2] * dn[1],
+            a[2] * dn[0] - a[0] * dn[2],
+            a[0] * dn[1] - a[1] * dn[0],
+        ];
+        let l = d1[0].hypot(d1[1]).hypot(d1[2]).max(1e-12);
+        d1 = [d1[0] / l, d1[1] / l, d1[2] / l];
+        let d2 = [
+            dn[1] * d1[2] - dn[2] * d1[1],
+            dn[2] * d1[0] - dn[0] * d1[2],
+            dn[0] * d1[1] - dn[1] * d1[0],
+        ];
+        (dn, d1, d2)
+    } else {
+        let a1 = [e1.0, e1.1, e1.2];
+        let a2 = [e2.0, e2.1, e2.2];
+        let dn = [
+            a1[1] * a2[2] - a1[2] * a2[1],
+            a1[2] * a2[0] - a1[0] * a2[2],
+            a1[0] * a2[1] - a1[1] * a2[0],
+        ];
+        (dn, a1, a2)
+    };
     let (rx, ry, rz) = (b.x[rem], b.y[rem], b.z[rem]);
     let (rvx0, rvy0, rvz0) = (b.vx[rem], b.vy[rem], b.vz[rem]);
     let mut recoil = Recoil {
@@ -1578,31 +1642,49 @@ fn eject_debris(
         sy: 0.0,
         sz: 0.0,
     };
+    let mut largest_disk: Option<(usize, f64)> = None;
     for (k, &mk) in ms.iter().enumerate() {
-        // Disk fragments inherit the survivor's orbital frame; ejecta get
-        // a radial kick scaled by `v_esc`. `disk_share` sets the fraction
-        // of fragments in each population.
         let is_disk = b.rng.next_f64() < disk_share;
         let ang = base
             + (k as f64) * std::f64::consts::TAU / n as f64
             + (b.rng.next_f64() - 0.5) * DEBRIS_ANGLE_JIT;
         let (cs, sn) = (ang.cos(), ang.sin());
-        let ux = cs * e1.0 + sn * e2.0;
-        let uy = cs * e1.1 + sn * e2.1;
-        let uz = cs * e1.2 + sn * e2.2;
-        let tx = -sn * e1.0 + cs * e2.0;
-        let ty = -sn * e1.1 + cs * e2.1;
-        let tz = -sn * e1.2 + cs * e2.2;
-        let (dist, wx, wy, wz);
+        let (dist, px, py, pz, wx, wy, wz);
         if is_disk {
             dist = r_rem * (DISK_R_MIN + DISK_R_SPAN * b.rng.next_f64()) + planet_true_r(mk);
-            let vc = (G * m_rem / dist).sqrt() * (0.9 + 0.2 * b.rng.next_f64());
-            wx = sense * tx * vc;
-            wy = sense * ty * vc;
-            wz = sense * tz * vc;
+            let vc = (G * m_rem / dist).sqrt() * (0.97 + 0.06 * b.rng.next_f64());
+            let dz = (b.rng.next_f64() - 0.5) * 0.035 * dist;
+            let (ux, uy, uz) = (
+                cs * d1[0] + sn * d2[0],
+                cs * d1[1] + sn * d2[1],
+                cs * d1[2] + sn * d2[2],
+            );
+            let (tx, ty, tz) = (
+                -sn * d1[0] + cs * d2[0],
+                -sn * d1[1] + cs * d2[1],
+                -sn * d1[2] + cs * d2[2],
+            );
+            let vn = vc * dz / dist;
+            px = rx + ux * dist + dn[0] * dz;
+            py = ry + uy * dist + dn[1] * dz;
+            pz = rz + uz * dist + dn[2] * dz;
+            wx = tx * vc + dn[0] * vn;
+            wy = ty * vc + dn[1] * vn;
+            wz = tz * vc + dn[2] * vn;
+            if largest_disk.is_none_or(|(_, m)| mk > m) {
+                largest_disk = Some((spawns.len(), mk));
+            }
         } else {
             dist = (r_rem + planet_true_r(mk)) * (1.0 + DEBRIS_GAP_FRAC);
             let kick = v_esc * (DEBRIS_KICK_MIN + DEBRIS_KICK_SPAN * b.rng.next_f64());
+            let (ux, uy, uz) = (
+                cs * e1.0 + sn * e2.0,
+                cs * e1.1 + sn * e2.1,
+                cs * e1.2 + sn * e2.2,
+            );
+            px = rx + ux * dist;
+            py = ry + uy * dist;
+            pz = rz + uz * dist;
             wx = ux * kick;
             wy = uy * kick;
             wz = uz * kick;
@@ -1610,25 +1692,27 @@ fn eject_debris(
         recoil.px += mk * wx;
         recoil.py += mk * wy;
         recoil.pz += mk * wz;
-        recoil.sx += mk * ux * dist;
-        recoil.sy += mk * uy * dist;
-        recoil.sz += mk * uz * dist;
+        recoil.sx += mk * (px - rx);
+        recoil.sy += mk * (py - ry);
+        recoil.sz += mk * (pz - rz);
         spawns.push(Spawn {
-            x: rx + ux * dist,
-            y: ry + uy * dist,
-            z: rz + uz * dist,
+            x: px,
+            y: py,
+            z: pz,
             vx: rvx0 + wx,
             vy: rvy0 + wy,
             vz: rvz0 + wz,
             m: mk,
             kind: BodyKind::Planet,
             origin: BodyOrigin::ImpactDebris,
-            // Fragments inherit the survivor's surface class so a rocky
-            // impact yields rocky debris and an icy impact yields icy
-            // debris. `merge` does not touch `class`, so `b.class[rem]`
-            // is still the pre-impact class of the dominant body.
             class: b.class[rem],
+            name: None,
         });
+    }
+    if let Some((idx, _)) = largest_disk
+        && m_disk >= DISK_GAS_MIN_MASS
+    {
+        spawns[idx].name = Some("Moon");
     }
     recoil
 }

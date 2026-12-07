@@ -27,67 +27,26 @@ impl SimState {
         let replaying = self.enter_replay(shared, &mut b, frame_dt);
         self.t_wait_accum += t_wait0.elapsed().as_secs_f64() * 1e6;
 
-        // The Moon-forming scenario's collision leaves a sparse debris field
-        // that cannot coalesce. It is resolved into a sub-grid circumplanetary
-        // disk, but the resolution is staged over the physical
-        // `MoonDiskTiming::PHYSICAL` steps: the impact frame holds the real
-        // debris, then the disk and the Moon embryo grow into place over ~96
-        // years instead of appearing whole.
+        // The Moon-forming scenario's impact leaves a circumplanetary disk,
+        // produced by the collision model itself. Hold the impact frame, then
+        // let the disk accrete naturally: pebble accretion, the disk torque and
+        // the gas drag grow the Moon over the disk's gas lifetime.
         if replaying.is_none()
             && self.last_loaded_scenario.as_deref() == Some("moon_impact")
             && b.stats.impacts > 0
+            && !self.moon_seed_done
         {
-            let has_embryo = b.origin.contains(&BodyOrigin::MoonEmbryo);
-            if b.moon_seed.is_some() {
-                // A staged resolution is in flight; physics advances it.
-                self.moon_seed_started = true;
-            } else if self.moon_seed_started && has_embryo {
-                // The last slice landed: hold the finished disk, then hand the
-                // frame back to the accretion phase.
-                self.moon_seed_started = false;
-                self.moon_seed_done = true;
-                if physics::find_scenario("moon_impact")
-                    .is_some_and(|sc| sc.settings.pause_after_impact)
-                {
-                    self.paused = true;
-                }
-                self.frame_impact_site(&b, vp);
-                self.orbit_buf_valid = false;
-                self.trail.clear();
-                self.presentation.reset();
-            } else if self.moon_seed_started {
-                // The stage vanished without producing an embryo; let a later
-                // impact retry instead of blocking for the rest of the run.
-                self.moon_seed_started = false;
-            } else if !self.moon_seed_done && !has_embryo {
-                // Finish a paused mid-step before editing the body set.
-                shared.settle_step(&mut b);
-                // Only a success counts: an impact that left too little debris
-                // (a hit-and-run, or a merge below the embryo floor) must be
-                // retried on a later one instead of being written off.
-                if let Some(sc) = physics::find_scenario("moon_impact")
-                    && sc.start_after_impact(&mut b, self.seed)
-                {
-                    self.moon_seed_started = true;
-                    // The impact itself is a single physics step at every
-                    // speed, so hold the frame the debris appears in; the
-                    // disk condenses when the user resumes. Keep the scenario's
-                    // 20 R⊕ close-up so the whole growing disk stays in view.
-                    if sc.settings.pause_after_impact {
-                        self.paused = true;
-                    }
-                    // The physical formation takes ~40 minutes at the CPU
-                    // limit; run the disk phase at maximum speed so the user
-                    // does not have to raise it after pressing play.
-                    self.speed = 100.0;
-                    self.orbit_buf_valid = false;
-                    self.trail.clear();
-                    self.presentation.reset();
-                }
-            } else if has_embryo && !self.moon_seed_done {
-                // A save/load with a finished disk: nothing left to stage.
-                self.moon_seed_done = true;
+            self.moon_seed_done = true;
+            if physics::find_scenario("moon_impact")
+                .is_some_and(|sc| sc.settings.pause_after_impact)
+            {
+                self.paused = true;
             }
+            self.speed = 100.0;
+            self.frame_impact_site(&b, vp);
+            self.orbit_buf_valid = false;
+            self.trail.clear();
+            self.presentation.reset();
             self.body_count = b.len();
             ui_state.pending_count = b.len();
         }

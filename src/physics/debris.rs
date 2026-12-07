@@ -47,6 +47,14 @@ pub(super) fn coalesce_debris(b: &mut Bodies) {
 
 /// A live rubble fragment small enough and old enough to coalesce.
 fn can_coalesce(b: &Bodies, i: usize) -> bool {
+    // While a circumplanetary gas disk is alive the disk grows by pebble
+    // accretion; merging oligarchs would random-walk the Moon's orbit.
+    if b.disk_gas_until.is_finite()
+        && b.time < b.disk_gas_until
+        && b.parent_cache.get(i).copied().flatten().is_some()
+    {
+        return false;
+    }
     !b.dead[i] && b.origin[i].is_rubble() && b.m[i] < DEBRIS_COALESCE_MAX_MASS && b.time >= b.imm[i]
 }
 
@@ -501,6 +509,7 @@ fn plan_ring(b: &mut Bodies, i: usize, p: usize, m_ring: f64, n: usize) -> Vec<S
             kind: BodyKind::Planet,
             origin: BodyOrigin::TidalDebris,
             class,
+            name: None,
         });
     }
     // Normalise the jittered masses back to the ring total.
@@ -634,6 +643,7 @@ fn build_fragments(
             origin: BodyOrigin::TidalDebris,
             // Fragments inherit the composition of the body they came from.
             class: b.class[i],
+            name: None,
         });
     }
     pieces

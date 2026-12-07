@@ -215,7 +215,9 @@ fn ak_fuzz_many_collisions_tree_rebuild() {
         "expected >= 20 merges, got {}",
         b.stats.merges
     );
-    assert!(b.len() < n0, "merge should have shrunk the array");
+    // Disruptive planet-scale collisions now resolve into a circumplanetary
+    // disk, so the body count can grow; mass conservation is the invariant.
+    assert!(b.len() < n0 + 256 * b.stats.impacts.max(1) as usize);
     assert!(mass(&b) <= m0 * 1.001, "mass grew unexpectedly");
 }
 

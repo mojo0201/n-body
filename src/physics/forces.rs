@@ -107,14 +107,14 @@ pub(super) fn force_direct_range_scalar(
     i: usize,
     range: std::ops::Range<usize>,
 ) -> (f64, f64, f64, f64, f64) {
-    let (xi, yi, zi, mi) = (b.x[i], b.y[i], b.z[i], b.m[i]);
+    let (xi, yi, zi, mi) = (b.x[i], b.y[i], b.z[i], b.grav_mass[i]);
     let (vxi, vyi, vzi) = (b.vx[i], b.vy[i], b.vz[i]);
     // Pre-slice every column to the range so the loop has no bounds checks.
     // The summation order is unchanged, so results stay bit-identical.
     let xs = &b.x[range.clone()];
     let ys = &b.y[range.clone()];
     let zs = &b.z[range.clone()];
-    let ms = &b.m[range.clone()];
+    let ms = &b.grav_mass[range.clone()];
     let vxs = &b.vx[range.clone()];
     let vys = &b.vy[range.clone()];
     let vzs = &b.vz[range];
@@ -227,12 +227,12 @@ unsafe fn force_direct_range_avx2(
     #[cfg(test)]
     AVX2_KERNEL_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
-    let (xi, yi, zi, mi) = (b.x[i], b.y[i], b.z[i], b.m[i]);
+    let (xi, yi, zi, mi) = (b.x[i], b.y[i], b.z[i], b.grav_mass[i]);
     let (vxi, vyi, vzi) = (b.vx[i], b.vy[i], b.vz[i]);
     let xs = &b.x[range.clone()];
     let ys = &b.y[range.clone()];
     let zs = &b.z[range.clone()];
-    let ms = &b.m[range.clone()];
+    let ms = &b.grav_mass[range.clone()];
     let vxs = &b.vx[range.clone()];
     let vys = &b.vy[range.clone()];
     let vzs = &b.vz[range];
@@ -387,6 +387,21 @@ pub(super) fn force_direct_on_parallel(b: &Bodies, i: usize) -> (f64, f64, f64, 
 ///   - `s_max[i]` and `w_max[i]` are final at the end of iteration
 ///     `i`, so `dt_limit` is called in place and the separate `dtl`
 ///     pass is skipped.
+fn fill_grav_mass(b: &mut Bodies) {
+    let n = b.len();
+    b.grav_mass.clear();
+    b.grav_mass.reserve(n);
+    for i in 0..n {
+        let o = b.origin[i];
+        let g = if o.is_rubble() && o != BodyOrigin::MoonEmbryo {
+            b.m[i] * RUBBLE_GRAV_FRAC
+        } else {
+            b.m[i]
+        };
+        b.grav_mass.push(g);
+    }
+}
+
 pub(super) fn compute_accel_direct_sym(b: &mut Bodies) {
     compute_accel_direct_sym_impl::<true>(b);
 }
@@ -398,7 +413,6 @@ pub(super) fn compute_accel_direct_sym_impl<const LIMITER: bool>(b: &mut Bodies)
         x,
         y,
         z,
-        m,
         vx,
         vy,
         vz,
@@ -408,6 +422,7 @@ pub(super) fn compute_accel_direct_sym_impl<const LIMITER: bool>(b: &mut Bodies)
         dtl,
         fx_s_max,
         fx_w_max,
+        grav_mass,
         ..
     } = b;
     let n = x.len();
@@ -433,7 +448,7 @@ pub(super) fn compute_accel_direct_sym_impl<const LIMITER: bool>(b: &mut Bodies)
     let xs = &x[..n];
     let ys = &y[..n];
     let zs = &z[..n];
-    let ms = &m[..n];
+    let ms = &grav_mass[..n];
     let vxs = &vx[..n];
     let vys = &vy[..n];
     let vzs = &vz[..n];
@@ -553,6 +568,7 @@ pub(super) fn eval_forces_with(b: &mut Bodies, active: &[u32], tree: Option<&Tre
     if active.is_empty() {
         return;
     }
+    fill_grav_mass(b);
     // A body's force must come from the same evaluator at *every* sub-tick. The
     // all-active tick (`tick == 2^kmax`) has `active.len() == n`, while the finer
     // ticks carry only the hot bodies (rung >= 1); routing on `active.len()`
@@ -650,6 +666,7 @@ pub(super) fn compute_accel_opt(b: &mut Bodies, limiter: bool) {
     if n == 0 {
         return;
     }
+    fill_grav_mass(b);
     if n < PAR_DIRECT_MIN {
         if limiter {
             compute_accel_direct_sym_impl::<true>(b);
@@ -788,7 +805,7 @@ pub(super) fn account_gw_loss(b: &mut Bodies, dt: f64) {
             let dy = bb.y[i] - bb.y[j];
             let dz = bb.z[i] - bb.z[j];
             let r2 = dx * dx + dy * dy + dz * dz + SOFT2;
-            let mi = bb.m[i];
+            let mi = bb.grav_mass[i];
             let mj = bb.m[j];
             let cut = G * (mi + mj) * inv_c2 * (1.0 / PN_COUPLING_MIN);
             if r2 > cut * cut {
@@ -848,7 +865,7 @@ pub(super) const PN_COUPLING_MIN: f64 = 1.0e-10;
 /// of the two is in `on_i` / `on_j`. Far pairs, and pairs whose relative speed is
 /// far below `c`, add nothing.
 fn pn_pair(b: &mut Bodies, i: usize, j: usize, on_i: bool, on_j: bool, inv_c2: f64, inv_c5: f64) {
-    let (mi, xi, yi, zi) = (b.m[i], b.x[i], b.y[i], b.z[i]);
+    let (mi, xi, yi, zi) = (b.grav_mass[i], b.x[i], b.y[i], b.z[i]);
     let (vxi, vyi, vzi) = (b.vx[i], b.vy[i], b.vz[i]);
     let vi_sq = vxi * vxi + vyi * vyi + vzi * vzi;
     let mj = b.m[j];

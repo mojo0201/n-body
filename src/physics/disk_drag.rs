@@ -70,6 +70,126 @@ const DRAG_R_MAX_RE: f64 = 40.0;
 /// Per-step cap on `|Δv| / v`, so a pathological state cannot be teleported.
 const DRAG_MAX_FRAC: f64 = 0.05;
 
+const DISK_TORQUE_YEARS: f64 = 100.0;
+const DISK_TORQUE_MAX_FRAC: f64 = 0.01;
+
+/// The draining disk hands its angular momentum to the satellite, which
+/// recedes while the disk spirals in (calibrated to Salmon & Canup 2012).
+pub(super) fn disk_satellite_torque(b: &mut Bodies, dt: f64) {
+    if !disk_drag_enabled() || !(dt > 0.0) || !(b.time < b.disk_gas_until) {
+        return;
+    }
+    let n = b.len();
+    if n < 3 || !b.parent_cache_valid {
+        return;
+    }
+    let Some(sat) = (0..n)
+        .find(|&i| !b.dead[i] && b.name[i].as_deref() == Some("Moon") && b.origin[i].is_rubble())
+    else {
+        return;
+    };
+    let Some(host) = b.parent_cache.get(sat).copied().flatten() else {
+        return;
+    };
+    if host >= n || b.dead[host] || !is_planet_kind(b.kind[host]) {
+        return;
+    }
+    let (sx, sy, sz) = (
+        b.x[sat] - b.x[host],
+        b.y[sat] - b.y[host],
+        b.z[sat] - b.z[host],
+    );
+    let rs = (sx * sx + sy * sy + sz * sz).sqrt();
+    if !(rs > 0.0) {
+        return;
+    }
+    let mut l_disk = 0.0;
+    let mut members: Vec<usize> = Vec::new();
+    for i in 0..n {
+        if i == sat || b.dead[i] || !b.origin[i].is_rubble() {
+            continue;
+        }
+        if b.parent_cache.get(i).copied().flatten() != Some(host) {
+            continue;
+        }
+        let (dx, dy, dz) = (b.x[i] - b.x[host], b.y[i] - b.y[host], b.z[i] - b.z[host]);
+        let (dvx, dvy, dvz) = (
+            b.vx[i] - b.vx[host],
+            b.vy[i] - b.vy[host],
+            b.vz[i] - b.vz[host],
+        );
+        let hx = dy * dvz - dz * dvy;
+        let hy = dz * dvx - dx * dvz;
+        let hz = dx * dvy - dy * dvx;
+        l_disk += b.m[i] * hx.hypot(hy).hypot(hz);
+        members.push(i);
+    }
+    if members.is_empty() || !(l_disk > 0.0) {
+        return;
+    }
+    let (dvx, dvy, dvz) = (
+        b.vx[sat] - b.vx[host],
+        b.vy[sat] - b.vy[host],
+        b.vz[sat] - b.vz[host],
+    );
+    let hx = sy * dvz - sz * dvy;
+    let hy = sz * dvx - sx * dvz;
+    let hz = sx * dvy - sy * dvx;
+    if !(hx.hypot(hy).hypot(hz) > 0.0) {
+        return;
+    }
+    let years = SECONDS_PER_GYR / 1e9;
+    let per_step =
+        (dt / (DISK_TORQUE_YEARS * years / time_unit_s())).clamp(0.0, DISK_TORQUE_MAX_FRAC);
+    let dl = l_disk * per_step;
+    if !(dl > 0.0) {
+        return;
+    }
+    mark_energy(b);
+    let keep = 1.0 - dl / l_disk;
+    for &i in &members {
+        let (dx, dy, dz) = (b.x[i] - b.x[host], b.y[i] - b.y[host], b.z[i] - b.z[host]);
+        let rr = (dx * dx + dy * dy + dz * dz).sqrt();
+        if !(rr > 0.0) {
+            continue;
+        }
+        let (dvx, dvy, dvz) = (
+            b.vx[i] - b.vx[host],
+            b.vy[i] - b.vy[host],
+            b.vz[i] - b.vz[host],
+        );
+        let hx = dy * dvz - dz * dvy;
+        let hy = dz * dvx - dx * dvz;
+        let hz = dx * dvy - dy * dvx;
+        let hn = hx.hypot(hy).hypot(hz);
+        if !(hn > 0.0) {
+            continue;
+        }
+        let (rx, ry, rz) = (dx / rr, dy / rr, dz / rr);
+        let (cx, cy, cz) = (
+            (hy * rz - hz * ry) / hn,
+            (hz * rx - hx * rz) / hn,
+            (hx * ry - hy * rx) / hn,
+        );
+        let vt = dvx * cx + dvy * cy + dvz * cz;
+        let dvt = vt * (keep - 1.0);
+        b.vx[i] += dvt * cx;
+        b.vy[i] += dvt * cy;
+        b.vz[i] += dvt * cz;
+    }
+    let sn = hx.hypot(hy).hypot(hz);
+    let (rx, ry, rz) = (sx / rs, sy / rs, sz / rs);
+    let (cx, cy, cz) = (
+        (hy * rz - hz * ry) / sn,
+        (hz * rx - hx * rz) / sn,
+        (hx * ry - hy * rx) / sn,
+    );
+    let dvt = dl / (b.m[sat] * rs);
+    b.vx[sat] += dvt * cx;
+    b.vy[sat] += dvt * cy;
+    b.vz[sat] += dvt * cz;
+}
+
 /// Drag every rubble body inside a planet's Hill sphere toward the circular
 /// velocity about its host.
 ///
@@ -182,6 +302,6 @@ pub(super) fn disk_drag(b: &mut Bodies, dt: f64) {
 /// Planet-class test, kept local so this module does not depend on the
 /// collision model's own predicate.
 #[inline]
-fn is_planet_kind(k: BodyKind) -> bool {
+pub(super) fn is_planet_kind(k: BodyKind) -> bool {
     matches!(k, BodyKind::Planet | BodyKind::DwarfPlanet)
 }

@@ -49,6 +49,7 @@ TESTS=(
     "physics::tests::spawn::g_ic_imf_median_mass:33"
     "physics::tests::presets::moon_stays_bound_and_parented:544"
     "physics::tests::presets::moon_impact_staged_path_reaches_a_lunar_moon:103"
+    "physics::tests::presets::moon_impact_forms_the_moon:25"
     "physics::tests::presets::every_preset_spawns_and_runs:40"
     "physics::tests::evolution::smoke_evolution_runs_without_panic:282"
     "physics::tests::evolution::al_spawned_ages_within_universe_age:25"
