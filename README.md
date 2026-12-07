@@ -254,14 +254,20 @@ every later draw.
   velocity boundary, not a hard threshold; grazing impacts above `X_HIT_RUN_MAX`
   in `Q/Q*_D` disrupt instead of hit-and-running. A slow graze lofts less disk.
 - Fragments conserve mass, momentum, and angular momentum, inherit (or blend)
-  the parents' bulk density, and get a mass–velocity ejecta law; the disk is
-  sampled with an inward-weighted surface-density profile. A survivor whose
-  spin exceeds the strengthless breakup limit sheds the excess as an equatorial
-  debris pair instead of keeping an impossible rotation.
+  the parents' bulk density, and split their **class** between the two parents
+  by mass fraction (a rocky target + icy impactor makes rocky and icy
+  fragments); the density is the mass-weighted blend. The disk is sampled with a
+  flat surface density. A survivor whose spin exceeds the strengthless breakup
+  limit sheds the excess as an equatorial debris pair instead of keeping an
+  impossible rotation.
 - Resolved pairs carry no post-collision immunity; only newborn fragments do
   (they are created inside another body's contact sphere).
 - The fragment count and the largest-remnant mass are still sub-grid estimates;
-  there is no collisional cascade or hydrocode.
+  there is no collisional cascade or hydrocode. Known limits are documented in
+  `src/physics/AGENTS.md` (per-pair softening, the dust overlay's open budget,
+  the flat disk profile, the hit-and-run edge, and the Yoshida contact
+  velocity); the fast suite pins the energy booked by a contact-time
+  reconstruction.
 
 **Tides and spin**
 - Planets and moons have spin (day length lazily initialised: 10 h giants, 24 h
@@ -328,6 +334,11 @@ every later draw.
   growing the Moon over the disk's ~2.3-year accretion window, and a sub-grid
   completion then tops it up to 1.0 lunar mass from the bound leftovers, merges
   the rest into Earth and circularises the orbit, so the result is a single Moon.
+  The **live impact path reaches the same end state**: pebble accretion grows a
+  named rubble Moon through the gas phase, and when the gas ends (10 years) the
+  one-shot completion runs the same sub-grid finish (1.0 lunar, 5 h day, no bound
+  leftovers). The staged embryo takes precedence while it exists; the two paths
+  never run on the same Moon.
 
 **Migration and resonances**
 - Young stars (under ~20 Myr) have a gas disk that fades with a 2 Myr e-folding time,
@@ -637,10 +648,10 @@ body count while building it, so its cap holds for whatever the preset contains
 
 ```
 cargo run --release --bin nbody-rust       # the app
-cargo test --lib                           # 893 headless tests
+cargo test --lib                           # 907 headless tests
 cargo clippy --all-targets -- -D warnings  # what CI enforces
 scripts/ci.sh                              # the whole gate
-scripts/ci-slow.sh                         # the 16 ignored tests, ~28 min
+scripts/ci-slow.sh                         # the 17 slow tests, ~30 min
 ```
 
 - The tests live in `src/physics/tests/`, one module per area: forces and the
@@ -654,17 +665,18 @@ scripts/ci-slow.sh                         # the 16 ignored tests, ~28 min
   headless CLI contract (`--n 0` → exit 2, `--min-ratio` fail/pass, `--json`,
   `--quiet --json` prints exactly one line, a `--solar` smoke run), builds every
   example, and checks `scripts/sweep.sh`'s TSV shape.
-- Sixteen tests are `#[ignore]`d: together they take ~28 min serially, and each
+- Seventeen tests are `#[ignore]`d: together they take ~30 min serially, and each
   saturates every core while it runs, so they cannot share the machine with
   anything else. Six are spawn-statistics sweeps running 1 000–4 000 full
   `spawn_system` draws (each draw runs the early-evolution integrator), one
   integrates the solar preset 10 000 steps to keep the Moon bound to Earth, and
-  eight are long integration/smoke runs — the solar preset with its belts,
+  ten are long integration/smoke runs — the solar preset with its belts,
   comets and rings over 500 steps (energy drift, fuzz conservation),
-  500–1 000-system spawn sweeps, the full preset sweep, and the
-  stellar-evolution smoke test. `scripts/ci.sh` skips them so the gate stays
-  fast, so `scripts/ci-slow.sh` runs them — use it before a release or when
-  touching the spawner, the early-evolution integrator, or the moon code.
+  500–1 000-system spawn sweeps, the full preset sweep, the stellar-evolution
+  smoke test, and the two end-to-end Moon paths (staged embryo and natural
+  pebble accretion + gas-end completion). `scripts/ci.sh` skips them so the gate
+  stays fast, so `scripts/ci-slow.sh` runs them — use it before a release or
+  when touching the spawner, the early-evolution integrator, or the moon code.
 - `src/bin/headless.rs` is the throughput/energy harness (`--json`, `--quiet`);
   `scripts/sweep.sh` wraps it over n × seeds.
 - `examples/` holds ~45 throwaway diagnostics (`check_moon`, `crash_scan`,
