@@ -1666,6 +1666,40 @@ fn q_offset_excludes_collision_from_drift() {
     assert!(b.stats.energy_offset != 0.0);
 }
 
+/// A fast swept collision resolves at the contact epoch, not the end of the
+/// step. The reconstruction moves both bodies back along their chords; the
+/// potential-energy change of that move must be booked in `energy_offset`, or
+/// the reported drift grows with impact speed. This pins the `mark_energy`
+/// (start of pass) → `settle_energy` (after the flush) window around a
+/// mid-step merge.
+#[test]
+fn q_fast_contact_books_the_reconstruction_energy() {
+    let mut b = Bodies::with_capacity(2);
+    let a = b.push(0.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+    let c = b.push(0.0, 0.0, 0.0, 0.0, 0.1, BodyKind::Planet);
+    let rr = b.contact_r(a) + b.contact_r(c);
+    let v_esc = (2.0 * G * 1.1 / rr).sqrt();
+    let travel = 0.2 * v_esc * DT;
+    let r0 = rr + 0.5 * travel;
+    b._px[c] = r0;
+    b.x[c] = r0 - travel;
+    b.vx[c] = -0.2 * v_esc;
+    rebase_energy(&mut b);
+    mark_energy(&mut b);
+    collision_pass(&mut b, DT, None);
+    settle_energy(&mut b);
+    assert_eq!(b.len(), 1, "the pair must merge");
+    let drift = energy_drift_pct(&b).unwrap();
+    assert!(
+        drift.abs() < 1e-6,
+        "fast contact drift {drift}% should be booked in the offset"
+    );
+    assert!(
+        b.stats.energy_offset != 0.0,
+        "the reconstruction + merge must move the offset"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // 7d. drift / dissipated
 // ---------------------------------------------------------------------------
