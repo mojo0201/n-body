@@ -8,10 +8,10 @@ cases, see `AGENTS.test-authoring.md`.
 
 ## Commands
 
-- `cargo test --lib` — 891 tests; 16 are `#[ignore]`d.
+- `cargo test --lib` — 893 tests; 16 are `#[ignore]`d.
 - `cargo test --lib physics::tests::<module>::<name>` — one test.
 - `scripts/ci-slow.sh` — the 16 slow tests, each in its own process, timed
-  against a recorded table (~27 min). Each saturates the rayon pool, so never
+  against a recorded table (~28 min). Each saturates the rayon pool, so never
   run them concurrently. The script also fails if its list has drifted from the
   crate's actual `#[ignore]` set, so a renamed or newly ignored test cannot go
   unrun. `cargo test --lib -- --ignored --test-threads=1` is the same suite

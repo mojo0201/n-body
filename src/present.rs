@@ -52,6 +52,9 @@ struct Pose {
     /// Velocity at the same instant, in Gm per time unit. It is the Hermite
     /// tangent; without it the interpolation cuts across the orbit.
     v: [f64; 3],
+    /// Radius at the same instant. The Moon embryo's mass grows every release
+    /// slice; without this the drawn size steps once per slice.
+    r: f64,
 }
 
 /// A borrowed view of the interpolated body positions for one frame.
@@ -63,6 +66,27 @@ pub struct RenderPositions<'a> {
 }
 
 impl RenderPositions<'_> {
+    /// Radius of body `i` at the presentation time.
+    ///
+    /// A body that is only in the `to` snapshot (a tracer released by the
+    /// staged Moon disk) scales in from zero over the step instead of popping
+    /// in at full size. Everything else interpolates between the two radii.
+    pub fn radius(&self, i: usize) -> f64 {
+        let live = self.bodies.r[i];
+        let id = self.bodies.id[i];
+        let Ok(j) = self.to.binary_search_by_key(&id, |p| p.id) else {
+            return live;
+        };
+        let Some(from) = self.from.as_deref() else {
+            return live;
+        };
+        let a = self.alpha.clamp(0.0, 1.0);
+        let Ok(k) = from.binary_search_by_key(&id, |p| p.id) else {
+            return live * a;
+        };
+        from[k].r + (self.to[j].r - from[k].r) * a
+    }
+
     /// Position of body `i` at the presentation time.
     ///
     /// A body that is missing from the snapshot pair (spawned since it was
@@ -314,6 +338,7 @@ fn collect_poses(b: &Bodies) -> Vec<Pose> {
             id: b.id[i],
             p: [b.x[i], b.y[i], b.z[i]],
             v: [b.vx[i], b.vy[i], b.vz[i]],
+            r: b.r[i],
         });
     }
     out.sort_unstable_by_key(|p| p.id);
@@ -587,6 +612,8 @@ mod tests {
         let view = clock.view(&b).expect("the overlay must stay active");
         assert_eq!(view.get(0)[0], 4.0, "the old body snapped");
         assert_eq!(view.get(1)[0], 7.0, "the new body draws live");
+        assert_eq!(view.radius(0), b.r[0], "the old body's radius changed");
+        assert_eq!(view.radius(1), 0.0, "the new body must scale in, not pop");
 
         clock.update_at(&b, SLOW, false, false, false, at(t1, 1.5 * STEP_S));
         let view = clock.view(&b).expect("still active");
@@ -619,11 +646,13 @@ mod tests {
             id: b.id[0],
             p: [1.0, 0.0, 0.0],
             v: [0.0; 3],
+            r: 1.0,
         }]);
         let from = Arc::new(vec![Pose {
             id: b.id[0],
             p: [0.0, 0.0, 0.0],
             v: [0.0; 3],
+            r: 1.0,
         }]);
         let view = RenderPositions {
             bodies: &b,

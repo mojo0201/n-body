@@ -29,9 +29,10 @@ impl SimState {
 
         // The Moon-forming scenario's collision leaves a sparse debris field
         // that cannot coalesce. It is resolved into a sub-grid circumplanetary
-        // disk, but the resolution is staged over `MOON_DISK_STEPS` physics
-        // steps: the impact frame holds the real debris, then the disk and the
-        // Moon embryo grow into place instead of appearing whole.
+        // disk, but the resolution is staged over the physical
+        // `MoonDiskTiming::PHYSICAL` steps: the impact frame holds the real
+        // debris, then the disk and the Moon embryo grow into place over ~96
+        // years instead of appearing whole.
         if replaying.is_none()
             && self.last_loaded_scenario.as_deref() == Some("moon_impact")
             && b.stats.impacts > 0
@@ -75,6 +76,10 @@ impl SimState {
                     if sc.settings.pause_after_impact {
                         self.paused = true;
                     }
+                    // The physical formation takes ~40 minutes at the CPU
+                    // limit; run the disk phase at maximum speed so the user
+                    // does not have to raise it after pressing play.
+                    self.speed = 100.0;
                     self.orbit_buf_valid = false;
                     self.trail.clear();
                     self.presentation.reset();

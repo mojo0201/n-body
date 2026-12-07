@@ -12,9 +12,9 @@
 # carry the preset's belts, comets and rings, and the dev profile is already
 # opt-level 2, so a release build does not make them cheaper.
 #
-# Total ~1617 s (~27 min) for all sixteen, measured end to end on a 12-core
+# Total ~1707 s (~28 min) for all sixteen, measured end to end on a 12-core
 # box with --test-threads=1; the per-test values in the table below are
-# single-test runs, so they sum to ~1617 s, the difference being process
+# single-test runs, so they sum to ~1707 s, the difference being process
 # startup and teardown. The spawn tests grew by ~200 s in total when each star
 # of an S-type pair got its own system: the early-evolution sandbox then holds
 # two planetary systems instead of one. The inclined-pair test at the end of
@@ -31,7 +31,7 @@
 #
 # Every one of these saturates the cores through rayon's global pool, so
 # running them concurrently oversubscribes the machine and takes far longer
-# than the ~27 min they need back to back.
+# than the ~28 min they need back to back.
 #
 # Deliberately NOT part of scripts/ci.sh: the default gate stays fast enough to
 # run on every change. Exits non-zero if any ignored test fails.
@@ -48,7 +48,7 @@ TESTS=(
     "physics::tests::spawn::inclined_s_type_pair_survives_early_evolution:6"
     "physics::tests::spawn::g_ic_imf_median_mass:33"
     "physics::tests::presets::moon_stays_bound_and_parented:544"
-    "physics::tests::presets::moon_impact_staged_path_reaches_a_lunar_moon:13"
+    "physics::tests::presets::moon_impact_staged_path_reaches_a_lunar_moon:103"
     "physics::tests::presets::every_preset_spawns_and_runs:40"
     "physics::tests::evolution::smoke_evolution_runs_without_panic:282"
     "physics::tests::evolution::al_spawned_ages_within_universe_age:25"

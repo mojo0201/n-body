@@ -3447,7 +3447,7 @@ fn moon_impact_forms_the_moon() {
         "the canonical impact should leave some escaping ejecta"
     );
     assert!(
-        sc.seed_after_impact(&mut b, 0x5EED_CAFE),
+        sc.seed_after_impact_with_timing(&mut b, 0x5EED_CAFE, MoonDiskTiming::COMPRESSED),
         "the resolved Moon disk was not seeded"
     );
     let seeded_mass = b.m.iter().sum::<f64>();
@@ -3459,7 +3459,7 @@ fn moon_impact_forms_the_moon() {
     // `ImpactDebris` origin, so a retry would eat the disk and build a second
     // body named "Moon".
     assert!(
-        !sc.seed_after_impact(&mut b, 0x5EED_CAFE),
+        !sc.seed_after_impact_with_timing(&mut b, 0x5EED_CAFE, MoonDiskTiming::COMPRESSED),
         "the disk was staged twice"
     );
 
@@ -3635,9 +3635,9 @@ fn moon_impact_forms_the_moon() {
     );
 }
 
-/// The staged resolver must release the disk over `MOON_DISK_STEPS` steps: the
-/// embryo appears small and grows, the tracer population fills in, and no mass
-/// is folded into Earth at the planning frame.
+/// The staged resolver must release the disk over the compressed 60 steps:
+/// the embryo appears small and grows, the tracer population fills in, and no
+/// mass is folded into Earth at the planning frame.
 #[test]
 fn moon_disk_condenses_over_steps() {
     let _mode = physical();
@@ -3659,7 +3659,7 @@ fn moon_disk_condenses_over_steps() {
     let earth = b.index_of_id(earth_id).unwrap();
     let earth_mass = b.m[earth];
     let total = b.m.iter().sum::<f64>();
-    assert!(sc.start_after_impact(&mut b, 0x5EED_CAFE));
+    assert!(sc.start_after_impact_with_timing(&mut b, 0x5EED_CAFE, MoonDiskTiming::COMPRESSED));
     assert!(b.moon_seed.is_some(), "the stage was not planned");
     assert!(
         !b.origin.contains(&BodyOrigin::MoonEmbryo),
@@ -3703,7 +3703,7 @@ fn moon_disk_condenses_over_steps() {
     let moon = scenario_body(&b, "Moon");
     let moon_lunar = b.m[moon] / LUNAR;
     assert!(
-        (0.2..0.5).contains(&moon_lunar),
+        (0.2..0.6).contains(&moon_lunar),
         "the staged embryo did not reach its planned mass: {moon_lunar:.3} lunar"
     );
     assert!(
@@ -3711,12 +3711,59 @@ fn moon_disk_condenses_over_steps() {
         "the accretion stage should still be in flight after the release"
     );
 }
+
+/// Saving during the formation must not run the physical ~95-year accretion on
+/// the UI thread: `finish_moon_seed` collapses the stage to its end state
+/// (release + completion) in a handful of calls.
+#[test]
+fn moon_finish_seed_collapses_the_stage() {
+    let _mode = physical();
+    let sc = find_scenario("moon_impact").unwrap();
+    let mut b = Bodies::with_capacity(0);
+    sc.spawn(&mut b);
+    let run = sc.apply(&mut b);
+    let _drag = DiskDragMode::set(run.disk_drag);
+    for _ in 0..10_000 {
+        advance(&mut b, DT);
+        if b.stats.impacts > 0 {
+            break;
+        }
+    }
+    assert!(sc.start_after_impact(&mut b, 0x5EED_CAFE));
+    let total = b.m.iter().sum::<f64>();
+    finish_moon_seed(&mut b);
+    assert!(
+        b.moon_seed.is_none(),
+        "the stage must be collapsed, not left half-finished"
+    );
+    let moon = scenario_body(&b, "Moon");
+    assert_eq!(b.origin[moon], BodyOrigin::MoonEmbryo);
+    let final_total = b.m.iter().sum::<f64>();
+    assert!(
+        (final_total - total).abs() < 1e-6,
+        "mass not conserved: {total} -> {final_total}"
+    );
+    // The completion folds the leftover bound disk into Earth, so nothing
+    // bound is left behind.
+    let earth = b.index_of_id(b.id[scenario_body(&b, "Earth")]).unwrap();
+    let bound_left: f64 = (0..b.len())
+        .filter(|&i| {
+            !b.dead[i] && b.origin[i] == BodyOrigin::ImpactDebris && orbit_info(&b, i, earth).bound
+        })
+        .map(|i| b.m[i])
+        .sum();
+    assert!(
+        bound_left < 0.1 * LUNAR,
+        "leftover bound disk: {:.3} lunar",
+        bound_left / LUNAR
+    );
+}
 /// The app path: `start_after_impact` stages the disk, the physics advances
 /// the 60-step release, the 1200-step accretion countdown and the sub-grid
 /// completion. The result must be a single ~1 M_Moon Moon and a present-day
 /// Earth+Moon system mass.
 #[test]
-#[ignore = "end-to-end staged Moon disk; ~13s."]
+#[ignore = "end-to-end physical Moon disk + 30-year stability; ~103 s."]
 fn moon_impact_staged_path_reaches_a_lunar_moon() {
     let _mode = physical();
     let sc = find_scenario("moon_impact").unwrap();
@@ -3744,11 +3791,48 @@ fn moon_impact_staged_path_reaches_a_lunar_moon() {
         .sum();
     assert!(sc.start_after_impact(&mut b, 0x5EED_CAFE));
     let mut steps = 0;
-    while b.moon_seed.is_some() && steps < 5000 {
+    while b.moon_seed.is_some() && steps < 400_000 {
         advance(&mut b, DT);
         steps += 1;
     }
+    eprintln!(
+        "stage ended after {steps} steps; seed {}",
+        b.moon_seed.is_some()
+    );
     assert!(b.moon_seed.is_none(), "the stage never finished");
+    // The stage covers the disk phase (~2.3 years). The Moon must then stay
+    // bound and circular for decades: with the gas gone, nothing may torque it
+    // back in. This is the physical long-term check (measured: stable at
+    // 4.0 R⊕, e -> 0, receding to 4.06 R⊕ over ~30 years).
+    let moon_id = b.id[scenario_body(&b, "Moon")];
+    let a_before = {
+        let e = b.index_of_id(earth_id).unwrap();
+        let m = b.index_of_id(moon_id).unwrap();
+        orbit_info(&b, m, e).semi_major
+    };
+    for _ in 0..100_000 {
+        advance(&mut b, DT);
+    }
+    let e = b.index_of_id(earth_id).unwrap();
+    let m = b.index_of_id(moon_id).expect("the Moon fell into Earth");
+    let o = orbit_info(&b, m, e);
+    assert!(
+        o.bound && (3.0..=8.0).contains(&(o.semi_major / R_EARTH_GM)),
+        "after 30 years the Moon is at {:.2} R⊕ (bound {})",
+        o.semi_major / R_EARTH_GM,
+        o.bound
+    );
+    assert!(
+        o.ecc < 0.05,
+        "the Moon's orbit is not circular after 30 years: e = {}",
+        o.ecc
+    );
+    assert!(
+        o.semi_major >= a_before * 0.98,
+        "the Moon moved inward: {:.2} -> {:.2} R⊕",
+        a_before / R_EARTH_GM,
+        o.semi_major / R_EARTH_GM
+    );
     b.refresh_parent_cache();
     let earth = b.index_of_id(earth_id).unwrap();
     let moon = scenario_body(&b, "Moon");
@@ -3762,7 +3846,7 @@ fn moon_impact_staged_path_reaches_a_lunar_moon() {
     );
     let moon_lunar = b.m[moon] / LUNAR;
     assert!(
-        (0.75..=1.3).contains(&moon_lunar),
+        (0.85..=1.15).contains(&moon_lunar),
         "the Moon is {moon_lunar:.3} lunar"
     );
     // The completion must leave no bound disk: the only `ImpactDebris` left
@@ -3785,9 +3869,11 @@ fn moon_impact_staged_path_reaches_a_lunar_moon() {
         .map(|i| b.m[i])
         .sum();
     // The gas drag can recapture a small fraction of the escaping debris over
-    // the long accretion, but the seeder must not consume it wholesale.
+    // the long accretion, and the e≈1 fragments' `bound` flag flips as they
+    // move, so the escaping mass may also grow slightly. The seeder must not
+    // consume it wholesale either way.
     assert!(
-        unbound_after > 0.8 * unbound && unbound_after <= unbound,
+        unbound_after > 0.8 * unbound && unbound_after < 1.2 * unbound,
         "the escapees were consumed: {unbound} -> {unbound_after}"
     );
     let final_total = b.m.iter().sum::<f64>();

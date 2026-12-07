@@ -1719,6 +1719,13 @@ pub struct Bodies {
     /// put the disk in the impact's equatorial plane without subtracting
     /// heliocentric terms. Zero until an impact sets it.
     pub last_impact_l_dir: [f64; 3],
+    /// Simulation time at which the circumplanetary gas dissipates, so the
+    /// sub-Keplerian headwind in `disk_drag` stops. Transient (not saved). A
+    /// real protolunar disk loses its gas within ~10 years; the drag models the
+    /// gas, so letting it act forever would keep draining the disk and drag the
+    /// assembled Moon into Earth through dynamical friction over decades.
+    /// `f64::INFINITY` (the default) means no cut-off.
+    pub disk_gas_until: f64,
     pub time: f64,
     pub next_id: u64,
     pub stats: Stats,
@@ -1788,6 +1795,7 @@ impl Bodies {
             rings: Vec::new(),
             moon_seed: None,
             last_impact_l_dir: [0.0; 3],
+            disk_gas_until: f64::INFINITY,
             time: 0.0,
             next_id: 1,
             stats: Stats {
@@ -1864,6 +1872,7 @@ impl Bodies {
         self.rings.clone_from(&src.rings);
         self.moon_seed.clone_from(&src.moon_seed);
         self.last_impact_l_dir = src.last_impact_l_dir;
+        self.disk_gas_until = src.disk_gas_until;
         self.time = src.time;
         self.next_id = src.next_id;
         self.stats.clone_from(&src.stats);

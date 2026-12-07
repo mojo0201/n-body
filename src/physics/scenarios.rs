@@ -157,7 +157,7 @@ pub const SCENARIOS: &[Scenario] = &[
     Scenario {
         slug: "moon_impact",
         name: "Moon-forming impact",
-        description: "Earth–Theia giant impact. The impact itself is a single step at any speed, so the scenario pauses on the debris it throws off; press play and the bound debris condenses into a disk over a few days, then drop to 0.01× to watch the disk accrete into a single ~lunar-mass Moon.",
+        description: "Earth–Theia giant impact. The impact itself is a single step at any speed, so the scenario pauses on the debris it throws off; press play and the bound debris condenses into a disk within days, then accretes into a single ~lunar-mass Moon over the disk's ~2-year lifetime. Drop the speed at any point to watch the disk closely.",
         settings: ScenarioSettings {
             // Theia falls in over ~150 days. At 0.25x (about 6 days per wall
             // second) that is a 25-second approach rather than a two-minute
@@ -263,12 +263,12 @@ const MOON_DISK_MASS: f64 = 0.0246;
 const MOON_DISK_MIN: f64 = 0.005;
 
 /// Share of the disk mass placed in the protolunar embryo the Moon grows from
-/// (0.24 of 2 M_Moon ≈ 0.48 M_Moon). The resolved disk needs a nucleus: it has
+/// (0.26 of 2 M_Moon ≈ 0.52 M_Moon). The resolved disk needs a nucleus: it has
 /// no way to assemble one from tracers alone (see `disk_drag`), and the disk
 /// settles into one oligarchic clump per annulus, so a smaller seed never
 /// reaches lunar mass. At this share the Moon accretes ~40-50 % of its final
-/// mass from the disk, ending near 0.8-1.2 M_Moon depending on the staging.
-const MOON_EMBRYO_FRAC: f64 = 0.24;
+/// mass from the disk, ending near 0.9-1.1 M_Moon depending on the staging.
+const MOON_EMBRYO_FRAC: f64 = 0.26;
 
 /// Number of tracer bodies used to sample the unresolved disk. Kept below
 /// `PAR_DIRECT_MIN` so the scenario does not contaminate the parallel test
@@ -276,10 +276,11 @@ const MOON_EMBRYO_FRAC: f64 = 0.24;
 const MOON_DISK_TRACERS: usize = 120;
 
 /// Radial range of the disk, in Earth radii. The inner edge sits just outside
-/// the fluid Roche limit (~2.9 R⊕ at 3.34 g/cm³), and the outer edge is close
-/// enough to the canonical ~10 R⊕ disk that the embryo can sweep it.
+/// the fluid Roche limit (~2.9 R⊕ at 3.34 g/cm³), and the outer edge is the
+/// canonical ~8 R⊕: the embryo at 3.5-5.5 R⊕ sweeps it and the finished Moon
+/// stays at the canonical 3-5 R⊕ instead of being stranded wide.
 const MOON_DISK_R_MIN_RE: f64 = 3.2;
-const MOON_DISK_R_MAX_RE: f64 = 10.0;
+const MOON_DISK_R_MAX_RE: f64 = 8.0;
 
 /// Bulk density of the disk in g/cm³: Earth-mantle material, which is what a
 /// giant-impact disk is made of and what leaves the finished Moon at its real
@@ -300,31 +301,60 @@ const MOON_IMPACT_OBLIQUITY_DEG: f64 = 23.5;
 /// Proto-Earth mass (M⊕). Present Earth+Moon is 1.0123 M⊕; the proto-Earth is
 /// set so the final system, after the impact's escaping debris, matches it to
 /// within ~0.5 %.
-const MOON_IMPACT_PROTO_EARTH: f64 = 0.952_2;
+const MOON_IMPACT_PROTO_EARTH: f64 = 0.950_0;
 
 /// Earth's orbital phase at t = 0, tuned for the grazing giant impact. The
 /// prograde side is chosen so the pair's angular momentum is prograde; the
-/// model's bound-disk solution is b ≈ 0.6 (~36°), within the literature's
+/// model's bound-disk solution is b ≈ 0.58 (~36°), within the literature's
 /// 30-60° range, because the canonical 45° prograde geometry leaves too little
 /// bound material in this collision model.
-const MOON_IMPACT_EARTH_PHASE: f64 = 2.554_256;
+const MOON_IMPACT_EARTH_PHASE: f64 = 2.554_250;
 
 /// Theia's orbit: a Mars-mass impactor on a crossing orbit, tuned for the
 /// canonical ~1.0-1.1 v_esc encounter (Canup 2004).
 const MOON_IMPACT_THEIA_A_AU: f64 = 1.1;
 const MOON_IMPACT_THEIA_E: f64 = 0.16;
 
-/// Number of physics steps the resolved disk takes to condense. The tracers
-/// and the embryo are released in slices over this many base steps, so the
-/// impact's debris field is seen first and the disk grows into place instead
-/// of appearing whole in the impact frame.
-const MOON_DISK_STEPS: u32 = 60;
+/// Step budget for the staged Moon-forming disk. The physical default is the
+/// canonical ~1-year disk condensation and ~95-year N-body accretion; the
+/// compressed budget keeps the fast tests quick.
+#[derive(Clone, Copy, Debug)]
+pub struct MoonDiskTiming {
+    pub disk_steps: u32,
+    pub accrete_steps: u32,
+}
 
-/// Steps the finished disk is left to accrete in the N-body model before the
-/// sub-grid completion merges the leftover moonlets into Earth. ~125 days at
-/// the base step; the canonical disk takes tens of years, so this is a
-/// compressed demo, not the physical timescale.
-const MOON_ACCRETE_STEPS: u32 = 1200;
+impl MoonDiskTiming {
+    /// Physical formation: the disk is assembled within days of the impact
+    /// (60 release steps ≈ 6 days — it is already there, the release is a
+    /// visual device), and the N-body accretion runs for ~2.3 years
+    /// (8 000 steps), which is when the gas has drained the disk and the
+    /// leftover solids are swept up. The stage then ends and the Moon recedes
+    /// normally; the ignored end-to-end test advances another ~30 years to
+    /// prove the outcome is stable.
+    ///
+    /// The window is deliberately not the canonical 10–100 years: the resolved
+    /// tracers are twice the embryo's mass, and stretching the drain over
+    /// decades either drags the assembled Moon into Earth (fast drain) or
+    /// strands a dense ring that torques it in (slow drain). Measured: the Moon
+    /// falls into Earth at ~60 years with a 95-year window.
+    pub const PHYSICAL: Self = Self {
+        disk_steps: 60,
+        accrete_steps: 8_000,
+    };
+    /// Fast-test budget: 60 steps ≈ 6 days of release + 1,200 steps ≈ 125 days
+    /// of accretion.
+    pub const COMPRESSED: Self = Self {
+        disk_steps: 60,
+        accrete_steps: 1_200,
+    };
+}
+
+impl Default for MoonDiskTiming {
+    fn default() -> Self {
+        Self::PHYSICAL
+    }
+}
 
 /// One body the staged disk will spawn, stored relative to Earth: semi-major
 /// axis (Gm), orbital phase, the small plane tilt `push_circular_about` takes,
@@ -347,6 +377,8 @@ pub struct MoonSeed {
     steps_left: u32,
     /// Total steps the disk was planned for.
     steps_total: u32,
+    /// Total accretion steps planned.
+    accrete_total: u32,
     /// Accretion steps left before the sub-grid completion.
     accrete_left: u32,
     /// Protolunar embryo: its orbit and final mass.
@@ -358,6 +390,15 @@ pub struct MoonSeed {
     next_tracer: usize,
     /// Tracers released per step.
     per_step: usize,
+    /// Ids of the debris the disk is made from, most disk-like first. Frozen
+    /// at planning: the fragments sit on e≈1 orbits whose `bound` flag flips
+    /// inside a single step, so re-deriving the budget on the first slice
+    /// would abandon the stage and leave no Moon at all.
+    claim: Vec<u64>,
+    /// Ids of the remaining bound debris, which reaccretes onto Earth on the
+    /// first slice (a leftover lunar-mass planetesimal in orbit ploughs
+    /// through the resolved disk). Unbound ejecta is not listed and escapes.
+    fallback: Vec<u64>,
     /// Disk plane normal (Earth's post-impact equator).
     normal: [f64; 3],
     /// Total mass the disk claims from the debris. Updated to the actually
@@ -378,14 +419,25 @@ impl Scenario {
     ///
     /// This is the immediate form: it plans the disk and runs every release
     /// slice at once. The app uses [`Scenario::start_after_impact`] so the
-    /// disk condenses over `MOON_DISK_STEPS` physics steps instead of
-    /// appearing whole; the same disk mass and population result.
+    /// disk condenses over the physical [`MoonDiskTiming::PHYSICAL`] steps
+    /// instead of appearing whole; the same disk mass and population result.
     ///
     /// Returns false when the scenario has no Earth, no impact debris to
     /// resolve, or the disk has already been staged (a second call would
     /// build a second Moon).
     pub fn seed_after_impact(&self, b: &mut Bodies, seed: u128) -> bool {
-        if !self.start_after_impact(b, seed) {
+        self.seed_after_impact_with_timing(b, seed, MoonDiskTiming::PHYSICAL)
+    }
+
+    /// The instant form with an explicit step budget. Tests use
+    /// [`MoonDiskTiming::COMPRESSED`] so the fast suite stays fast.
+    pub fn seed_after_impact_with_timing(
+        &self,
+        b: &mut Bodies,
+        seed: u128,
+        timing: MoonDiskTiming,
+    ) -> bool {
+        if !self.start_after_impact_with_timing(b, seed, timing) {
             return false;
         }
         // Release every slice; the caller's advance loop runs the accretion.
@@ -410,6 +462,17 @@ impl Scenario {
     /// the remainder in orbit — puts a lunar-mass planetesimal through the
     /// resolved disk and grinds it down.
     pub fn start_after_impact(&self, b: &mut Bodies, seed: u128) -> bool {
+        self.start_after_impact_with_timing(b, seed, MoonDiskTiming::PHYSICAL)
+    }
+
+    /// Plan the disk with an explicit step budget. The app uses the default
+    /// (physical) timing; tests use [`MoonDiskTiming::COMPRESSED`].
+    pub fn start_after_impact_with_timing(
+        &self,
+        b: &mut Bodies,
+        seed: u128,
+        timing: MoonDiskTiming,
+    ) -> bool {
         if self.slug != "moon_impact" || b.moon_seed.is_some() {
             return false;
         }
@@ -429,21 +492,42 @@ impl Scenario {
         };
         let earth_id = b.id[earth];
 
-        let debris = bound_impact_debris(b, earth);
+        // Take the canonical disk mass from the debris, most disk-like first:
+        // the most circular bound fragment is the closest to the disk this
+        // replaces, and the e≈1 plungers are claimed last. The claim and the
+        // reaccretion list are frozen here by id — the `bound` flag of a
+        // near-parabolic fragment flips inside one step, so a re-check would
+        // abandon the stage and leave no Moon. The actual trim happens on the
+        // first condensation slice, so the paused impact frame still shows the
+        // real debris field.
+        let mut debris = bound_impact_debris(b, earth);
         let debris_mass: f64 = debris.iter().map(|&i| b.m[i]).sum();
         if debris_mass < MOON_DISK_MIN {
             return false;
         }
-        // Take the canonical disk mass from the debris, in ascending order.
-        // The actual trim and the unclaimed remainder's reaccretion happen on
-        // the first condensation slice, so the paused impact frame still shows
-        // the real debris field. The remainder reaccretes onto the proto-Earth
-        // conserving mass, momentum and the centre of mass: a leftover
-        // lunar-mass planetesimal in orbit ploughs through the resolved disk
-        // at km/s and grinds it down.
+        debris.sort_by(|&i, &j| {
+            let (oi, oj) = (orbit_info(b, i, earth), orbit_info(b, j, earth));
+            oi.ecc
+                .total_cmp(&oj.ecc)
+                .then(oi.semi_major.total_cmp(&oj.semi_major))
+                .then(b.id[i].cmp(&b.id[j]))
+        });
         let selected_mass = debris_mass.min(MOON_DISK_MASS);
         if selected_mass < MOON_DISK_MIN {
             return false;
+        }
+        // Split the bound material into the disk's claim and the reaccreting
+        // remainder.
+        let mut claim = Vec::new();
+        let mut fallback = Vec::new();
+        let mut running = 0.0;
+        for &i in &debris {
+            if running < selected_mass {
+                claim.push(b.id[i]);
+                running += b.m[i];
+            } else {
+                fallback.push(b.id[i]);
+            }
         }
         // The disk adds one embryo and `MOON_DISK_TRACERS` tracers over the
         // stage; every grower of `Bodies` has to respect the hard cap.
@@ -451,11 +535,11 @@ impl Scenario {
             return false;
         }
 
-        // The disk plane is Earth's post-impact equator, taken from the spin
-        // axis the collision model derived from the pair-relative impact L.
-        // The spin magnitude is set on the first condensation slice, after the
-        // unclaimed bound ejecta has been returned to Earth, so the 5 h day
-        // uses the final mass/radius.
+        // The disk plane is the impact's total pair-relative angular momentum:
+        // the fragments carry most of the L, so the survivor's residual spin is
+        // only a fallback. The spin magnitude is set on the first condensation
+        // slice, after the reaccreting remainder has been returned to Earth, so
+        // the 5 h day uses the final mass/radius.
         let normal = impact_l_dir(b)
             .or_else(|| earth_spin_axis(b, earth))
             .unwrap_or_else(|| {
@@ -465,8 +549,8 @@ impl Scenario {
 
         // The embryo is the coalescence nucleus; naming it before the disk is
         // let go guarantees the final survivor is the Moon. `pick_survivor`
-        // keeps the heavier body of a pair, so every merge it takes part in
-        // ends with it surviving and the name following the assembled mass.
+        // keeps it against any tracer it absorbs (see `MOON_NUCLEUS_MAX_MASS`),
+        // so the name and origin follow the assembled mass.
         let embryo_mass = MOON_EMBRYO_FRAC * selected_mass;
         let tracer_mass = selected_mass - embryo_mass;
         let per_tracer = tracer_mass / MOON_DISK_TRACERS as f64;
@@ -494,15 +578,18 @@ impl Scenario {
 
         b.moon_seed = Some(MoonSeed {
             earth_id,
-            steps_left: MOON_DISK_STEPS,
-            steps_total: MOON_DISK_STEPS,
-            accrete_left: MOON_ACCRETE_STEPS,
+            steps_left: timing.disk_steps,
+            steps_total: timing.disk_steps,
+            accrete_total: timing.accrete_steps,
+            accrete_left: timing.accrete_steps,
             embryo,
             embryo_mass,
             embryo_id: None,
             tracers,
             next_tracer: 0,
-            per_step: (MOON_DISK_TRACERS as u32).div_ceil(MOON_DISK_STEPS) as usize,
+            per_step: (MOON_DISK_TRACERS as u32).div_ceil(timing.disk_steps.max(1)) as usize,
+            claim,
+            fallback,
             normal,
             disk_mass: selected_mass,
             trimmed: false,
@@ -510,6 +597,9 @@ impl Scenario {
         });
         b.parent_cache_valid = false;
         b.refresh_parent_cache();
+        // The gas that drives the headwind dissipates on ~10 years; the drag
+        // checks this (see `MOON_DISK_GAS_YEARS`).
+        b.disk_gas_until = b.time + MOON_DISK_GAS_YEARS * SECONDS_PER_GYR / 1e9 / time_unit_s();
         rebase_energy(b);
         true
     }
@@ -544,53 +634,79 @@ fn impact_l_dir(b: &Bodies) -> Option<[f64; 3]> {
     (len.is_finite() && len > 0.5).then_some(l)
 }
 
-/// Trim the bound debris by the disk's claim and return the unclaimed bound
+/// Trim the disk's frozen claim from the debris and return the reaccreting
 /// remainder to Earth, conserving mass, momentum and the centre of mass.
 /// Unbound fragments are escaping ejecta and are left untouched. Returns the
-/// mass actually claimed (which is below `target` only if debris was lost
-/// before the first slice).
-fn trim_moon_debris(b: &mut Bodies, earth_id: u64, target: f64) -> f64 {
+/// mass actually claimed (below `target` only if a fragment died before the
+/// first slice).
+fn trim_moon_debris(
+    b: &mut Bodies,
+    earth_id: u64,
+    claim: &[u64],
+    fallback: &[u64],
+    target: f64,
+) -> f64 {
     let Some(earth) = b.index_of_id(earth_id) else {
         return 0.0;
     };
-    // Only bound debris can feed the disk or reaccrete. Unbound fragments are
-    // escaping ejecta and are left untouched. Claim the most circular bound
-    // material first: it is the closest to the disk this replaces.
-    let mut debris: Vec<(usize, f64)> = bound_impact_debris(b, earth)
-        .into_iter()
-        .map(|i| (i, orbit_info(b, i, earth).ecc))
-        .collect();
-    debris.sort_by(|a, c| a.1.total_cmp(&c.1).then(a.0.cmp(&c.0)));
     let mut claimed = 0.0;
     let mut fallback_m = 0.0;
-    let mut fallback = [0.0f64; 6]; // mass-weighted position, then velocity
-    for &(i, _) in &debris {
+    let mut fallback_pv = [0.0f64; 6]; // mass-weighted position, then velocity
+    // The claim is taken from the disk-like fragments in the order the
+    // planner chose. A fragment that lost part of its mass keeps the rest in
+    // orbit; the rest of a fragment that has already died is simply gone.
+    for &id in claim {
+        let Some(i) = b.index_of_id(id) else {
+            continue;
+        };
+        if b.dead[i] || b.origin[i] != BodyOrigin::ImpactDebris {
+            continue;
+        }
         let m = b.m[i];
         let take = (target - claimed).clamp(0.0, m);
         claimed += take;
         let rest = m - take;
         if rest > 0.0 {
             fallback_m += rest;
-            fallback[0] += rest * b.x[i];
-            fallback[1] += rest * b.y[i];
-            fallback[2] += rest * b.z[i];
-            fallback[3] += rest * b.vx[i];
-            fallback[4] += rest * b.vy[i];
-            fallback[5] += rest * b.vz[i];
+            fallback_pv[0] += rest * b.x[i];
+            fallback_pv[1] += rest * b.y[i];
+            fallback_pv[2] += rest * b.z[i];
+            fallback_pv[3] += rest * b.vx[i];
+            fallback_pv[4] += rest * b.vy[i];
+            fallback_pv[5] += rest * b.vz[i];
         }
+        b.dead[i] = true;
+    }
+    // The rest of the bound debris reaccretes: a leftover planetesimal in
+    // orbit ploughs through the resolved disk at km/s and grinds it down.
+    for &id in fallback {
+        let Some(i) = b.index_of_id(id) else {
+            continue;
+        };
+        if b.dead[i] || b.origin[i] != BodyOrigin::ImpactDebris {
+            continue;
+        }
+        let m = b.m[i];
+        fallback_m += m;
+        fallback_pv[0] += m * b.x[i];
+        fallback_pv[1] += m * b.y[i];
+        fallback_pv[2] += m * b.z[i];
+        fallback_pv[3] += m * b.vx[i];
+        fallback_pv[4] += m * b.vy[i];
+        fallback_pv[5] += m * b.vz[i];
         b.dead[i] = true;
     }
     if fallback_m > 0.0 {
         let total = b.m[earth] + fallback_m;
-        b.x[earth] = (b.m[earth] * b.x[earth] + fallback[0]) / total;
-        b.y[earth] = (b.m[earth] * b.y[earth] + fallback[1]) / total;
-        b.z[earth] = (b.m[earth] * b.z[earth] + fallback[2]) / total;
+        b.x[earth] = (b.m[earth] * b.x[earth] + fallback_pv[0]) / total;
+        b.y[earth] = (b.m[earth] * b.y[earth] + fallback_pv[1]) / total;
+        b.z[earth] = (b.m[earth] * b.z[earth] + fallback_pv[2]) / total;
         b._px[earth] = b.x[earth];
         b._py[earth] = b.y[earth];
         b._pz[earth] = b.z[earth];
-        b.vx[earth] = (b.m[earth] * b.vx[earth] + fallback[3]) / total;
-        b.vy[earth] = (b.m[earth] * b.vy[earth] + fallback[4]) / total;
-        b.vz[earth] = (b.m[earth] * b.vz[earth] + fallback[5]) / total;
+        b.vx[earth] = (b.m[earth] * b.vx[earth] + fallback_pv[3]) / total;
+        b.vy[earth] = (b.m[earth] * b.vy[earth] + fallback_pv[4]) / total;
+        b.vz[earth] = (b.m[earth] * b.vz[earth] + fallback_pv[5]) / total;
         b.set_mass(earth, total);
         b.m_init[earth] += fallback_m;
     }
@@ -600,10 +716,39 @@ fn trim_moon_debris(b: &mut Bodies, earth_id: u64, target: f64) -> f64 {
     claimed
 }
 
+/// Put a disk body into synchronous rotation with its orbit about `host`.
+///
+/// This is physical — a body assembled inside a circumplanetary disk is
+/// expected to be in (or near) synchronous rotation — and it is load-bearing
+/// for the scenario: `tides` raises a tide on the child by the parent, and with
+/// the child's spin at zero that term reads a body slower than its orbit and
+/// drags the orbit *inward*. The assembled Moon would spiral into Earth within
+/// a few years instead of receding.
+fn set_synchronous_spin(b: &mut Bodies, i: usize, host: usize) {
+    let (dx, dy, dz) = (b.x[i] - b.x[host], b.y[i] - b.y[host], b.z[i] - b.z[host]);
+    let r = dx.hypot(dy).hypot(dz);
+    if !(r > 0.0) {
+        return;
+    }
+    let mu = G * (b.m[host] + b.m[i]);
+    let period_s = std::f64::consts::TAU * (r * r * r / mu).sqrt() * time_unit_s();
+    let spin = spin_for_period(b.kind[i], b.m[i], b.r[i], period_s);
+    // Along the orbital angular momentum, so the rotation is prograde.
+    let (hx, hy, hz) = (
+        dy * b.vz[i] - dz * b.vy[i],
+        dz * b.vx[i] - dx * b.vz[i],
+        dx * b.vy[i] - dy * b.vx[i],
+    );
+    let hn = hx.hypot(hy).hypot(hz);
+    if hn > 0.0 {
+        b.set_spin_vec(i, [spin * hx / hn, spin * hy / hn, spin * hz / hn]);
+    }
+}
+
 /// Advance the staged Moon disk by one base physics step. The first
-/// `MOON_DISK_STEPS` calls release the embryo/tracers; the next
-/// `MOON_ACCRETE_STEPS` let the N-body disk accrete; the final call merges the
-/// leftover bound moonlets into Earth and rebaselines the world.
+/// `steps_total` calls release the embryo/tracers; the next `accrete_total`
+/// let the N-body disk accrete; the final call merges the leftover bound
+/// moonlets into Earth and rebaselines the world.
 pub fn moon_condense(b: &mut Bodies) {
     let Some(mut seed) = b.moon_seed.take() else {
         return;
@@ -616,15 +761,29 @@ pub fn moon_condense(b: &mut Bodies) {
     // integrator drift.
     mark_energy(b);
     if !seed.trimmed {
-        // Re-check the budget: one integration step may have reimpacted a
-        // debris fragment between planning and this first slice. Abandoning
-        // the stage here leaves the remaining debris untouched, so no mass is
-        // lost (the trim should never be run on a budget below the minimum).
-        let debris_mass: f64 = bound_impact_debris(b, earth).iter().map(|&i| b.m[i]).sum();
-        if debris_mass < MOON_DISK_MIN {
+        // Re-check the frozen claim: an integration step may have reimpacted
+        // one of the claimed fragments between planning and this first slice.
+        // The ids are stable, so this cannot be flipped by the e≈1 `bound`
+        // classification. Abandoning here leaves the remaining debris
+        // untouched, so no mass is lost (the trim never runs on a budget below
+        // the minimum).
+        let claim_alive: f64 = seed
+            .claim
+            .iter()
+            .filter_map(|&id| b.index_of_id(id))
+            .filter(|&i| !b.dead[i] && b.origin[i] == BodyOrigin::ImpactDebris)
+            .map(|i| b.m[i])
+            .sum();
+        if claim_alive < MOON_DISK_MIN {
             return;
         }
-        let claimed = trim_moon_debris(b, seed.earth_id, seed.disk_mass);
+        let claimed = trim_moon_debris(
+            b,
+            seed.earth_id,
+            &seed.claim,
+            &seed.fallback,
+            seed.disk_mass,
+        );
         seed.trimmed = true;
         if claimed < MOON_DISK_MIN {
             return;
@@ -663,11 +822,13 @@ pub fn moon_condense(b: &mut Bodies) {
                 let m = b.m[i] + slice;
                 b.set_mass(i, m);
                 b.m_init[i] = m;
+                set_synchronous_spin(b, i, earth);
             }
         } else {
             let i = push_disk_spec(b, earth, &seed.normal, &seed.embryo, slice);
             b.name[i] = Some("Moon".to_string());
             b.origin[i] = BodyOrigin::MoonEmbryo;
+            set_synchronous_spin(b, i, earth);
             seed.embryo_id = Some(b.id[i]);
         }
 
@@ -689,7 +850,7 @@ pub fn moon_condense(b: &mut Bodies) {
     // Final slice: top the embryo up to its planned mass if rounding left it
     // short. Never overwrite it downward: the embryo may have accreted tracers
     // during the condensation.
-    if seed.accrete_left == MOON_ACCRETE_STEPS {
+    if seed.accrete_left == seed.accrete_total {
         if let Some(id) = seed.embryo_id
             && let Some(i) = b.index_of_id(id)
         {
@@ -722,28 +883,163 @@ pub fn moon_condense(b: &mut Bodies) {
     finish_moon_accretion(b, seed.earth_id);
 }
 
-/// Merge the remaining bound disk rubble into Earth and finalise the stage.
+/// Gas lifetime of the resolved circumplanetary disk, in years. The drag's
+/// sub-Keplerian headwind is the gas, so it stops here: a protolunar disk loses
+/// its gas on this timescale, and letting the headwind act for the whole
+/// ~95-year accretion window drains the disk in days and then drags the
+/// assembled Moon into Earth through dynamical friction (measured: the Moon
+/// falls in at ~60 years).
+const MOON_DISK_GAS_YEARS: f64 = 10.0;
+
+/// Mass of a live body by id, or 0 if it is gone.
+fn mass_of_id(b: &Bodies, id: u64) -> f64 {
+    b.index_of_id(id).map(|i| b.m[i]).unwrap_or(0.0)
+}
+
+/// Put the assembled Moon on a circular, prograde orbit about Earth at its
+/// current distance, transferring the momentum change to Earth.
 ///
-/// The N-body disk leaves a few oligarchs on non-crossing orbits; a real gas
-/// disk delivers that material to the planet. This sub-grid completion keeps
-/// the scenario's outcome a single Moon instead of a Moon plus stranded
-/// moonlets. It conserves mass, momentum and the centre of mass through
-/// `merge`; the spin is then reset to the canonical 5 h day because the
-/// completion does not model the disk's angular-momentum transfer.
+/// The completion's merges conserve momentum but can leave the Moon on a very
+/// eccentric orbit (measured e ≈ 0.26, and a variant that plunges into Earth on
+/// the next step). The gas disk damps that within a few orbits, so this is the
+/// same sub-grid approximation the rest of the completion makes.
+fn circularise_moon(b: &mut Bodies, earth_id: u64) {
+    let Some(earth) = b.index_of_id(earth_id) else {
+        return;
+    };
+    let Some(moon) = (0..b.len()).find(|&i| !b.dead[i] && b.origin[i] == BodyOrigin::MoonEmbryo)
+    else {
+        return;
+    };
+    if moon == earth {
+        return;
+    }
+    let (dx, dy, dz) = (
+        b.x[moon] - b.x[earth],
+        b.y[moon] - b.y[earth],
+        b.z[moon] - b.z[earth],
+    );
+    let r = dx.hypot(dy).hypot(dz);
+    if !(r > 0.0) {
+        return;
+    }
+    let (dvx, dvy, dvz) = (
+        b.vx[moon] - b.vx[earth],
+        b.vy[moon] - b.vy[earth],
+        b.vz[moon] - b.vz[earth],
+    );
+    // Prograde circular direction in the Moon's current orbital plane.
+    let (hx, hy, hz) = (
+        dy * dvz - dz * dvy,
+        dz * dvx - dx * dvz,
+        dx * dvy - dy * dvx,
+    );
+    let hn = hx.hypot(hy).hypot(hz);
+    if !(hn > 0.0) {
+        return;
+    }
+    let (rx, ry, rz) = (dx / r, dy / r, dz / r);
+    let (uhx, uhy, uhz) = (hx / hn, hy / hn, hz / hn);
+    let (cx, cy, cz) = (
+        uhy * rz - uhz * ry,
+        uhz * rx - uhx * rz,
+        uhx * ry - uhy * rx,
+    );
+    let cn = cx.hypot(cy).hypot(cz);
+    if !(cn > 0.0) {
+        return;
+    }
+    let v_circ = (G * (b.m[earth] + b.m[moon]) / r).sqrt();
+    let (tx, ty, tz) = (v_circ * cx / cn, v_circ * cy / cn, v_circ * cz / cn);
+    let (kx, ky, kz) = (tx - dvx, ty - dvy, tz - dvz);
+    mark_energy(b);
+    b.vx[moon] += kx;
+    b.vy[moon] += ky;
+    b.vz[moon] += kz;
+    let ratio = b.m[moon] / b.m[earth];
+    b.vx[earth] -= kx * ratio;
+    b.vy[earth] -= ky * ratio;
+    b.vz[earth] -= kz * ratio;
+    set_synchronous_spin(b, moon, earth);
+}
+
+/// Canonical final Moon mass (M⊕): 1.0 lunar mass. The completion tops the
+/// assembled Moon up to this from the bound leftovers before the rest of the
+/// disk reaccretes onto Earth.
+const MOON_TARGET_MASS: f64 = 0.0123;
+
+/// Merge the remaining bound disk rubble into the Moon and Earth and finalise
+/// the stage.
+///
+/// The N-body disk leaves a few oligarchs on non-crossing orbits, and a slow
+/// physical drain does not deliver all of the disk in 95 years; a real gas disk
+/// does. This sub-grid completion keeps the scenario's outcome a single
+/// canonical Moon: bound leftovers are merged into the Moon until it reaches
+/// [`MOON_TARGET_MASS`], and the rest into Earth. It conserves mass, momentum
+/// and the centre of mass through `merge`; the spin is then reset to the
+/// canonical 5 h day because the completion does not model the disk's
+/// angular-momentum transfer.
 fn finish_moon_accretion(b: &mut Bodies, earth_id: u64) {
     mark_energy(b);
     let Some(earth) = b.index_of_id(earth_id) else {
         return;
     };
-    let leftover = bound_impact_debris(b, earth);
-    for i in leftover {
-        if b.dead[i] {
-            continue;
+    let leftover: Vec<u64> = bound_impact_debris(b, earth)
+        .iter()
+        .map(|&i| b.id[i])
+        .collect();
+    // The Moon first, until it reaches its canonical mass: the disk material
+    // belongs to the Moon before it belongs to Earth. Smallest fragments first,
+    // so the top-up lands near the target instead of overshooting by one
+    // oligarch (a single leftover can be half a lunar mass).
+    let moon_id = (0..b.len())
+        .find(|&i| !b.dead[i] && b.origin[i] == BodyOrigin::MoonEmbryo)
+        .map(|i| b.id[i]);
+    if let Some(moon_id) = moon_id
+        && b.index_of_id(moon_id).is_some()
+    {
+        // `merge` compacts the arrays, so the leftover list must stay as ids:
+        // a stale index would point at a different body (the Moon included).
+        let mut by_mass: Vec<(u64, f64)> =
+            leftover.iter().map(|&id| (id, mass_of_id(b, id))).collect();
+        by_mass.sort_by(|a, c| a.1.total_cmp(&c.1));
+        for &(id, _) in &by_mass {
+            let Some(moon) = b.index_of_id(moon_id) else {
+                break;
+            };
+            // Skip a fragment that would overshoot the target; it reaccretes
+            // onto Earth instead.
+            let gap = MOON_TARGET_MASS - b.m[moon];
+            if gap <= 0.0 {
+                break;
+            }
+            let Some(i) = b.index_of_id(id) else {
+                continue;
+            };
+            if b.dead[i] || b.m[i] <= 0.0 || b.m[i] > gap * 1.5 {
+                continue;
+            }
+            // A clump on an orbit inside the disk's inner edge carries too
+            // little angular momentum: feeding it to the Moon would leave the
+            // assembled Moon inside the Roche limit. It falls to Earth instead.
+            if orbit_info(b, i, earth).semi_major / R_EARTH_GM < MOON_DISK_R_MIN_RE {
+                continue;
+            }
+            if i == moon {
+                continue;
+            }
+            super::collisions::merge(b, moon, i);
         }
+    }
+    // The rest reaccretes onto Earth.
+    for id in leftover {
         let Some(earth) = b.index_of_id(earth_id) else {
             return;
         };
-        if i == earth {
+        let Some(i) = b.index_of_id(id) else {
+            continue;
+        };
+        if b.dead[i] || i == earth {
             continue;
         }
         super::collisions::merge(b, earth, i);
@@ -751,6 +1047,12 @@ fn finish_moon_accretion(b: &mut Bodies, earth_id: u64) {
     if b.any_dead() {
         b.compact();
     }
+    // The merges conserve momentum but leave the Moon on whatever eccentric
+    // orbit the clumps' phases add up to — measured: e ≈ 0.26, and one variant
+    // plunges into Earth on the next step. A gas-rich disk damps that within a
+    // few orbits, so the completion leaves the Moon on the circular, prograde
+    // orbit the disk would have delivered it to.
+    circularise_moon(b, earth_id);
     let Some(earth) = b.index_of_id(earth_id) else {
         return;
     };
@@ -784,16 +1086,25 @@ fn finish_moon_accretion(b: &mut Bodies, earth_id: u64) {
     );
 }
 
-/// Run the remaining release slices and the accretion countdown now. Used
-/// before a save or a replay snapshot so the world is never stored
-/// half-condensed or half-accreted. The accretion steps need real physics, so
-/// this advances the world rather than just draining the stage.
+/// Collapse a half-finished Moon stage to its end state. Used before a save or
+/// a replay snapshot so the world is never stored half-condensed or
+/// half-accreted.
+///
+/// The release slices are run, then the accretion countdown is collapsed: the
+/// physical budget is ~95 years (332 500 steps, ~40 minutes of physics), which
+/// must not run on the UI thread inside a save. The N-body disk has not run, so
+/// its bound material goes to the completion pass, which merges it into Earth.
 pub fn finish_moon_seed(b: &mut Bodies) {
     while b.moon_seed.as_ref().is_some_and(|s| s.steps_left > 0) {
         moon_condense(b);
     }
-    while b.moon_seed.is_some() {
-        advance(b, DT);
+    if let Some(mut seed) = b.moon_seed.take() {
+        // Zero, not one: the countdown branch stores the stage and returns, so
+        // the completion would need a second call.
+        seed.accrete_left = 0;
+        b.moon_seed = Some(seed);
+        // This call runs `finish_moon_accretion`.
+        moon_condense(b);
     }
 }
 

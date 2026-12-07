@@ -971,6 +971,23 @@ pub(super) fn rubble_bounce(b: &mut Bodies, i: usize, j: usize, rr: f64) {
 /// orbit for long (measured: `a` and `e` drift ~2 % per step in both the old
 /// and the new spawner) — and losing Pluto to Styx is the wrong outcome.
 pub(super) fn pick_survivor(b: &Bodies, i: usize, j: usize) -> (usize, usize) {
+    // The protolunar embryo is the coalescence nucleus of the Moon-forming
+    // disk. It is deliberately released small and grows by absorbing tracers
+    // that are individually heavier, so the mass rule below would hand the
+    // identity to a tracer and the assembled Moon would lose its name and
+    // origin. Worse, `find_parent` reads the tracer in contact as the embryo's
+    // "host" (it is heavier and touching), so the parent rule would fire too.
+    // The nucleus wins against anything smaller than planet scale; a real
+    // planet still absorbs it, because a Moon that falls into Earth must not
+    // survive.
+    let emb_i = b.origin[i] == BodyOrigin::MoonEmbryo;
+    let emb_j = b.origin[j] == BodyOrigin::MoonEmbryo;
+    if emb_i != emb_j {
+        let (emb, other) = if emb_i { (i, j) } else { (j, i) };
+        if b.m[other] < MOON_NUCLEUS_MAX_MASS {
+            return (emb, other);
+        }
+    }
     if find_parent(b, i) == Some(j) {
         return (j, i);
     }
@@ -999,12 +1016,27 @@ pub(super) fn room(b: &Bodies, pending: usize) -> usize {
     MAX_BODIES.saturating_sub(b.len() + pending)
 }
 
+/// A body below this mass (M⊕) is disk rubble, not a planet: the protolunar
+/// embryo keeps its identity when it absorbs one (see `pick_survivor`). It is
+/// `RUBBLE_PROMOTE_MASS` — planet scale — because a disk oligarch can grow to
+/// several lunar masses before it hits the embryo, and the completion's top-up
+/// deliberately feeds such clumps to the Moon. A real planet (Earth, 0.95 M⊕)
+/// is far above it and still absorbs the Moon.
+pub(super) const MOON_NUCLEUS_MAX_MASS: f64 = RUBBLE_PROMOTE_MASS;
+
 /// Origin tag of a merged body. Two debris stay debris, two belt bodies
 /// stay in the belt, two comets stay a comet, and likewise within the
 /// Centaur or NEO population — so debris discs, belts and the scattered
 /// populations keep their classification across gentle merges. Mixed
 /// origins promote to `Spawned`, i.e. a regular body.
 pub(super) fn combine_origin(keep: BodyOrigin, kill: BodyOrigin) -> BodyOrigin {
+    // The protolunar embryo keeps its identity when it absorbs disk rubble or
+    // anything else: it is the nucleus the Moon grows from (see
+    // `pick_survivor`), and losing the tag would break the scenario's
+    // completion pass.
+    if keep == BodyOrigin::MoonEmbryo || kill == BodyOrigin::MoonEmbryo {
+        return BodyOrigin::MoonEmbryo;
+    }
     if (keep.is_rubble() && kill.is_rubble())
         || (keep.is_belt() && kill.is_belt())
         || (keep.is_comet() && kill.is_comet())

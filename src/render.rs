@@ -2014,7 +2014,7 @@ impl Renderer {
                 bx - cam[0],
                 by - cam[1],
                 bz - cam[2],
-                b.r[i],
+                positions.map(|p| p.radius(i)).unwrap_or(b.r[i]),
                 zoom,
             );
             // A planet is lit from the side of the star that gives it the

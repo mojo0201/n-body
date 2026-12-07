@@ -302,13 +302,20 @@ every later draw.
   the eccentricity and tilt an impact leaves behind damp within a few orbits while
   the angular momentum is preserved. The stopping time scales with body size, so
   moonlets circularise quickly and the body they build barely feels it; the disk
-  rubble also feels a small sub-Keplerian headwind (`DRAG_ETA_RUBBLE = 0.01`) that
-  drains the outer disk onto the embryo, while the assembled Moon is exempt. The
-  Moon-forming scenario needs it: without the drag the resolved disk heats itself
-  through elastic bounces, reaches e ≈ 0.9 and rains onto Earth; with it the disk
-  settles into moonlets that coalesce onto a 0.48-lunar-mass seed, growing the Moon
-  to ~0.8-0.9 lunar masses over ~1200 steps, then a sub-grid completion folds the
-  leftover bound moonlets into Earth so the result is a single Moon.
+  rubble also feels a small sub-Keplerian headwind (`DRAG_ETA_RUBBLE = 1e-4`) that
+  drains the outer disk onto the embryo over a few thousand orbits (years, the
+  physical protolunar-disk drainage time), while the assembled Moon is exempt. The
+  headwind stops after 10 years (`Bodies::disk_gas_until`): the gas dissipates,
+  and a headwind that ran forever would keep draining the disk and drag the Moon
+  into Earth. The rate is load-bearing in both directions: a much larger headwind
+  drains the tracers in days and drags the assembled Moon into Earth through
+  dynamical friction; a much smaller one strands them in a dense ring that torques
+  it in. The Moon-forming scenario needs it: without the drag the resolved disk
+  heats itself through elastic bounces, reaches e ≈ 0.9 and rains onto Earth; with
+  it the disk settles into moonlets that coalesce onto a 0.52-lunar-mass seed,
+  growing the Moon over the disk's ~2.3-year accretion window, and a sub-grid
+  completion then tops it up to 1.0 lunar mass from the bound leftovers, merges
+  the rest into Earth and circularises the orbit, so the result is a single Moon.
 
 **Migration and resonances**
 - Young stars (under ~20 Myr) have a gas disk that fades with a 2 Myr e-folding time,
@@ -528,13 +535,20 @@ switches and camera focus that make the process visible, and opens the scenario
 paused. The Moon-forming impact also frames a close-up on Earth (the encounter
 happens 1 AU from the camera otherwise) and pauses on the actual debris field,
 since the impact itself is a single physics step at any speed. Press play and
-the debris condenses into the disk over ~60 physics steps; the scenario pauses
-again on the finished disk. Only the bound ejecta reaccretes (the unbound
-fragments escape), the disk is released over those 60 steps, and the N-body
-accretion then runs for ~1200 steps before a sub-grid completion merges the
-leftover bound moonlets into Earth, leaving a single ~0.9-lunar Moon at 4-6 R⊕
-with a 5 h day and a prograde disk. Stellar aging is frozen at 4.5 Gyr so the
-Sun does not evolve during the approach.
+the debris condenses into the disk over 60 physics steps; the scenario pauses
+again on the finished disk, then runs at 100×. Only the bound ejecta reaccretes
+(the unbound fragments escape), the disk is released over those 60 steps, and
+the N-body accretion then runs the disk's ~2.3-year window (8 000 steps) before
+a sub-grid completion tops the Moon up to 1.0 lunar mass from the bound
+leftovers, merges the rest into Earth and circularises the orbit. The result is
+a single 1.0-lunar Moon at ~4 R⊕ with a 5 h day and a prograde disk, stable and
+slowly receding for the following decades (validated by the ignored end-to-end
+test). The window is deliberately shorter than the canonical 10–100 years: the
+resolved tracers are twice the embryo's mass, and a 95-year window drags the
+assembled Moon into Earth at ~60 years. Stellar aging is frozen at 4.5 Gyr so
+the Sun does not evolve during the approach. A save during the formation
+collapses the stage to its end state instead of running the remaining physics
+on the UI thread.
 
 Any JSON file dropped into `user_presets/` appears in the same library with a
 **user** badge; parse errors appear as red rows instead of stopping the app.
@@ -611,10 +625,10 @@ body count while building it, so its cap holds for whatever the preset contains
 
 ```
 cargo run --release --bin nbody-rust       # the app
-cargo test --lib                           # 891 headless tests
+cargo test --lib                           # 893 headless tests
 cargo clippy --all-targets -- -D warnings  # what CI enforces
 scripts/ci.sh                              # the whole gate
-scripts/ci-slow.sh                         # the 16 ignored tests, ~27 min
+scripts/ci-slow.sh                         # the 16 ignored tests, ~28 min
 ```
 
 - The tests live in `src/physics/tests/`, one module per area: forces and the
@@ -628,7 +642,7 @@ scripts/ci-slow.sh                         # the 16 ignored tests, ~27 min
   headless CLI contract (`--n 0` → exit 2, `--min-ratio` fail/pass, `--json`,
   `--quiet --json` prints exactly one line, a `--solar` smoke run), builds every
   example, and checks `scripts/sweep.sh`'s TSV shape.
-- Fifteen tests are `#[ignore]`d: together they take ~27 min serially, and each
+- Sixteen tests are `#[ignore]`d: together they take ~28 min serially, and each
   saturates every core while it runs, so they cannot share the machine with
   anything else. Six are spawn-statistics sweeps running 1 000–4 000 full
   `spawn_system` draws (each draw runs the early-evolution integrator), one

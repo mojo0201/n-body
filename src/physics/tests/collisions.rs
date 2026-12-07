@@ -845,6 +845,42 @@ fn u_pick_survivor_rank_and_mass() {
     assert_eq!(pick_survivor(&d, 1, 0), (1, 0));
 }
 
+/// The protolunar embryo is the disk's coalescence nucleus: it survives a merge
+/// with a disk tracer even when the tracer is heavier (it is released in small
+/// slices), and a real planet still absorbs it. Without the first rule the
+/// assembled Moon loses its name and `MoonEmbryo` origin to the first tracer it
+/// touches, and the scenario's completion pass can no longer find it.
+#[test]
+fn u_pick_survivor_protects_the_moon_nucleus() {
+    let mut b = Bodies::with_capacity(3);
+    // The embryo: a small Planet-class body tagged as the Moon nucleus.
+    b.push(0.0, 0.0, 0.0, 0.0, 1e-5, BodyKind::Planet);
+    b.origin[0] = BodyOrigin::MoonEmbryo;
+    // A heavier disk tracer (a real one is ~1e-4 M⊕), and a planet-scale body.
+    b.push(1.0, 0.0, 0.0, 0.0, 1e-4, BodyKind::Planet);
+    b.origin[1] = BodyOrigin::ImpactDebris;
+    b.push(2.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+    assert!(
+        b.m[1] > b.m[0],
+        "the fixture needs a heavier tracer to exercise the rule"
+    );
+    assert_eq!(pick_survivor(&b, 0, 1), (0, 1));
+    assert_eq!(pick_survivor(&b, 1, 0), (0, 1));
+    // A planet-scale body still wins: a Moon that falls into Earth must not
+    // survive.
+    assert_eq!(pick_survivor(&b, 0, 2), (2, 0));
+    assert_eq!(pick_survivor(&b, 2, 0), (2, 0));
+    // The origin survives a merge with the tracer either way round.
+    assert_eq!(
+        combine_origin(BodyOrigin::MoonEmbryo, BodyOrigin::ImpactDebris),
+        BodyOrigin::MoonEmbryo
+    );
+    assert_eq!(
+        combine_origin(BodyOrigin::ImpactDebris, BodyOrigin::MoonEmbryo),
+        BodyOrigin::MoonEmbryo
+    );
+}
+
 /// A satellite never outranks its own primary, even though `kind` cannot tell
 /// a moon from a planet.
 ///
