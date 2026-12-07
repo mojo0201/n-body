@@ -628,6 +628,27 @@ pub(super) fn pair_l_vec(b: &Bodies, i: usize, j: usize) -> [f64; 3] {
     ]
 }
 
+/// Pair angular momentum about the pair's barycentre: the relative orbital
+/// term `μ (r_rel × v_rel)` plus both spins.
+///
+/// Unlike `pair_l_vec`, this does not subtract two ~10⁴-sized heliocentric
+/// terms, so the post-impact spin direction is trustworthy. That is what the
+/// Moon-forming scenario's disk plane needs (the AGENTS.md rule: derive the
+/// plane from the impact only in a pair-relative frame).
+pub(super) fn pair_rel_l_vec(b: &Bodies, i: usize, j: usize) -> [f64; 3] {
+    let mtot = b.m[i] + b.m[j];
+    let mu = b.m[i] * b.m[j] / mtot;
+    let r = [b.x[j] - b.x[i], b.y[j] - b.y[i], b.z[j] - b.z[i]];
+    let v = [b.vx[j] - b.vx[i], b.vy[j] - b.vy[i], b.vz[j] - b.vz[i]];
+    let si = b.spin_vec(i);
+    let sj = b.spin_vec(j);
+    [
+        mu * (r[1] * v[2] - r[2] * v[1]) + si[0] + sj[0],
+        mu * (r[2] * v[0] - r[0] * v[2]) + si[1] + sj[1],
+        mu * (r[0] * v[1] - r[1] * v[0]) + si[2] + sj[2],
+    ]
+}
+
 /// Keep a planet's stored pole aligned with its spin after a collision.
 fn align_pole(b: &mut Bodies, i: usize) {
     if b.pole[i].is_none() {
@@ -1250,6 +1271,13 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
         merge(b, i, j);
         return;
     }
+    // A rubble clump hitting a full planet merges. Letting the impact model
+    // fragment the clump turns every disk-planet impact into an artificial
+    // debris cascade; rubble-rubble pairs keep the merge/bounce rules below.
+    if b.origin[i].is_rubble() != b.origin[j].is_rubble() {
+        merge(b, i, j);
+        return;
+    }
     let (rvx, rvy, rvz) = (b.vx[j] - b.vx[i], b.vy[j] - b.vy[i], b.vz[j] - b.vz[i]);
     let vrel = (rvx * rvx + rvy * rvy + rvz * rvz).sqrt();
     let rr = (b.contact_r(i) + b.contact_r(j)).max(1e-6);
@@ -1295,9 +1323,16 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
         return;
     };
 
-    // Snapshot the pair's total L before the merge so the post-impact
-    // configuration can be rebalanced to match.
+    // The spin bookkeeping stays heliocentric so the collision's total L is
+    // conserved to round-off. The pair-relative direction is recorded
+    // separately: it is the trustworthy post-impact pole for the Moon-forming
+    // scenario's disk plane (the heliocentric difference is not).
     let l_before = pair_l_vec(b, i, j);
+    let l_dir = pair_rel_l_vec(b, i, j);
+    let ln = l_dir[0].hypot(l_dir[1]).hypot(l_dir[2]);
+    if ln.is_finite() && ln > 0.0 {
+        b.last_impact_l_dir = [l_dir[0] / ln, l_dir[1] / ln, l_dir[2] / ln];
+    }
     let rel_pos = (b.x[j] - b.x[i], b.y[j] - b.y[i], b.z[j] - b.z[i]);
     let plane = impact_plane(rel_pos, (rvx, rvy, rvz));
     let idg = (b.id[i], b.id[j]);

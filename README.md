@@ -301,11 +301,14 @@ every later draw.
   Advanced tab's "disk drag" switch, which models the gas of a protolunar disk:
   the eccentricity and tilt an impact leaves behind damp within a few orbits while
   the angular momentum is preserved. The stopping time scales with body size, so
-  moonlets circularise quickly and the body they build barely feels it. The
+  moonlets circularise quickly and the body they build barely feels it; the disk
+  rubble also feels a small sub-Keplerian headwind (`DRAG_ETA_RUBBLE = 0.01`) that
+  drains the outer disk onto the embryo, while the assembled Moon is exempt. The
   Moon-forming scenario needs it: without the drag the resolved disk heats itself
   through elastic bounces, reaches e ≈ 0.9 and rains onto Earth; with it the disk
-  settles into moonlets that coalesce onto a 0.3-lunar-mass seed, growing the Moon
-  from 0.3 to ~0.73 lunar masses in ~600 steps.
+  settles into moonlets that coalesce onto a 0.48-lunar-mass seed, growing the Moon
+  to ~0.8-0.9 lunar masses over ~1200 steps, then a sub-grid completion folds the
+  leftover bound moonlets into Earth so the result is a single Moon.
 
 **Migration and resonances**
 - Young stars (under ~20 Myr) have a gas disk that fades with a 2 Myr e-folding time,
@@ -523,8 +526,15 @@ life of a Sun-like star, and accretion onto a 10 M☉ black hole. Loading one
 also sets the speed, star-aging multiplier, gas-disk / disk-drag / mass-transfer
 switches and camera focus that make the process visible, and opens the scenario
 paused. The Moon-forming impact also frames a close-up on Earth (the encounter
-happens 1 AU from the camera otherwise) and pauses again as the debris disk is
-resolved, since the impact itself is a single physics step at any speed.
+happens 1 AU from the camera otherwise) and pauses on the actual debris field,
+since the impact itself is a single physics step at any speed. Press play and
+the debris condenses into the disk over ~60 physics steps; the scenario pauses
+again on the finished disk. Only the bound ejecta reaccretes (the unbound
+fragments escape), the disk is released over those 60 steps, and the N-body
+accretion then runs for ~1200 steps before a sub-grid completion merges the
+leftover bound moonlets into Earth, leaving a single ~0.9-lunar Moon at 4-6 R⊕
+with a 5 h day and a prograde disk. Stellar aging is frozen at 4.5 Gyr so the
+Sun does not evolve during the approach.
 
 Any JSON file dropped into `user_presets/` appears in the same library with a
 **user** badge; parse errors appear as red rows instead of stopping the app.
@@ -601,10 +611,10 @@ body count while building it, so its cap holds for whatever the preset contains
 
 ```
 cargo run --release --bin nbody-rust       # the app
-cargo test --lib                           # 887 headless tests
+cargo test --lib                           # 891 headless tests
 cargo clippy --all-targets -- -D warnings  # what CI enforces
 scripts/ci.sh                              # the whole gate
-scripts/ci-slow.sh                         # the 15 ignored tests, ~27 min
+scripts/ci-slow.sh                         # the 16 ignored tests, ~27 min
 ```
 
 - The tests live in `src/physics/tests/`, one module per area: forces and the

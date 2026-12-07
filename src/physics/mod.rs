@@ -1708,6 +1708,17 @@ pub struct Bodies {
     pub dust_fields: Vec<DustField>,
     /// Visual annuli for planetary rings, independent of the ring particles.
     pub rings: Vec<Ring>,
+    /// Transient, scenario-only staging of the Moon-forming disk. While set,
+    /// `moon_condense` releases the disk's tracer population over consecutive
+    /// base steps. It is not part of the save layout (the app finishes the
+    /// staging before a save) but `copy_from` carries it so replay snapshots
+    /// and the live path see the same sequence.
+    pub moon_seed: Option<MoonSeed>,
+    /// Unit direction of the last giant impact's pair-relative angular
+    /// momentum. Transient (not saved): the Moon-forming scenario uses it to
+    /// put the disk in the impact's equatorial plane without subtracting
+    /// heliocentric terms. Zero until an impact sets it.
+    pub last_impact_l_dir: [f64; 3],
     pub time: f64,
     pub next_id: u64,
     pub stats: Stats,
@@ -1775,6 +1786,8 @@ impl Bodies {
             flashes: Vec::new(),
             dust_fields: Vec::new(),
             rings: Vec::new(),
+            moon_seed: None,
+            last_impact_l_dir: [0.0; 3],
             time: 0.0,
             next_id: 1,
             stats: Stats {
@@ -1849,6 +1862,8 @@ impl Bodies {
         self.flashes.clone_from(&src.flashes);
         self.dust_fields.clone_from(&src.dust_fields);
         self.rings.clone_from(&src.rings);
+        self.moon_seed.clone_from(&src.moon_seed);
+        self.last_impact_l_dir = src.last_impact_l_dir;
         self.time = src.time;
         self.next_id = src.next_id;
         self.stats.clone_from(&src.stats);

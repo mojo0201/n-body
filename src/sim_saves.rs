@@ -140,6 +140,7 @@ impl SimState {
         self.replay = None;
         self.replay_cache = None;
         self.moon_seed_done = false;
+        self.moon_seed_started = false;
         self.seed = seed;
         match self.preset {
             Preset::Random => {
@@ -210,6 +211,7 @@ impl SimState {
                 self.frame_around(b, run.focus, re);
             }
             self.moon_seed_done = false;
+            self.moon_seed_started = false;
             self.orbit_buf_valid = false;
             shared.world_replaced();
             self.trail.clear();
@@ -230,6 +232,7 @@ impl SimState {
             b.sn_kicks = self.sn_kicks;
             b.mass_transfer = self.mass_transfer;
             self.moon_seed_done = false;
+            self.moon_seed_started = false;
             self.body_count = b.len();
             self.orbit_buf_valid = false;
             self.selected = None;
@@ -277,15 +280,19 @@ impl SimState {
         }
     }
 
-    /// Capture the whole state for `saves/<name>.nbody.json`. Reads `b` only.
+    /// Capture the whole state for `saves/<name>.nbody.json`. Finishes a staged
+    /// Moon-forming disk first, so a save never contains a half-condensed disk.
     /// The disk write is queued in `deferred_io` and runs after the bodies
     /// lock is released (see `App::flush_io`); its result goes to the UI
     /// message line.
-    pub(super) fn save_game(&mut self, b: &Bodies, name: &str, ui_state: &mut UiState) {
+    pub(super) fn save_game(&mut self, b: &mut Bodies, name: &str, ui_state: &mut UiState) {
         let Some(clean) = physics::sanitize_save_name(name) else {
             ui_state.set_save_msg("The name needs a letter or a digit.", false);
             return;
         };
+        // A save must never capture a half-condensed disk: finish the staged
+        // Moon-seed slices into the world first.
+        physics::finish_moon_seed(b);
         let captured = physics::capture_save(b, self.app_save(b.len()));
         self.deferred_io = Some(Box::new(move |ui_state: &mut UiState| {
             let result = captured.and_then(|file| physics::write_save(&clean, &file));
@@ -349,6 +356,7 @@ impl SimState {
         self.last_loaded_preset = a.library_preset.clone();
         self.last_loaded_scenario = a.scenario.clone();
         self.moon_seed_done = b.origin.contains(&physics::BodyOrigin::MoonEmbryo);
+        self.moon_seed_started = false;
         self.show_orbits = a.show_orbits;
         self.show_debris_orbits = a.show_debris_orbits;
         self.aging_mult = a.aging_mult.max(1.0);

@@ -39,13 +39,14 @@ fn disk_system_at(a_re: f64, e: f64, origin: BodyOrigin) -> Bodies {
     b
 }
 
-/// The drag damps the eccentricity the impact left behind, and (with
-/// `DRAG_ETA = 0`) leaves the orbit's size where it is.
+/// The drag damps the eccentricity the impact left behind, and for the
+/// assembled Moon (`MoonEmbryo`, `DRAG_ETA = 0`) leaves the orbit's size where
+/// it is.
 #[test]
 fn d_drag_circularises_a_disk() {
     let _mode = physical();
     let _drag = DiskDragMode::set(true);
-    let mut b = disk_system(0.2, BodyOrigin::ImpactDebris);
+    let mut b = disk_system(0.2, BodyOrigin::MoonEmbryo);
     let i = 2;
     let e0 = orbit_info(&b, i, 1);
     assert!((e0.ecc - 0.2).abs() < 1e-3, "setup e = {}", e0.ecc);
@@ -66,6 +67,61 @@ fn d_drag_circularises_a_disk() {
         (o.semi_major / e0.semi_major - 1.0).abs() < 0.1,
         "the drag moved the orbit: {:.2} R⊕ -> {:.2} R⊕",
         e0.semi_major / R_EARTH_GM,
+        o.semi_major / R_EARTH_GM
+    );
+}
+
+/// Disk rubble feels the sub-Keplerian headwind and drifts inward. This is what
+/// drains the outer disk onto the embryo instead of leaving stranded moonlets.
+#[test]
+fn d_rubble_headwind_migrates_inward() {
+    let _mode = physical();
+    let _drag = DiskDragMode::set(true);
+    let mut b = disk_system(0.2, BodyOrigin::ImpactDebris);
+    let i = 2;
+    let a0 = orbit_info(&b, i, 1).semi_major;
+    for _ in 0..400 {
+        advance(&mut b, DT);
+    }
+    let o = orbit_info(&b, i, 1);
+    eprintln!(
+        "rubble a {:.2} -> {:.2} R⊕, e {:.3}",
+        a0 / R_EARTH_GM,
+        o.semi_major / R_EARTH_GM,
+        o.ecc
+    );
+    assert!(
+        o.ecc < 0.02,
+        "the rubble did not circularise: e = {}",
+        o.ecc
+    );
+    assert!(
+        o.semi_major < 0.95 * a0,
+        "the rubble did not drift inward: {:.2} -> {:.2} R⊕",
+        a0 / R_EARTH_GM,
+        o.semi_major / R_EARTH_GM
+    );
+}
+
+/// The assembled Moon is exempt from the headwind: it must not be dragged
+/// inward while `tides` is trying to migrate it outward.
+#[test]
+fn d_moon_embryo_is_exempt_from_the_headwind() {
+    let _mode = physical();
+    let _drag = DiskDragMode::set(true);
+    let mut b = disk_system(0.2, BodyOrigin::MoonEmbryo);
+    let i = 2;
+    let a0 = orbit_info(&b, i, 1).semi_major;
+    for _ in 0..400 {
+        advance(&mut b, DT);
+    }
+    let o = orbit_info(&b, i, 1);
+    // Circularising an e=0.2 orbit at fixed angular momentum shrinks `a` by
+    // (1-e²) ≈ 4%; the headwind would add a further inward drift.
+    assert!(
+        (o.semi_major / a0 - 1.0).abs() < 0.05,
+        "the embryo was dragged: {:.2} -> {:.2} R⊕",
+        a0 / R_EARTH_GM,
         o.semi_major / R_EARTH_GM
     );
 }

@@ -208,6 +208,8 @@ struct SimState {
     last_loaded_scenario: Option<String>,
     /// The Moon-forming scenario's post-impact disk has been resolved.
     moon_seed_done: bool,
+    /// Its staged condensation is in flight (`Bodies::moon_seed` is set).
+    moon_seed_started: bool,
     /// Most recent viewport in pixels. A scenario re-frames itself from paths
     /// that have no access to the draw call (Reset), and the zoom is px/Gm.
     last_vp: [f32; 2],
@@ -317,6 +319,7 @@ impl SimState {
             last_loaded_preset: None,
             last_loaded_scenario: None,
             moon_seed_done: false,
+            moon_seed_started: false,
             last_vp: [1.0, 1.0],
             deferred_io: None,
             pending_load: None,
@@ -562,7 +565,7 @@ impl App {
                 {
                     let mut b = self.shared.lock_for_render();
                     self.shared.settle_step(&mut b);
-                    self.sim.save_game(&b, "quicksave", &mut self.ui);
+                    self.sim.save_game(&mut b, "quicksave", &mut self.ui);
                 }
                 self.flush_io();
             }

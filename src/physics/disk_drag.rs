@@ -36,13 +36,19 @@ pub fn disk_drag_enabled() -> bool {
     DISK_DRAG.load(Ordering::Relaxed)
 }
 
-/// Headwind factor: the gas orbits at `(1 - ETA)` times the Keplerian speed.
-/// Only the epicyclic motion is damped (`DRAG_ETA = 0`): the azimuthal speed is
-/// kept, so the angular momentum is untouched and an orbit circularises without
-/// moving outward. The physical value is ~0.01, which also taps the disk inward
-/// — but the `tides` module migrates satellites *outward*, so the two would
-/// fight; it stays off.
+/// Headwind factor for the assembled Moon: the gas orbits at `(1 - ETA)`
+/// times the Keplerian speed. Only the epicyclic motion is damped
+/// (`DRAG_ETA = 0`): the azimuthal speed is kept, so the angular momentum is
+/// untouched and the Moon circularises without being tapped inward. The
+/// `tides` module migrates the Moon *outward*, so the assembled Moon must not
+/// feel the headwind.
 const DRAG_ETA: f64 = 0.0;
+
+/// Headwind factor for the disk rubble (`ImpactDebris`/`TidalDebris`). The
+/// physical value is ~0.01; it taps the small solids inward, which is what
+/// drains the outer disk onto the embryo instead of leaving stranded
+/// moonlets. The assembled `MoonEmbryo` is exempt (see `DRAG_ETA`).
+const DRAG_ETA_RUBBLE: f64 = 0.01;
 
 /// Stopping time of a reference body, in base steps (10 × DT ≈ 1 day), and the
 /// radius it is quoted at (300 km: about one disk tracer). The stopping time
@@ -124,7 +130,14 @@ pub(super) fn disk_drag(b: &mut Bodies, dt: f64) {
         // the gas sub-Keplerian and taps the disk inward).
         let vk = (G * (b.m[h] + b.m[i]) / r).sqrt();
         let vaz = dvx * cx / cn + dvy * cy / cn + dvz * cz / cn;
-        let vaz_target = vaz - DRAG_ETA * vk;
+        // The assembled Moon is exempt from the headwind; disk rubble feels it
+        // and drifts inward, which lets the outer disk reach the embryo.
+        let eta = if b.origin[i] == BodyOrigin::MoonEmbryo {
+            DRAG_ETA
+        } else {
+            DRAG_ETA_RUBBLE
+        };
+        let vaz_target = vaz - eta * vk;
         let (ex, ey, ez) = (
             dvx - vaz * cx / cn,
             dvy - vaz * cy / cn,

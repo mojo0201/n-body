@@ -636,6 +636,9 @@ pub fn advance_run(
         }
         job.dust = None;
     }
+    // A staged Moon-forming disk releases one slice per base step, before the
+    // coalescence/Roche passes see the new tracers.
+    moon_condense(b);
     coalesce_debris(b);
     tidal_breakup(b);
     comet_sublimate(b, dt);

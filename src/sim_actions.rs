@@ -60,6 +60,7 @@ impl SimState {
             self.last_loaded_preset = Some(slug.clone());
             self.last_loaded_scenario = None;
             self.moon_seed_done = false;
+            self.moon_seed_started = false;
             ui_state.loaded_preset_slug = Some(slug.clone());
             ui_state.selected_preset_slug = Some(slug);
             ui_state.pending_count = b.len();
@@ -95,6 +96,7 @@ impl SimState {
             self.last_loaded_preset = None;
             self.last_loaded_scenario = Some(slug.clone());
             self.moon_seed_done = false;
+            self.moon_seed_started = false;
             ui_state.loaded_preset_slug = None;
             ui_state.selected_preset_slug = None;
             ui_state.pending_count = b.len();
@@ -419,6 +421,7 @@ impl SimState {
         // later would reload the scenario the user thought they had left.
         self.last_loaded_scenario = None;
         self.moon_seed_done = false;
+        self.moon_seed_started = false;
         let systems = self.systems.clamp(1, physics::MAX_SOLAR_SYSTEMS);
         let options = self.random_options.for_system_count(systems);
         if self.spawn_job.is_some() {
