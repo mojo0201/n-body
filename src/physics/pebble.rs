@@ -7,16 +7,33 @@ use super::*;
 
 /// Stokes number of the disk pebbles. The old `3e-4` was a decimal slip: it
 /// left the relative drift ~1e-6 and the rate ~700× short. At `0.04` the natural
-/// path's Moon grows ~1 % over 5 000 steps; the full 100-year lunar growth is
-/// limited by the disk-drag drain (the staged completion still provides the
-/// lunar end state).
+/// path's Moon grows ~1 % over 5 000 steps; the 10-year gas lifetime then ends
+/// with the sub-grid completion, which supplies the lunar end state.
 const PEBBLE_STOKES: f64 = 0.04;
 const PEBBLE_ETA: f64 = 1e-4;
 const PEBBLE_FEED_HILL: f64 = 3.0;
 const PEBBLE_TRACER_FLOOR: f64 = 1e-7;
 
 pub(super) fn pebble_accretion(b: &mut Bodies, dt: f64) {
-    if !disk_drag_enabled() || !(dt > 0.0) || !(b.time < b.disk_gas_until) {
+    if !disk_drag_enabled() || !(dt > 0.0) {
+        return;
+    }
+    // The staged path has its own completion. The live impact path is the one
+    // pebble accretion exists for; a staged world can also contain the live
+    // impact's old named fragment, which must not be grown here.
+    if b.origin.contains(&BodyOrigin::MoonEmbryo) {
+        return;
+    }
+    if !(b.time < b.disk_gas_until) {
+        // The circumplanetary gas has ended. Finish the live impact path with
+        // the staged sub-grid completion, exactly once: top the named Moon up
+        // to 1 lunar from the bound leftovers, merge the rest into the host,
+        // and circularise. A positive `disk_gas_until` marks a disk that was
+        // alive; 0.0 marks the completion done (and stays finite for saves).
+        if b.disk_gas_until > 0.0 {
+            b.disk_gas_until = 0.0;
+            super::scenarios::finish_natural_moon(b);
+        }
         return;
     }
     let n = b.len();

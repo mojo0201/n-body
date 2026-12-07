@@ -157,7 +157,7 @@ pub const SCENARIOS: &[Scenario] = &[
     Scenario {
         slug: "moon_impact",
         name: "Moon-forming impact",
-        description: "Earth–Theia giant impact. The impact itself is a single step at any speed, so the scenario pauses on the debris it throws off; press play and the resolved circumplanetary disk grows the Moon by pebble accretion over the disk's gas lifetime (~100 years). The disk is already there when the pause lifts; drop the speed to watch it.",
+        description: "Earth–Theia giant impact. The impact itself is a single step at any speed, so the scenario pauses on the debris it throws off; press play and the resolved circumplanetary disk grows the Moon by pebble accretion over its ~10-year gas lifetime, then the gas-end completion tops it up to a lunar Moon. The disk is already there when the pause lifts; drop the speed to watch it.",
         settings: ScenarioSettings {
             // Theia falls in over ~150 days. At 0.25x (about 6 days per wall
             // second) that is a 25-second approach rather than a two-minute
@@ -827,6 +827,15 @@ pub fn moon_condense(b: &mut Bodies) {
         } else {
             let i = push_disk_spec(b, earth, &seed.normal, &seed.embryo, slice);
             b.name[i] = Some("Moon".to_string());
+            // A live impact may already have named its largest disk fragment
+            // "Moon"; the staged embryo is the Moon from here on, and a
+            // duplicate name would make `scenario_body`/the completion pick the
+            // wrong body.
+            for k in 0..b.len() {
+                if k != i && b.name[k].as_deref() == Some("Moon") {
+                    b.name[k] = None;
+                }
+            }
             b.origin[i] = BodyOrigin::MoonEmbryo;
             set_synchronous_spin(b, i, earth);
             seed.embryo_id = Some(b.id[i]);
@@ -896,6 +905,30 @@ fn mass_of_id(b: &Bodies, id: u64) -> f64 {
     b.index_of_id(id).map(|i| b.m[i]).unwrap_or(0.0)
 }
 
+/// A body that is the assembled Moon or its live-path nucleus: the staged
+/// path uses `MoonEmbryo`, while the live impact names the largest disk
+/// fragment (an `ImpactDebris`) "Moon" and the pebble pass re-designates the
+/// winner. The completion and circularisation must follow both.
+fn is_moon_body(b: &Bodies, i: usize) -> bool {
+    !b.dead[i]
+        && (b.origin[i] == BodyOrigin::MoonEmbryo
+            || (b.name[i].as_deref() == Some("Moon") && b.origin[i].is_rubble()))
+}
+
+/// The Moon body to finish/circularise: the staged `MoonEmbryo` if one exists,
+/// otherwise the live path's named rubble body. A live impact can leave a named
+/// "Moon" disk fragment in the world when the staged seed later creates its
+/// embryo; preferring the embryo keeps the staged path on its own Moon.
+fn find_moon_body(b: &Bodies) -> Option<usize> {
+    (0..b.len())
+        .find(|&i| !b.dead[i] && b.origin[i] == BodyOrigin::MoonEmbryo)
+        .or_else(|| {
+            (0..b.len()).find(|&i| {
+                !b.dead[i] && b.name[i].as_deref() == Some("Moon") && b.origin[i].is_rubble()
+            })
+        })
+}
+
 /// Put the assembled Moon on a circular, prograde orbit about Earth at its
 /// current distance, transferring the momentum change to Earth.
 ///
@@ -907,8 +940,7 @@ fn circularise_moon(b: &mut Bodies, earth_id: u64) {
     let Some(earth) = b.index_of_id(earth_id) else {
         return;
     };
-    let Some(moon) = (0..b.len()).find(|&i| !b.dead[i] && b.origin[i] == BodyOrigin::MoonEmbryo)
-    else {
+    let Some(moon) = find_moon_body(b) else {
         return;
     };
     if moon == earth {
@@ -979,7 +1011,7 @@ const MOON_TARGET_MASS: f64 = 0.0123;
 /// and the centre of mass through `merge`; the spin is then reset to the
 /// canonical 5 h day because the completion does not model the disk's
 /// angular-momentum transfer.
-fn finish_moon_accretion(b: &mut Bodies, earth_id: u64) {
+pub(super) fn finish_moon_accretion(b: &mut Bodies, earth_id: u64) {
     mark_energy(b);
     let Some(earth) = b.index_of_id(earth_id) else {
         return;
@@ -992,9 +1024,7 @@ fn finish_moon_accretion(b: &mut Bodies, earth_id: u64) {
     // belongs to the Moon before it belongs to Earth. Smallest fragments first,
     // so the top-up lands near the target instead of overshooting by one
     // oligarch (a single leftover can be half a lunar mass).
-    let moon_id = (0..b.len())
-        .find(|&i| !b.dead[i] && b.origin[i] == BodyOrigin::MoonEmbryo)
-        .map(|i| b.id[i]);
+    let moon_id = find_moon_body(b).map(|i| b.id[i]);
     if let Some(moon_id) = moon_id
         && b.index_of_id(moon_id).is_some()
     {
@@ -1039,7 +1069,7 @@ fn finish_moon_accretion(b: &mut Bodies, earth_id: u64) {
         let Some(i) = b.index_of_id(id) else {
             continue;
         };
-        if b.dead[i] || i == earth {
+        if b.dead[i] || i == earth || is_moon_body(b, i) {
             continue;
         }
         super::collisions::merge(b, earth, i);
@@ -1084,6 +1114,36 @@ fn finish_moon_accretion(b: &mut Bodies, earth_id: u64) {
         x,
         y,
     );
+}
+
+/// The live impact path's gas-end completion. The app resolves a real
+/// circumplanetary disk at the impact and grows the named Moon by pebble
+/// accretion; when the gas ends, this runs the same sub-grid completion as the
+/// staged path: bound leftovers top the Moon up to 1 lunar, the rest reaccretes
+/// onto the host, and the orbit is circularised. Called once by
+/// `pebble_accretion` when `disk_gas_until` passes (the caller marks it done).
+pub(super) fn finish_natural_moon(b: &mut Bodies) {
+    // The staged path has its own completion; never run the natural one there.
+    if b.origin.contains(&BodyOrigin::MoonEmbryo) {
+        return;
+    }
+    // Only the live path's Moon: a named `ImpactDebris` (or another rubble
+    // origin) from the resolved disk.
+    let Some(moon) = (0..b.len()).find(|&i| {
+        !b.dead[i]
+            && b.name[i].as_deref() == Some("Moon")
+            && b.origin[i].is_rubble()
+            && b.origin[i] != BodyOrigin::MoonEmbryo
+    }) else {
+        return;
+    };
+    let Some(host) = find_parent(b, moon)
+        .filter(|&h| h < b.len() && !b.dead[h] && super::disk_drag::is_planet_kind(b.kind[h]))
+    else {
+        return;
+    };
+    let host_id = b.id[host];
+    finish_moon_accretion(b, host_id);
 }
 
 /// Collapse a half-finished Moon stage to its end state. Used before a save or

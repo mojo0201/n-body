@@ -870,7 +870,11 @@ pub const DISK_PLANET_HOST_MIN: f64 = 0.3;
 pub const DISK_FRAGMENT_MASS: f64 = 1e-4;
 pub const DISK_FRAGMENT_MIN_COUNT: usize = 120;
 pub const FRAG_COUNT_MAX_PLANET: usize = 256;
-pub const DISK_GAS_YEARS: f64 = 100.0;
+/// Lifetime of a circumplanetary impact-disk gas, in years. The gas is what
+/// drives the disk drag and the pebble headwind; it dissipates on the
+/// protolunar-disk timescale (~10 yr, the same value the staged scenario uses).
+/// The live path's gas-end completion runs when this expires.
+pub const DISK_GAS_YEARS: f64 = 10.0;
 pub const DISK_GAS_MIN_MASS: f64 = 0.005;
 /// Gravitational-mass scale for pebble-fluid tracers.
 pub const RUBBLE_GRAV_FRAC: f64 = 1e-3;

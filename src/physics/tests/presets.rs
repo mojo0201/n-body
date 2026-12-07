@@ -3447,14 +3447,14 @@ fn moon_disk_condenses_over_steps() {
 }
 
 /// The app's actual Moon path: the live Theia impact resolves a
-/// circumplanetary disk and `pebble_accretion` grows the named Moon from the
-/// tracers. The full ~100-year growth is far too expensive for the test suite,
-/// so this smoke run advances a few thousand steps and checks that the path is
-/// alive: a named Moon exists, stays bound to Earth, grows measurably, the
-/// pebble reservoir is consumed, and the total mass is conserved. The lunar
-/// end state is the app's 100-year run, not this test.
+/// circumplanetary disk, `pebble_accretion` grows the named Moon from the
+/// tracers, and the ~10-year gas end runs the sub-grid completion. This test
+/// advances 5 000 pebble steps and then forces the gas end, checking the path
+/// end to end: the Moon stays bound to Earth and grows, the reservoir is
+/// consumed, the completion produces the lunar Moon, the bound leftovers are
+/// swept up, Earth's day is reset to ~5 h, and mass is conserved.
 #[test]
-#[ignore = "natural Moon path smoke; ~95 s. The full growth is the app's 100-year run."]
+#[ignore = "natural Moon path smoke; ~120 s. Includes the forced gas-end completion."]
 fn moon_impact_natural_pebble_path_smoke() {
     let _mode = physical();
     let sc = find_scenario("moon_impact").unwrap();
@@ -3518,12 +3518,61 @@ fn moon_impact_natural_pebble_path_smoke() {
         (total1 - total0).abs() < 1e-6,
         "mass not conserved: {total0} -> {total1}"
     );
+
+    // Force the gas end: the live path's completion must top the Moon up to the
+    // canonical lunar mass from the bound leftovers (the staged completion,
+    // shared through `finish_natural_moon`).
+    let pebble_moon = b.m[moon];
+    b.disk_gas_until = b.time;
+    advance(&mut b, DT);
+    b.refresh_parent_cache();
+    let earth = b.index_of_id(earth_id).expect("Earth was destroyed");
+    let moon = b
+        .name
+        .iter()
+        .position(|n| n.as_deref() == Some("Moon"))
+        .filter(|&i| !b.dead[i])
+        .expect("the Moon was lost in the gas-end completion");
+    assert_eq!(b.parent_cache[moon], Some(earth), "the Moon left Earth");
+    assert!(
+        orbit_info(&b, moon, earth).bound,
+        "the Moon is not bound after the completion"
+    );
+    let lunar = b.m[moon] / LUNAR;
+    assert!(
+        (0.8..=1.3).contains(&lunar),
+        "the completion did not produce a lunar Moon: {lunar:.3}"
+    );
+    assert_eq!(b.disk_gas_until, 0.0, "the completion must be marked done");
+    let bound_left: f64 = (0..b.len())
+        .filter(|&i| {
+            !b.dead[i]
+                && i != moon
+                && b.origin[i] == BodyOrigin::ImpactDebris
+                && orbit_info(&b, i, earth).bound
+        })
+        .map(|i| b.m[i])
+        .sum();
+    assert!(
+        bound_left < 0.1 * LUNAR,
+        "leftover bound disk after the completion: {bound_left:.3e} M⊕"
+    );
+    let day = spin_period_s(&b, earth) / 3600.0;
+    assert!(
+        (day - 5.0).abs() < 0.5,
+        "the completion left Earth's day at {day:.2} h"
+    );
+    let total2 = b.m.iter().sum::<f64>();
+    assert!(
+        (total2 - total0).abs() < 1e-6,
+        "mass not conserved through the completion: {total0} -> {total2}"
+    );
     eprintln!(
-        "natural Moon path: {steps} steps to impact; Moon {:.3} -> {:.3} lunar, tracers {:.3e} -> {:.3e} M⊕",
+        "natural Moon path: {steps} steps to impact; pebble Moon {:.3} lunar (from {:.3}); gas-end Moon {:.3} lunar, Earth day {day:.2} h, bound leftovers {:.3e} M⊕",
+        pebble_moon / LUNAR,
         moon0 / LUNAR,
-        b.m[moon] / LUNAR,
-        tracers0,
-        tracers1
+        lunar,
+        bound_left
     );
 }
 
