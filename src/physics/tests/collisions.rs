@@ -1266,6 +1266,43 @@ fn ad_fragment_density_inherits_the_parent() {
     }
 }
 
+/// A comparable-mass impact's fragments carry both parents' material: a rocky
+/// target plus an icy impactor yields rocky and icy fragments, while every
+/// fragment keeps the mass-weighted blended density.
+#[test]
+fn ad_fragments_carry_both_parent_classes() {
+    let mut b = pair(1.0, 0.107, 1.5, 0.5);
+    b.class[0] = BodyClass::Rocky;
+    b.bulk_density[0] = 5.5;
+    b.r[0] = b.radius_now(0);
+    b.class[1] = BodyClass::Icy;
+    b.bulk_density[1] = 1.0;
+    b.r[1] = b.radius_now(1);
+    collision_pass(&mut b, DT, None);
+    let classes: Vec<BodyClass> = (0..b.len())
+        .filter(|&k| b.origin[k] == BodyOrigin::ImpactDebris)
+        .map(|k| b.class[k])
+        .collect();
+    assert!(
+        classes.contains(&BodyClass::Rocky),
+        "the target's material is missing: {classes:?}"
+    );
+    assert!(
+        classes.contains(&BodyClass::Icy),
+        "the impactor's material is missing: {classes:?}"
+    );
+    let blend = (5.5 * 1.0 + 1.0 * 0.107) / 1.107;
+    for k in 0..b.len() {
+        if b.origin[k] == BodyOrigin::ImpactDebris {
+            assert!(
+                (b.bulk_density[k] - blend).abs() < 1e-9,
+                "fragment {k} density {} != blended {blend}",
+                b.bulk_density[k]
+            );
+        }
+    }
+}
+
 /// The accretion→erosion transition must be continuous: adjacent samples across
 /// the old `MERGE_VEL_RATIO` boundary may not differ by more than a couple of
 /// percent of the pair's mass.

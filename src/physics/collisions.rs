@@ -1732,6 +1732,12 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
     let rel_pos = (b.x[j] - b.x[i], b.y[j] - b.y[i], b.z[j] - b.z[i]);
     let plane = impact_plane(rel_pos, (rvx, rvy, rvz));
     let idg = (b.id[i], b.id[j]);
+    // The impactor's class still exists before the merge; the fragments split
+    // their material between the two parents by mass fraction (the density is
+    // the mass-weighted blend the merge already stored on the survivor).
+    let small_frac = b.m[small] / mtot;
+    let small_class = b.class[small];
+    let big_class = b.class[big];
     // Perform the merge to get a single survivor, then immediately strip
     // it back to the residual mass. The spurious merge event and its
     // statistic are popped; this impact will log its own line.
@@ -1746,7 +1752,18 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
 
     let (rx, ry) = (b.x[rem], b.y[rem]); // event position: before the recoil
     let s0 = spawns.len();
-    let recoil = eject_debris(b, rem, &d, m_rem, &plane, spawns, idg);
+    let recoil = eject_debris(
+        b,
+        rem,
+        &d,
+        m_rem,
+        &plane,
+        spawns,
+        idg,
+        small_class,
+        big_class,
+        small_frac,
+    );
     apply_recoil(b, rem, m_rem, &recoil);
     if d.m_disk >= DISK_GAS_MIN_MASS {
         b.disk_gas_until = b.time + DISK_GAS_YEARS * SECONDS_PER_GYR / 1e9 / time_unit_s();
@@ -1957,6 +1974,9 @@ fn eject_debris(
     plane: &ImpactPlane,
     spawns: &mut Vec<Spawn>,
     ids: (u64, u64),
+    small_class: BodyClass,
+    big_class: BodyClass,
+    small_frac: f64,
 ) -> Recoil {
     let (e1, e2, _sense) = (plane.e1, plane.e2, plane.sense);
     let (n, md, m_disk) = (d.n_fragments, d.m_ejected, d.m_disk);
@@ -2093,7 +2113,15 @@ fn eject_debris(
             m: mk,
             kind: BodyKind::Planet,
             origin: BodyOrigin::ImpactDebris,
-            class: b.class[rem],
+            // A deterministic mass-fraction split of the two parents'
+            // materials; the density is the merged body's blend (one physical
+            // mixture either way). A trace impactor (under 2 %) leaves the
+            // fragments wholly of the target.
+            class: if small_frac >= 0.02 && (k as f64) + 0.5 < n as f64 * small_frac {
+                small_class
+            } else {
+                big_class
+            },
             bulk_density: density_gcc(b, rem),
             name: None,
         });
