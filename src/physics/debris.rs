@@ -511,6 +511,7 @@ fn plan_ring(b: &mut Bodies, i: usize, p: usize, m_ring: f64, n: usize) -> Vec<S
             class,
             bulk_density: density_gcc(b, i),
             name: None,
+            form_host: None,
         });
     }
     // Normalise the jittered masses back to the ring total.
@@ -646,6 +647,7 @@ fn build_fragments(
             class: b.class[i],
             bulk_density: density_gcc(b, i),
             name: None,
+            form_host: None,
         });
     }
     pieces

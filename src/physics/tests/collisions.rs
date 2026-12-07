@@ -62,6 +62,21 @@ fn c_moon_forming_impact_makes_a_disk() {
         let sense = -1.0;
         collision_pass(&mut b, DT, None);
         assert_eq!(b.stats.impacts, 1, "ratio {}", ratio);
+        // The presentation-only ring formation reads this record: the host
+        // is the survivor and every listed id is one of the impact's debris.
+        let birth = b
+            .disk_birth
+            .as_ref()
+            .expect("a disk-forming impact records its debris birth");
+        assert_eq!(birth.host, b.id[0], "ratio {} host is the survivor", ratio);
+        assert_eq!(birth.step, b.stats.steps, "ratio {} birth step", ratio);
+        assert!(!birth.ids.is_empty(), "ratio {} spawned debris", ratio);
+        for &id in &birth.ids {
+            let i = b
+                .index_of_id(id)
+                .unwrap_or_else(|| panic!("ratio {ratio}: birth id {id} is not live"));
+            assert_eq!(b.origin[i], BodyOrigin::ImpactDebris);
+        }
         let ejected = mass(&b) - b.m[0];
         let bound = bound_prograde(&b, sense);
         eprintln!(

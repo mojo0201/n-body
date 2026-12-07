@@ -751,6 +751,8 @@ pub(super) fn collision_pass_scratch(
         b.compact();
     }
     let t_imm = b.time + IMMUNITY_TIME;
+    let mut disk_ids: Vec<u64> = Vec::new();
+    let mut disk_host: Option<u64> = None;
     for s in spawns {
         let k = b.push(s.x, s.y, s.vx, s.vy, s.m, s.kind);
         b.z[k] = s.z;
@@ -766,6 +768,21 @@ pub(super) fn collision_pass_scratch(
         {
             b.name[k] = Some(name.to_string());
         }
+        if let Some(host) = s.form_host {
+            disk_host = Some(host);
+            disk_ids.push(b.id[k]);
+        }
+    }
+    // Remember this impact's debris for the presentation-only formation
+    // animation (the physics disk itself is already on its orbits).
+    if let Some(host) = disk_host
+        && !disk_ids.is_empty()
+    {
+        b.disk_birth = Some(DiskBirth {
+            step: b.stats.steps,
+            host,
+            ids: disk_ids,
+        });
     }
     #[cfg(debug_assertions)]
     if let Some((m0, p0)) = before {
@@ -952,6 +969,7 @@ pub(super) fn cap_spin(b: &mut Bodies, i: usize, spawns: &mut Vec<Spawn>) {
             class: b.class[i],
             bulk_density: density,
             name: None,
+            form_host: None,
         });
     }
     b.set_mass(i, m_final);
@@ -2124,6 +2142,7 @@ fn eject_debris(
             },
             bulk_density: density_gcc(b, rem),
             name: None,
+            form_host: Some(b.id[rem]),
         });
     }
     if let Some((idx, _)) = largest_disk

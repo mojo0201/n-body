@@ -48,7 +48,8 @@ pub struct History {
 /// Rough heap size of a snapshot, for the memory cap.
 fn approx_bytes(b: &Bodies) -> usize {
     let grains: usize = b.dust_fields.iter().map(|f| f.grains.len()).sum();
-    b.len() * 520 + grains * 72 + b.events.len() * 120 + b.flashes.len() * 64 + 4096
+    let birth = b.disk_birth.as_ref().map_or(0, |d| 32 + 8 * d.ids.len());
+    b.len() * 520 + grains * 72 + b.events.len() * 120 + b.flashes.len() * 64 + birth + 4096
 }
 
 impl History {

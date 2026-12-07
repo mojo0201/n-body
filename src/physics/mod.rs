@@ -1662,6 +1662,28 @@ struct Spawn {
     /// wrong material for an icy or metallic fragment.
     bulk_density: f64,
     name: Option<&'static str>,
+    /// Stable id of the survivor whose debris this spawn is, when the spawn
+    /// belongs to a disruptive impact. The collision pass records the spawned
+    /// ids in [`Bodies::disk_birth`], which the presentation uses to draw the
+    /// debris emerging from the impact point instead of appearing on their
+    /// orbits whole. `None` for every other spawn path.
+    form_host: Option<u64>,
+}
+
+/// The birth of a circumplanetary debris disk, used by the presentation-only
+/// formation animation. It is not part of the save layout (a loaded save shows
+/// the disk already formed) and it never affects the physics; `copy_from`
+/// carries it so the history ring and the replay cache see the same record.
+#[derive(Clone, Debug)]
+pub struct DiskBirth {
+    /// `Stats::steps` when the collision pass spawned the debris. The step
+    /// that completes is `step + 1`, so the renderer ages the formation in
+    /// base steps from there.
+    pub step: u64,
+    /// Stable id of the surviving host the debris orbits.
+    pub host: u64,
+    /// Stable ids of the spawned debris (disk tracers and escaping ejecta).
+    pub ids: Vec<u64>,
 }
 
 // ---- The simulation container ----------------------------------------------
@@ -1785,6 +1807,10 @@ pub struct Bodies {
     /// staging before a save) but `copy_from` carries it so replay snapshots
     /// and the live path see the same sequence.
     pub moon_seed: Option<MoonSeed>,
+    /// Runtime-only birth record of the last disruptive impact's debris disk.
+    /// The presentation draws those ids emerging from the host over a short
+    /// window; see [`DiskBirth`]. Not saved.
+    pub disk_birth: Option<DiskBirth>,
     /// Unit direction of the last giant impact's pair-relative angular
     /// momentum. Transient (not saved): the Moon-forming scenario uses it to
     /// put the disk in the impact's equatorial plane without subtracting
@@ -1869,6 +1895,7 @@ impl Bodies {
             dust_fields: Vec::new(),
             rings: Vec::new(),
             moon_seed: None,
+            disk_birth: None,
             last_impact_l_dir: [0.0; 3],
             disk_gas_until: f64::INFINITY,
             time: 0.0,
@@ -1950,6 +1977,7 @@ impl Bodies {
         self.dust_fields.clone_from(&src.dust_fields);
         self.rings.clone_from(&src.rings);
         self.moon_seed.clone_from(&src.moon_seed);
+        self.disk_birth.clone_from(&src.disk_birth);
         self.last_impact_l_dir = src.last_impact_l_dir;
         self.disk_gas_until = src.disk_gas_until;
         self.time = src.time;
