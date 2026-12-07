@@ -3446,6 +3446,87 @@ fn moon_disk_condenses_over_steps() {
     );
 }
 
+/// The app's actual Moon path: the live Theia impact resolves a
+/// circumplanetary disk and `pebble_accretion` grows the named Moon from the
+/// tracers. The full ~100-year growth is far too expensive for the test suite,
+/// so this smoke run advances a few thousand steps and checks that the path is
+/// alive: a named Moon exists, stays bound to Earth, does not lose mass, the
+/// pebble reservoir is consumed, and the total mass is conserved. The lunar
+/// end state is the app's 100-year run, not this test.
+#[test]
+#[ignore = "natural Moon path smoke; ~103 s. The full growth is the app's 100-year run."]
+fn moon_impact_natural_pebble_path_smoke() {
+    let _mode = physical();
+    let sc = find_scenario("moon_impact").unwrap();
+    let mut b = Bodies::with_capacity(0);
+    sc.spawn(&mut b);
+    let run = sc.apply(&mut b);
+    let _drag = DiskDragMode::set(run.disk_drag);
+
+    let mut steps = 0;
+    while b.stats.impacts == 0 && steps < 20_000 {
+        advance(&mut b, DT);
+        steps += 1;
+    }
+    assert!(
+        b.stats.impacts > 0,
+        "Theia never produced a disruptive impact"
+    );
+    let earth_id = b.id[scenario_body(&b, "Earth")];
+    let moon0_idx = scenario_body(&b, "Moon");
+    let moon0 = b.m[moon0_idx];
+    let moon0_id = b.id[moon0_idx];
+    let moon0_name = b.name[moon0_idx].clone();
+    let tracers0: f64 = (0..b.len())
+        .filter(|&i| !b.dead[i] && b.origin[i].is_rubble() && b.id[i] != moon0_id)
+        .map(|i| b.m[i])
+        .sum();
+    let total0 = b.m.iter().sum::<f64>();
+
+    for _ in 0..5_000 {
+        advance(&mut b, DT);
+    }
+    b.refresh_parent_cache();
+    let earth = b.index_of_id(earth_id).expect("Earth was destroyed");
+    // The pebble pass re-designates the largest bound oligarch as the Moon if
+    // the original nucleus is absorbed, so follow the name, not the id.
+    let moon = b
+        .name
+        .iter()
+        .position(|n| n.as_deref() == moon0_name.as_deref())
+        .filter(|&i| !b.dead[i])
+        .expect("the Moon was absorbed and not re-designated");
+    let moon_id = b.id[moon];
+    let o = orbit_info(&b, moon, earth);
+    assert!(o.bound, "the Moon is not bound to Earth");
+    assert_eq!(b.parent_cache[moon], Some(earth), "the Moon left Earth");
+    assert!(
+        b.m[moon] >= moon0 * 0.99,
+        "the Moon lost mass: {moon0} -> {}",
+        b.m[moon]
+    );
+    let tracers1: f64 = (0..b.len())
+        .filter(|&i| !b.dead[i] && b.origin[i].is_rubble() && b.id[i] != moon_id)
+        .map(|i| b.m[i])
+        .sum();
+    assert!(
+        tracers1 < tracers0,
+        "pebble accretion consumed no tracers: {tracers0} -> {tracers1}"
+    );
+    let total1 = b.m.iter().sum::<f64>();
+    assert!(
+        (total1 - total0).abs() < 1e-6,
+        "mass not conserved: {total0} -> {total1}"
+    );
+    eprintln!(
+        "natural Moon path: {steps} steps to impact; Moon {:.3} -> {:.3} lunar, tracers {:.3e} -> {:.3e} M⊕",
+        moon0 / LUNAR,
+        b.m[moon] / LUNAR,
+        tracers0,
+        tracers1
+    );
+}
+
 /// Saving during the formation must not run the physical ~95-year accretion on
 /// the UI thread: `finish_moon_seed` collapses the stage to its end state
 /// (release + completion) in a handful of calls.
