@@ -462,12 +462,11 @@ pub(super) fn state_rows(ui: &mut egui::Ui, si: bool, b: &Bodies, i: usize, pare
     }
     let heavier = (0..b.len()).filter(|&k| b.m[k] > m).count();
     kv(ui, "mass rank", format!("#{} of {}", heavier + 1, b.len()));
-    // Collision immunity: a short post-collision grace period during which
-    // the body can't hit anything (so a fragment doesn't immediately
-    // re-impact the surviving body). Showing it makes it clear why two
-    // overlapping bodies don't immediately merge.
+    // Birth-step immunity: a fresh fragment cannot re-impact the body it was
+    // just born from. Resolved pairs carry no immunity any more — the
+    // contact-time resolution leaves them separating.
     if b.time < b.imm[i] {
-        kv(ui, "collision immunity", fmt_time(b.imm[i] - b.time, si));
+        kv(ui, "fragment immunity", fmt_time(b.imm[i] - b.time, si));
     }
     if b.origin[i] != BodyOrigin::Spawned {
         kv(ui, "origin", ph::class_name(b, i));

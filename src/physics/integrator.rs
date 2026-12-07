@@ -473,7 +473,7 @@ impl BlockJob {
                     b.stats.coalesces,
                     b.stats.bounces,
                 );
-                collision_pass_scratch(b, dtf, Some(&hot), &mut cold_scan);
+                collision_pass_scratch(b, dtf, Some(&hot), &mut cold_scan, true);
                 settle_energy(b);
                 let stats_after = (
                     b.stats.merges,

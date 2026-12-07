@@ -52,7 +52,7 @@ pub const SAVE_FORMAT: &str = "nbody-rust-save";
 /// exists so a *v3* build rejects a v4 file through the version check instead
 /// of failing on an unknown origin string. Version 3 added `centaur` and
 /// `near_earth`; version 2 files still load.
-pub const SAVE_VERSION: u32 = 9;
+pub const SAVE_VERSION: u32 = 10;
 /// Folder for save files, relative to the working directory.
 pub const SAVE_DIR: &str = "saves";
 /// End of every save file name.
@@ -118,6 +118,13 @@ pub struct StatsSave {
     pub energy_offset: f64,
     pub coalesces: u64,
     pub bounces: u64,
+    /// Version 10 added the impact bookkeeping. Older files default to zero.
+    #[serde(default)]
+    pub ejected_mass: f64,
+    #[serde(default)]
+    pub disk_mass: f64,
+    #[serde(default)]
+    pub hit_runs: u64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -547,6 +554,9 @@ fn capture_stats(s: &Stats) -> StatsSave {
         energy_offset: s.energy_offset,
         coalesces: s.coalesces,
         bounces: s.bounces,
+        ejected_mass: s.ejected_mass,
+        disk_mass: s.disk_mass,
+        hit_runs: s.hit_runs,
     }
 }
 
@@ -734,6 +744,9 @@ fn restore_sim_settings(nb: &mut Bodies, s: &SimSave) {
         energy_offset: s.stats.energy_offset,
         coalesces: s.stats.coalesces,
         bounces: s.stats.bounces,
+        ejected_mass: s.stats.ejected_mass,
+        disk_mass: s.stats.disk_mass,
+        hit_runs: s.stats.hit_runs,
     };
 }
 
@@ -1206,6 +1219,37 @@ mod tests {
             assert_eq!(c.spin_x[i], 0.0, "spin_x[{i}]");
             assert_eq!(c.spin_y[i], 0.0, "spin_y[{i}]");
         }
+    }
+
+    /// Version 10 added the impact mass counters. A v9 file has no such keys
+    /// and must load with them at zero; the current version round-trips them.
+    #[test]
+    fn version_9_files_load_without_collision_counters() {
+        let mut a = Bodies::with_capacity(64);
+        spawn_solar_system(&mut a);
+        a.stats.ejected_mass = 0.25;
+        a.stats.disk_mass = 0.1;
+        a.stats.hit_runs = 3;
+        let file = capture_save(&a, test_app()).unwrap();
+
+        let mut c = Bodies::with_capacity(0);
+        restore_save(&mut c, &file).unwrap();
+        assert_eq!(c.stats.ejected_mass, 0.25);
+        assert_eq!(c.stats.disk_mass, 0.1);
+        assert_eq!(c.stats.hit_runs, 3);
+
+        let mut v = serde_json::to_value(&file).unwrap();
+        v["version"] = serde_json::json!(9);
+        let stats = v["sim"]["stats"].as_object_mut().unwrap();
+        for k in ["ejected_mass", "disk_mass", "hit_runs"] {
+            stats.remove(k);
+        }
+        let old: SaveFile = serde_json::from_value(v).unwrap();
+        let mut d = Bodies::with_capacity(0);
+        restore_save(&mut d, &old).unwrap();
+        assert_eq!(d.stats.ejected_mass, 0.0);
+        assert_eq!(d.stats.disk_mass, 0.0);
+        assert_eq!(d.stats.hit_runs, 0);
     }
 
     /// A v4 save has no poles. Its rings and new moons fall back to the mean

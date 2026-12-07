@@ -509,6 +509,7 @@ fn plan_ring(b: &mut Bodies, i: usize, p: usize, m_ring: f64, n: usize) -> Vec<S
             kind: BodyKind::Planet,
             origin: BodyOrigin::TidalDebris,
             class,
+            bulk_density: density_gcc(b, i),
             name: None,
         });
     }
@@ -643,6 +644,7 @@ fn build_fragments(
             origin: BodyOrigin::TidalDebris,
             // Fragments inherit the composition of the body they came from.
             class: b.class[i],
+            bulk_density: density_gcc(b, i),
             name: None,
         });
     }
@@ -696,6 +698,8 @@ fn spawn_fragments(b: &mut Bodies, pieces: Vec<Spawn>, bvel: (f64, f64, f64), l_
         b.imm[k] = t_imm;
         b.origin[k] = BodyOrigin::TidalDebris;
         b.class[k] = s.class;
+        b.bulk_density[k] = s.bulk_density.max(1e-6);
+        b.r[k] = b.radius_now(k);
         l_after[0] += s.m * (s.y * vz - s.z * vy);
         l_after[1] += s.m * (s.z * vx - s.x * vz);
         l_after[2] += s.m * (s.x * vy - s.y * vx);

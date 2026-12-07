@@ -95,6 +95,82 @@ pub(super) fn pair_hit_rr(b: &Bodies, i: usize, j: usize, rr: f64, sweep: bool) 
     cx * cx + cy * cy + cz * cz < rr2
 }
 
+/// Entry time of the relative segment `_p -> x` of bodies `(i, j)` into the
+/// contact sphere `rr = contact_r(i) + contact_r(j)`, as a fraction of the
+/// sub-tick: `0.0` when the pair is already inside the sphere at the start of
+/// the drift, clamped to `[0, 1]`.
+///
+/// This is the root the swept test already solves for and throws away; it is
+/// what lets `collision_pass` resolve a fast pair at the instant of contact
+/// instead of at the end of the step (where the pair can be tens of planet
+/// radii apart, moving away from each other).
+pub(super) fn contact_time(b: &Bodies, i: usize, j: usize, rr: f64) -> f64 {
+    let x0 = b._px[j] - b._px[i];
+    let y0 = b._py[j] - b._py[i];
+    let z0 = b._pz[j] - b._pz[i];
+    let c = x0 * x0 + y0 * y0 + z0 * z0 - rr * rr;
+    if c <= 0.0 {
+        return 0.0;
+    }
+    let (dx, dy, dz) = (b.x[j] - b.x[i], b.y[j] - b.y[i], b.z[j] - b.z[i]);
+    let (ex, ey, ez) = (dx - x0, dy - y0, dz - z0);
+    let a = ex * ex + ey * ey + ez * ez;
+    if !(a > 0.0) || !a.is_finite() {
+        return 0.0;
+    }
+    let half_b = x0 * ex + y0 * ey + z0 * ez;
+    let disc = half_b * half_b - a * c;
+    if !(disc >= 0.0) || !disc.is_finite() {
+        return 0.0;
+    }
+    ((-half_b - disc.sqrt()) / a).clamp(0.0, 1.0)
+}
+
+/// Position and velocity of body `k` at fraction `t` of the `_p -> x` drift.
+///
+/// Positions are the exact segment interpolation. Velocities are the drift
+/// velocity `(x - _p) / dt` when `chord` is set — the block stepper drifts a
+/// single sub-tick, so this is exact and is the velocity the body actually had
+/// at contact. The Yoshida path takes three sub-steps per `_p` snapshot, so its
+/// chord is only an average; there the current (post-step) velocity is used
+/// instead, which is the same quantity the pre-fix code read.
+pub(super) fn state_at(b: &Bodies, k: usize, t: f64, chord: bool, dt: f64) -> ([f64; 3], [f64; 3]) {
+    let px = b._px[k] + t * (b.x[k] - b._px[k]);
+    let py = b._py[k] + t * (b.y[k] - b._py[k]);
+    let pz = b._pz[k] + t * (b.z[k] - b._pz[k]);
+    let v = if chord && dt > 0.0 {
+        [
+            (b.x[k] - b._px[k]) / dt,
+            (b.y[k] - b._py[k]) / dt,
+            (b.z[k] - b._pz[k]) / dt,
+        ]
+    } else {
+        [b.vx[k], b.vy[k], b.vz[k]]
+    };
+    ([px, py, pz], v)
+}
+
+/// Private, pair-keyed RNG for a collision's random draws.
+///
+/// Collisions used to consume the system stream (`b.rng`), so adding or
+/// removing a fragment draw renumbered every later generated system and every
+/// seeded regression. Keying the stream on the two body ids and the event time
+/// keeps an event's outcome reproducible on its own, independent of how many
+/// unrelated draws happened before it.
+pub(super) fn collision_rng(id_a: u64, id_b: u64, t: f64) -> XorShift {
+    fn mix64(mut z: u64) -> u64 {
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+    let key = id_a.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ id_b.wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+        ^ t.to_bits();
+    let mut rng = XorShift::new(mix64(key) as u128);
+    rng.next_u32();
+    rng
+}
+
 /// 64-bit hash of the integer grid cell `(cx, cy)`. Two independent
 /// odd-multiplier mixers XORed together; good enough to scatter adjacent
 /// cells in a sort-based spatial hash without an actual hash table.
@@ -517,24 +593,33 @@ pub(super) fn hot_vs_cold(b: &Bodies, hot: &[usize], s: &mut ColdScan) -> Vec<(u
 
 /// One detection pass and one resolution pass per call.
 ///
-/// Every body involved in a resolved pair becomes immune for
-/// `IMMUNITY_TIME` (0.4 sim units, much larger than `DT = 1/480`), so no
-/// new pair involving it can survive the immunity filter within this same
-/// call. That is why a single pass is sufficient — the cascade the old
-/// multi-iteration loop guarded against cannot occur. Newly spawned
-/// fragments inherit the same immunity so they cannot be re-hit on their
-/// birth step.
+/// Each pair is resolved at its own time of contact (see [`contact_time`]),
+/// not at the end of the sub-tick: the pair's state is reconstructed at `t*`,
+/// written back, resolved, and the survivors and fresh fragments are then
+/// drifted over the remaining `(1 - t*) · dt`. A body already involved in an
+/// earlier pair this pass is resolved at the sample state instead, so an
+/// earlier impulse is never undone.
+///
+/// Newborn fragments get `IMMUNITY_TIME`; resolved bodies do not. A
+/// post-bounce or post-hit-and-run pair leaves the contact point separating, so
+/// there is nothing to suppress (and `collide` ignores an overlap that is
+/// separating). Only fragments — created inside another body's contact sphere —
+/// need the birth-step grace period.
 pub(super) fn collision_pass(b: &mut Bodies, dt: f64, hot: Option<&[usize]>) {
-    collision_pass_scratch(b, dt, hot, &mut ColdScan::default());
+    collision_pass_scratch(b, dt, hot, &mut ColdScan::default(), false);
 }
 
 /// `collision_pass` with a caller-owned scratch buffer for the hot-vs-cold
 /// sweep, so the block stepper reuses its buffers across sub-ticks.
+///
+/// `chord` says the `_p -> x` segment is one drift (the block stepper), so the
+/// drift velocity is exact; the Yoshida path passes `false`.
 pub(super) fn collision_pass_scratch(
     b: &mut Bodies,
     dt: f64,
     hot: Option<&[usize]>,
     scratch: &mut ColdScan,
+    chord: bool,
 ) {
     if b.len() < 2 {
         return;
@@ -565,14 +650,75 @@ pub(super) fn collision_pass_scratch(
         }
         None => find_collisions(b, true, dt),
     };
-    for (i, j) in pairs {
+    if pairs.is_empty() {
+        return;
+    }
+    // Open the energy ledger *before* any pair is moved back to its contact
+    // point, so the reconstruction's potential-energy change is booked as an
+    // offset rather than reported as integrator drift. `merge_impl` and
+    // friends call `mark_energy` too; it is idempotent.
+    mark_energy(b);
+    #[cfg(debug_assertions)]
+    let before = b.kind[..b.len()]
+        .iter()
+        .all(|k| is_impact_body(*k))
+        .then(|| (total_mass(b), momentum3(b)));
+    let mut hits: Vec<(f64, usize, usize)> = pairs
+        .iter()
+        .map(|&(i, j)| (contact_time(b, i, j, b.contact_r(i) + b.contact_r(j)), i, j))
+        .collect();
+    hits.sort_by(|a, c| a.0.total_cmp(&c.0).then(a.1.cmp(&c.1)).then(a.2.cmp(&c.2)));
+    let mut touched = vec![false; b.len()];
+    for (mut t, i, j) in hits {
         if b.dead[i] || b.dead[j] {
             continue;
+        }
+        if t > 0.0 && t < 1.0 && (touched[i] || touched[j]) {
+            t = 1.0;
         }
         if !pair_hit(b, i, j, true) {
             continue;
         }
+        touched[i] = true;
+        touched[j] = true;
+        if t >= 1.0 {
+            collide(b, i, j, &mut spawns);
+            continue;
+        }
+        let (pi, vi) = state_at(b, i, t, chord, dt);
+        let (pj, vj) = state_at(b, j, t, chord, dt);
+        b.x[i] = pi[0];
+        b.y[i] = pi[1];
+        b.z[i] = pi[2];
+        b.vx[i] = vi[0];
+        b.vy[i] = vi[1];
+        b.vz[i] = vi[2];
+        b.x[j] = pj[0];
+        b.y[j] = pj[1];
+        b.z[j] = pj[2];
+        b.vx[j] = vj[0];
+        b.vy[j] = vj[1];
+        b.vz[j] = vj[2];
+        let s0 = spawns.len();
         collide(b, i, j, &mut spawns);
+        // Drift the products over the remainder of the sub-tick.
+        let rem = (1.0 - t) * dt;
+        for k in [i, j] {
+            if b.dead[k] {
+                continue;
+            }
+            b.x[k] += b.vx[k] * rem;
+            b.y[k] += b.vy[k] * rem;
+            b.z[k] += b.vz[k] * rem;
+            b._px[k] = b.x[k];
+            b._py[k] = b.y[k];
+            b._pz[k] = b.z[k];
+        }
+        for s in &mut spawns[s0..] {
+            s.x += s.vx * rem;
+            s.y += s.vy * rem;
+            s.z += s.vz * rem;
+        }
     }
     if b.any_dead() {
         b.compact();
@@ -586,12 +732,51 @@ pub(super) fn collision_pass_scratch(
         b.imm[k] = t_imm;
         b.origin[k] = s.origin;
         b.class[k] = s.class;
+        b.bulk_density[k] = s.bulk_density.max(1e-6);
+        b.r[k] = b.radius_now(k);
         if let Some(name) = s.name
             && !b.name.iter().any(|n| n.as_deref() == Some(name))
         {
             b.name[k] = Some(name.to_string());
         }
     }
+    #[cfg(debug_assertions)]
+    if let Some((m0, p0)) = before {
+        let (m1, p1) = (total_mass(b), momentum3(b));
+        assert!(
+            (m1 - m0).abs() <= 1e-12 * m0.max(1.0),
+            "collision pass changed the total mass: {m0} -> {m1}"
+        );
+        for k in 0..3 {
+            assert!(
+                (p1[k] - p0[k]).abs() <= 1e-9 * (1.0 + p0[k].abs()),
+                "collision pass changed momentum component {k}: {} -> {}",
+                p0[k],
+                p1[k]
+            );
+        }
+    }
+}
+
+/// Total live mass. Debug-only helper for the pass-level conservation check.
+#[cfg(debug_assertions)]
+fn total_mass(b: &Bodies) -> f64 {
+    (0..b.len()).filter(|&i| !b.dead[i]).map(|i| b.m[i]).sum()
+}
+
+/// Total live linear momentum. Debug-only helper.
+#[cfg(debug_assertions)]
+fn momentum3(b: &Bodies) -> [f64; 3] {
+    let mut p = [0.0; 3];
+    for i in 0..b.len() {
+        if b.dead[i] {
+            continue;
+        }
+        p[0] += b.m[i] * b.vx[i];
+        p[1] += b.m[i] * b.vy[i];
+        p[2] += b.m[i] * b.vz[i];
+    }
+    p
 }
 
 /// Specific orbital angular momentum of body `i` about the origin:
@@ -664,6 +849,89 @@ fn align_pole(b: &mut Bodies, i: usize) {
     if len.is_finite() && len > 0.0 {
         b.pole[i] = Some([v[0] / len, v[1] / len, v[2] / len]);
     }
+}
+
+/// Cap a body's spin at the strengthless rotational-breakup limit, shedding the
+/// excess as an equatorial debris pair.
+///
+/// A merge or a hit-and-run dumps the whole angular-momentum imbalance into the
+/// survivor's spin, which can exceed what self-gravity can hold. The excess is
+/// removed from the spin and given to two fragments at `±r e1` with opposite
+/// tangential velocities: their relative orbital angular momentum is exactly the
+/// excess and their linear momenta cancel, so mass, momentum and `L` are all
+/// conserved.
+pub(super) fn cap_spin(b: &mut Bodies, i: usize, spawns: &mut Vec<Spawn>) {
+    if !is_impact_body(b.kind[i]) || !(b.m[i] > 0.0) || !(b.r[i] > 0.0) {
+        return;
+    }
+    let density = density_gcc(b, i);
+    let mf = (0.02 * b.m[i]).max(DEBRIS_MIN_MASS_FLOOR);
+    if b.m[i] - 2.0 * mf <= 0.0 {
+        return;
+    }
+    let m_final = b.m[i] - 2.0 * mf;
+    let r_final = radius_from_density(m_final, density.max(1e-6));
+    let s = b.spin_vec(i);
+    let mag = s[0].hypot(s[1]).hypot(s[2]);
+    // The cap is evaluated at the *post-shedding* mass: the remnant left behind
+    // is slightly smaller, so a cap computed from the old radius would leave the
+    // survivor a few percent above breakup.
+    let cap = breakup_spin(m_final, r_final, density);
+    if !(cap > 0.0) || !(mag > cap) || !mag.is_finite() {
+        return;
+    }
+    let keep = cap / mag;
+    b.set_spin_vec(i, [s[0] * keep, s[1] * keep, s[2] * keep]);
+    let excess = [
+        s[0] * (1.0 - keep),
+        s[1] * (1.0 - keep),
+        s[2] * (1.0 - keep),
+    ];
+    let el = excess[0].hypot(excess[1]).hypot(excess[2]);
+    if !(el > 0.0) || !el.is_finite() {
+        return;
+    }
+    let n = [excess[0] / el, excess[1] / el, excess[2] / el];
+    let a = if n[0].abs() < 0.9 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
+    let mut e1 = [
+        a[1] * n[2] - a[2] * n[1],
+        a[2] * n[0] - a[0] * n[2],
+        a[0] * n[1] - a[1] * n[0],
+    ];
+    let l = e1[0].hypot(e1[1]).hypot(e1[2]).max(1e-12);
+    e1 = [e1[0] / l, e1[1] / l, e1[2] / l];
+    let e2 = [
+        n[1] * e1[2] - n[2] * e1[1],
+        n[2] * e1[0] - n[0] * e1[2],
+        n[0] * e1[1] - n[1] * e1[0],
+    ];
+    let r = 2.5 * r_final;
+    let v = el / (2.0 * mf * r).max(1e-30);
+    for sign in [1.0f64, -1.0] {
+        spawns.push(Spawn {
+            x: b.x[i] + sign * r * e1[0],
+            y: b.y[i] + sign * r * e1[1],
+            z: b.z[i] + sign * r * e1[2],
+            vx: b.vx[i] + sign * v * e2[0],
+            vy: b.vy[i] + sign * v * e2[1],
+            vz: b.vz[i] + sign * v * e2[2],
+            m: mf,
+            kind: BodyKind::Planet,
+            origin: BodyOrigin::ImpactDebris,
+            class: b.class[i],
+            bulk_density: density,
+            name: None,
+        });
+    }
+    b.set_mass(i, m_final);
+    b.r[i] = r_final;
+    b._px[i] = b.x[i];
+    b._py[i] = b.y[i];
+    b._pz[i] = b.z[i];
 }
 
 /// Reciprocal of Earth's mass in sim units — the reference density used
@@ -825,13 +1093,23 @@ pub(super) fn contact_normal(
 
 /// Grazing, non-merging encounter: the small body keeps (most of) its mass
 /// and continues roughly along its incoming direction, deflected by the
-/// usual elastic impulse. `bb` sets the stripped fraction through
+/// usual inelastic impulse. `bb` sets the stripped fraction through
 /// `interact_frac`, and `(nn)` is the contact normal at closest approach.
 ///
 /// Angular momentum is conserved by dumping the post-event imbalance into
-/// the larger body's spin; both bodies get fresh immunity so the pair does
-/// not immediately re-collide next step.
-pub(super) fn hit_and_run(b: &mut Bodies, big: usize, small: usize, rr: f64, bb: f64, ratio: f64) {
+/// the larger body's spin (capped at breakup by `cap_spin`). No immunity is
+/// granted: the pair leaves the contact point separating, and `collide`
+/// already ignores a separating overlap, so a later re-encounter is a real
+/// second impact rather than a suppressed one.
+pub(super) fn hit_and_run(
+    b: &mut Bodies,
+    big: usize,
+    small: usize,
+    rr: f64,
+    bb: f64,
+    ratio: f64,
+    spawns: &mut Vec<Spawn>,
+) {
     mark_energy(b);
     let l_before = pair_l_vec(b, big, small);
     let (dx, dy, dz) = (
@@ -848,8 +1126,10 @@ pub(super) fn hit_and_run(b: &mut Bodies, big: usize, small: usize, rr: f64, bb:
     let vn = vx * nx + vy * ny + vz * nz;
     let (mb, ms) = (b.m[big], b.m[small]);
     let mtot = mb + ms;
+    let v_esc = (2.0 * G * mtot / rr.max(1e-6)).sqrt();
     if vn < 0.0 {
-        let dv = -(1.0 + HIT_RUN_RESTITUTION) * vn;
+        let e = restitution(vn, v_esc, HIT_RUN_RESTITUTION);
+        let dv = -(1.0 + e) * vn;
         b.vx[small] += mb / mtot * dv * nx;
         b.vy[small] += mb / mtot * dv * ny;
         b.vz[small] += mb / mtot * dv * nz;
@@ -858,7 +1138,10 @@ pub(super) fn hit_and_run(b: &mut Bodies, big: usize, small: usize, rr: f64, bb:
         b.vz[big] -= ms / mtot * dv * nz;
     }
     let alpha = interact_frac(b.contact_r(big), b.contact_r(small), bb);
-    let mt = (HIT_RUN_LOSS * alpha * ms).min(0.5 * ms);
+    let mut mt = (HIT_RUN_LOSS * alpha * ms).min(0.5 * ms);
+    if ms - mt < DEBRIS_MIN_MASS_FLOOR {
+        mt = (ms - DEBRIS_MIN_MASS_FLOOR).max(0.0);
+    }
     if mt > 0.0 {
         // Strip `mt` of the small body's mass and hand it to the big one,
         // shifting the pair's centre of mass so the surviving positions
@@ -894,9 +1177,7 @@ pub(super) fn hit_and_run(b: &mut Bodies, big: usize, small: usize, rr: f64, bb:
         ],
     );
     align_pole(b, big);
-    let t_imm = b.time + IMMUNITY_TIME;
-    b.imm[big] = t_imm;
-    b.imm[small] = t_imm;
+    cap_spin(b, big, spawns);
     let (cx, cy) = (
         b.x[big] + nx * b.contact_r(big),
         b.y[big] + ny * b.contact_r(big),
@@ -904,6 +1185,7 @@ pub(super) fn hit_and_run(b: &mut Bodies, big: usize, small: usize, rr: f64, bb:
     let cz = b.z[big] + nz * b.contact_r(big);
     flash_at(b, cx, cy, cz, (b.contact_r(big) * 2.0).max(0.05));
     b.stats.impacts += 1;
+    b.stats.hit_runs += 1;
     let text = format!(
         "hit-and-run #{} × #{} at {:.1}× escape speed, b = {:.2}: {} moved to the heavy body",
         b.id[big],
@@ -913,6 +1195,14 @@ pub(super) fn hit_and_run(b: &mut Bodies, big: usize, small: usize, rr: f64, bb:
         mass_str(mt)
     );
     b.log(EventKind::Impact, text, cx, cy);
+}
+
+/// Inelastic restitution: the low-speed limit `base`, falling as the normal
+/// impact speed rises. Porous/rubble bodies damp quickly; planets keep some
+/// elasticity out to a few tenths of `v_esc`.
+pub(super) fn restitution(vn: f64, v_esc: f64, base: f64) -> f64 {
+    let x = vn.abs() / (RESTITUTION_V_REF * v_esc.max(1e-12));
+    base / (1.0 + x * x)
 }
 
 /// Inelastic bounce between two rubble-pile bodies at moderate relative
@@ -937,7 +1227,8 @@ pub(super) fn rubble_bounce(b: &mut Bodies, i: usize, j: usize, rr: f64) {
     let l_before = pair_l_vec(b, i, j);
     let (mi, mj) = (b.m[i], b.m[j]);
     let mtot = mi + mj;
-    let dvn = -(1.0 + RUBBLE_BOUNCE_E) * vn;
+    let v_esc = (2.0 * G * mtot / rr.max(1e-6)).sqrt();
+    let dvn = -(1.0 + restitution(vn, v_esc, RUBBLE_BOUNCE_E)) * vn;
     b.vx[i] -= mj / mtot * dvn * nx;
     b.vy[i] -= mj / mtot * dvn * ny;
     b.vz[i] -= mj / mtot * dvn * nz;
@@ -1326,6 +1617,22 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
     let bb = (impact_offset(b, i, j) / rr).clamp(0.0, 1.0);
     let (big, small) = if b.m[i] >= b.m[j] { (i, j) } else { (j, i) };
 
+    // A pair already in contact and moving apart was just resolved (a bounce
+    // or a hit-and-run leaves it at the contact point). Re-resolving it would
+    // strip or merge a pair that is separating.
+    let (nx, ny, nz) = contact_normal(
+        b.x[j] - b.x[i],
+        b.y[j] - b.y[i],
+        b.z[j] - b.z[i],
+        rvx,
+        rvy,
+        rvz,
+        rr,
+    );
+    if rvx * nx + rvy * ny + rvz * nz > 0.0 {
+        return;
+    }
+
     if b.origin[i].is_rubble() && b.origin[j].is_rubble() {
         // A pair of rubble-pile bodies never fragments. Their mutual escape
         // speed is set by their tiny masses, so the impact model's
@@ -1351,20 +1658,39 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
         return;
     }
 
-    if bb > HIT_RUN_B && ratio > HIT_RUN_VEL_RATIO {
-        hit_and_run(b, big, small, rr, bb, ratio);
-        return;
-    }
-    if ratio < MERGE_VEL_RATIO * (1.0 - MERGE_B_WEIGHT * bb * bb) {
-        merge(b, i, j);
-        return;
-    }
-
-    // Disruption regime.
-    let Some(d) = disruption_budget(b, big, small, bb, vrel, mtot, ratio, spawns.len()) else {
-        merge(b, i, j);
-        return;
+    // Accretion→erosion ramp: below the merge boundary the outcome is a clean
+    // merge; across the next `MERGE_BLEND` fraction of it, the resolved ejecta
+    // ramps from zero to the full modelled value. That removes the cliff at
+    // `MERGE_VEL_RATIO` without moving where a slow impact merges.
+    let boundary = MERGE_VEL_RATIO * (1.0 - MERGE_B_WEIGHT * bb * bb);
+    let w = if !(boundary > 0.0) || ratio <= boundary {
+        0.0
+    } else {
+        let u = ((ratio - boundary) / (boundary * MERGE_BLEND)).clamp(0.0, 1.0);
+        u * u * (3.0 - 2.0 * u)
     };
+    // Impact-energy budget, computed once from the more fragile body: the
+    // outcome is a function of `(x, b)`, not of a hard speed threshold.
+    let d = impact_outcome(b, big, small, bb, vrel, mtot, ratio, spawns.len(), w);
+    if b.m[small] < 4.0 * DEBRIS_MIN_MASS_FLOOR {
+        let rem = merge(b, i, j);
+        cap_spin(b, rem, spawns);
+        return;
+    }
+    if bb > HIT_RUN_B && ratio > HIT_RUN_VEL_RATIO && d.x < X_HIT_RUN_MAX {
+        hit_and_run(b, big, small, rr, bb, ratio, spawns);
+        return;
+    }
+    if w <= 0.0 {
+        let rem = merge(b, i, j);
+        cap_spin(b, rem, spawns);
+        return;
+    }
+    if d.n_fragments < 2 || d.m_ejected < DEBRIS_MIN_MASS_FLOOR {
+        let rem = merge(b, i, j);
+        cap_spin(b, rem, spawns);
+        return;
+    }
 
     // The spin bookkeeping stays heliocentric so the collision's total L is
     // conserved to round-off. The pair-relative direction is recorded
@@ -1387,12 +1713,13 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
     b.stats.merges -= 1;
     let m_rem = mtot - d.m_ejected;
     b.set_mass(rem, m_rem);
-    b.imm[rem] = b.time + IMMUNITY_TIME;
     b.origin[rem] = BodyOrigin::Spawned;
+    b.stats.ejected_mass += d.m_ejected;
+    b.stats.disk_mass += d.m_disk;
 
     let (rx, ry) = (b.x[rem], b.y[rem]); // event position: before the recoil
     let s0 = spawns.len();
-    let recoil = eject_debris(b, rem, &d, m_rem, &plane, spawns);
+    let recoil = eject_debris(b, rem, &d, m_rem, &plane, spawns, idg);
     apply_recoil(b, rem, m_rem, &recoil);
     if d.m_disk >= DISK_GAS_MIN_MASS {
         b.disk_gas_until = b.time + DISK_GAS_YEARS * SECONDS_PER_GYR / 1e9 / time_unit_s();
@@ -1414,6 +1741,7 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
         ],
     );
     align_pole(b, rem);
+    cap_spin(b, rem, spawns);
 
     b.stats.impacts += 1;
     let text = format!(
@@ -1431,6 +1759,8 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
 
 /// How much mass an impact throws off and into how many fragments.
 struct Disruption {
+    /// Impact energy in units of `Q*_D`, from the more fragile collider.
+    x: f64,
     /// Mass stripped from the colliders, erosion plus disk material, capped.
     m_ejected: f64,
     /// Part of `m_ejected` due to erosion alone (before the cap).
@@ -1440,14 +1770,15 @@ struct Disruption {
     n_fragments: usize,
 }
 
-/// Size the disruption of an impact, or `None` when too little would be
-/// ejected for fragments to be worth spawning (the pair then simply merges).
+/// Size the disruption of an impact. `collide` decides whether it is worth
+/// resolving; this function always returns the full budget.
 ///
-/// `alpha` and `m_int` define the *interacting* part of the small body;
-/// `mu_a` is the reduced mass of that sub-collision. `x` is the impact
-/// energy in units of the combined strength-plus-gravity `Q*_D`; `lr` is the
-/// surviving (largest-remnant) mass fraction after the impact.
-fn disruption_budget(
+/// `alpha` and `m_int` define the *interacting* part of the smaller body;
+/// `mu_a` is the reduced mass of that sub-collision. `x` is the impact energy
+/// in units of the combined strength-plus-gravity `Q*_D` of the **more fragile**
+/// body: a comparable-mass hit disrupts both, and the denominator is what makes
+/// the map two-sided. `lr` is the surviving (largest-remnant) mass fraction.
+fn impact_outcome(
     b: &Bodies,
     big: usize,
     small: usize,
@@ -1456,24 +1787,44 @@ fn disruption_budget(
     mtot: f64,
     ratio: f64,
     pending_spawns: usize,
-) -> Option<Disruption> {
+    blend: f64,
+) -> Disruption {
     let alpha = interact_frac(b.contact_r(big), b.contact_r(small), bb).max(1e-3);
     let m_int = alpha * b.m[small];
     let mu_a = b.m[big] * m_int / (b.m[big] + m_int);
-    let x = 0.5 * mu_a * vrel * vrel / mtot / q_star_d(b, big, small);
+    let q_big = q_star_d(b, big, small);
+    let q_small = q_star_d(b, small, big);
+    let energy = 0.5 * mu_a * vrel * vrel / mtot;
+    let x_big = if q_big > 0.0 {
+        energy / q_big
+    } else {
+        f64::INFINITY
+    };
+    let x_small = if q_small > 0.0 {
+        energy / q_small
+    } else {
+        f64::INFINITY
+    };
+    let x = x_big.min(x_small);
     let lr = if x <= 1.8 {
         1.0 - 0.5 * x
     } else {
         0.1 * (x / 1.8).powf(-1.5)
     };
-    let m_erode = mtot * (1.0 - lr);
+    // `blend` resolves the accretion→erosion ramp: the unresolved part of the
+    // erosion stays in the survivor, only the resolved tail is ejected.
+    let m_erode = mtot * (1.0 - lr) * blend;
     let planet_disk = b.kind[big] == BodyKind::Planet && b.m[big] >= DISK_PLANET_HOST_MIN;
+    // A slow graze cannot loft a disk: the impact energy falls with `ratio²`.
+    // Below the canonical ~0.7 v_esc the disk fraction ramps down, which is what
+    // keeps a gentle encounter accreting instead of forming a permanent ring.
+    let low_speed = (ratio / 0.7).clamp(0.0, 1.0).powi(2);
     let m_disk = if b.len() <= DISK_MAX_N {
         if planet_disk {
-            let speed = 1.0 / (1.0 + 5.0 * (ratio - 1.0).max(0.0).powi(2));
-            DISK_MASS_FRAC_PLANET * b.m[small] * 4.0 * bb * bb * (1.0 - bb * bb) * speed
+            let speed = low_speed / (1.0 + 5.0 * (ratio - 1.0).max(0.0).powi(2));
+            DISK_MASS_FRAC_PLANET * b.m[small] * 4.0 * bb * bb * (1.0 - bb * bb) * speed * blend
         } else {
-            DISK_MASS_FRAC * m_int * 4.0 * bb * bb * (1.0 - bb * bb)
+            DISK_MASS_FRAC * m_int * 4.0 * bb * bb * (1.0 - bb * bb) * low_speed * blend
         }
     } else {
         0.0
@@ -1487,7 +1838,7 @@ fn disruption_budget(
         .min(DEBRIS_MIN_MASS_REL * b.m[small].max(0.0))
         .max(DEBRIS_MIN_MASS_FLOOR);
     let n_raw = FRAG_COUNT_BASE
-        + FRAG_COUNT_SCALE * x.powf(FRAG_COUNT_EXP)
+        + FRAG_COUNT_SCALE * x.min(1e6).powf(FRAG_COUNT_EXP)
         + FRAG_COUNT_DISK_GAIN * (m_disk / min_frag).ln_1p();
     // Clamp fragment count to: model, per-event maximum, what the ejected
     // mass can actually pay for, and remaining body-slot budget (+1 for
@@ -1507,15 +1858,13 @@ fn disruption_budget(
             .min((m_ejected / min_frag) as usize)
             .min(room(b, pending_spawns) + 1)
     };
-    if m_ejected < min_frag || n_fragments < 2 {
-        return None;
-    }
-    Some(Disruption {
+    Disruption {
+        x,
         m_ejected,
         m_erode,
         m_disk,
         n_fragments,
-    })
+    }
 }
 
 /// Orthonormal frame of the impact plane plus the sense of rotation.
@@ -1567,9 +1916,12 @@ struct Recoil {
 }
 
 /// Throw the ejected mass off the survivor `rem` as fragments (pushed onto
-/// `spawns`) plus a dust deposit. Draw order from `b.rng` is part of the
-/// model's determinism: masses, then the base angle, then per fragment the
-/// disk flag, angle jitter and its kick.
+/// `spawns`) plus a dust deposit.
+///
+/// The draw order from the private pair-keyed stream is part of the model's
+/// determinism: fragment masses, the base angle, then per fragment the disk
+/// flag, angle jitter, radial draw and kick. Using a pair-keyed stream instead
+/// of `b.rng` keeps a collision's outcome independent of the rest of the system.
 fn eject_debris(
     b: &mut Bodies,
     rem: usize,
@@ -1577,11 +1929,17 @@ fn eject_debris(
     m_rem: f64,
     plane: &ImpactPlane,
     spawns: &mut Vec<Spawn>,
+    ids: (u64, u64),
 ) -> Recoil {
     let (e1, e2, _sense) = (plane.e1, plane.e2, plane.sense);
     let (n, md, m_disk) = (d.n_fragments, d.m_ejected, d.m_disk);
-    let ms = frag_masses(&mut b.rng, n, md);
-    // Dust source term: a bonus population, see `DUST_YIELD_FRAC`.
+    let mut rng = collision_rng(ids.0, ids.1, b.time);
+    let ms = frag_masses(&mut rng, n, md);
+    let max_mass = ms.iter().copied().fold(0.0f64, f64::max).max(1e-30);
+    // Dust source term. The yield rises with the impact energy: a gentle merge
+    // vaporises almost nothing, a catastrophic disruption makes a debris cloud.
+    // The field is a statistical overlay, not part of the body mass budget.
+    let dust_frac = (DUST_YIELD_FRAC * (0.5 + d.x.clamp(0.0, 3.0))).min(0.2);
     let (dust_x, dust_y, dust_z) = (b.x[rem], b.y[rem], b.z[rem]);
     let (dust_vx, dust_vy, dust_vz) = (b.vx[rem], b.vy[rem], b.vz[rem]);
     dust::deposit(
@@ -1592,14 +1950,14 @@ fn eject_debris(
         dust_vx,
         dust_vy,
         dust_vz,
-        md * DUST_YIELD_FRAC,
+        md * dust_frac,
         None,
         1.0,
     );
     let r_rem = b.contact_r(rem);
     let v_esc = (2.0 * G * m_rem / r_rem.max(1e-6)).sqrt();
     let disk_share = (m_disk / md).clamp(0.0, 1.0);
-    let base = b.rng.next_f64() * std::f64::consts::TAU;
+    let base = rng.next_f64() * std::f64::consts::TAU;
     let ldir = b.last_impact_l_dir;
     let nl = ldir[0].hypot(ldir[1]).hypot(ldir[2]);
     let (dn, d1, d2) = if nl > 0.5 {
@@ -1644,16 +2002,16 @@ fn eject_debris(
     };
     let mut largest_disk: Option<(usize, f64)> = None;
     for (k, &mk) in ms.iter().enumerate() {
-        let is_disk = b.rng.next_f64() < disk_share;
+        let is_disk = rng.next_f64() < disk_share;
         let ang = base
             + (k as f64) * std::f64::consts::TAU / n as f64
-            + (b.rng.next_f64() - 0.5) * DEBRIS_ANGLE_JIT;
+            + (rng.next_f64() - 0.5) * DEBRIS_ANGLE_JIT;
         let (cs, sn) = (ang.cos(), ang.sin());
         let (dist, px, py, pz, wx, wy, wz);
         if is_disk {
-            dist = r_rem * (DISK_R_MIN + DISK_R_SPAN * b.rng.next_f64()) + planet_true_r(mk);
-            let vc = (G * m_rem / dist).sqrt() * (0.97 + 0.06 * b.rng.next_f64());
-            let dz = (b.rng.next_f64() - 0.5) * 0.035 * dist;
+            dist = r_rem * (DISK_R_MIN + DISK_R_SPAN * rng.next_f64()) + planet_true_r(mk);
+            let vc = (G * m_rem / dist).sqrt() * (0.97 + 0.06 * rng.next_f64());
+            let dz = (rng.next_f64() - 0.5) * 0.035 * dist;
             let (ux, uy, uz) = (
                 cs * d1[0] + sn * d2[0],
                 cs * d1[1] + sn * d2[1],
@@ -1676,7 +2034,10 @@ fn eject_debris(
             }
         } else {
             dist = (r_rem + planet_true_r(mk)) * (1.0 + DEBRIS_GAP_FRAC);
-            let kick = v_esc * (DEBRIS_KICK_MIN + DEBRIS_KICK_SPAN * b.rng.next_f64());
+            // Mass–velocity correlation: the largest fragment comes off
+            // slowest, as in an ejecta curtain.
+            let rank = (mk / max_mass).clamp(0.0, 1.0);
+            let kick = v_esc * (DEBRIS_KICK_MIN + DEBRIS_KICK_SPAN * (1.0 - rank) * rng.next_f64());
             let (ux, uy, uz) = (
                 cs * e1.0 + sn * e2.0,
                 cs * e1.1 + sn * e2.1,
@@ -1706,6 +2067,7 @@ fn eject_debris(
             kind: BodyKind::Planet,
             origin: BodyOrigin::ImpactDebris,
             class: b.class[rem],
+            bulk_density: density_gcc(b, rem),
             name: None,
         });
     }

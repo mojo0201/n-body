@@ -96,19 +96,6 @@ pub(super) fn ensure_small_body_spin(b: &mut Bodies, i: usize) {
     b.pole[i] = Some(axis);
 }
 
-/// Spin angular momentum at the strengthless rotational-breakup limit for a
-/// body of mass `m`, radius `r` and bulk density `rho` (g/cm³).
-fn breakup_spin(m: f64, r: f64, rho: f64) -> f64 {
-    if !(m > 0.0) || !(r > 0.0) || !(rho > 0.0) {
-        return 0.0;
-    }
-    let rho_si = rho * 1000.0;
-    let omega_si = (4.0 * std::f64::consts::PI * G_SI * rho_si / 3.0).sqrt();
-    let omega_sim = omega_si * time_unit_s();
-    // Uniform-sphere I = 0.3 m r² (the same factor `spin_for_period` uses).
-    0.3 * m * r * r * omega_sim
-}
-
 /// Apply the Yarkovsky transverse acceleration to every small rocky body
 /// that has a luminous host. Non-conservative: the kinetic-energy change is
 /// folded into `energy_offset`.

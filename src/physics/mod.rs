@@ -793,6 +793,21 @@ pub const HIT_RUN_LOSS: f64 = 0.25;
 /// Coefficient of restitution for a hit-and-run bounce.
 pub const HIT_RUN_RESTITUTION: f64 = 0.5;
 
+/// Impact energy (in `Q/Q*_D`) above which a grazing encounter disrupts
+/// instead of hit-and-running. The hit-and-run regime is a wedge in
+/// `(impact parameter, energy)`; this is its upper energy bound.
+pub const X_HIT_RUN_MAX: f64 = 0.4;
+
+/// Fractional width of the accretion→erosion transition, as a fraction of the
+/// merge velocity boundary. The resolved ejecta ramps from zero over this band
+/// instead of jumping at a hard speed threshold.
+pub const MERGE_BLEND: f64 = 0.10;
+
+/// Reference normal speed (in escape-speed units) at which the restitution
+/// falls to half its low-speed value. Porous/rubble bodies damp quickly;
+/// planets keep some elasticity out to a few tenths of `v_esc`.
+pub const RESTITUTION_V_REF: f64 = 0.35;
+
 /// Leinhardt & Stewart (2012) catastrophic-disruption scale factor for stars.
 pub const LS_C_STAR: f64 = 1.9;
 
@@ -926,7 +941,10 @@ pub const DEBRIS_ANGLE_JIT: f64 = 0.4;
 /// Angular gap (fraction of 2π) between adjacent debris fragments.
 pub const DEBRIS_GAP_FRAC: f64 = 0.1;
 
-/// Time (simulation units) a fresh fragment is immune to further collisions.
+/// Time (simulation units) a newborn fragment is immune to further collisions.
+/// Resolved planet-scale pairs are not immune: the contact-time resolution
+/// leaves them separating, and `collide` ignores a separating overlap. Rubble
+/// bounces use the shorter `RUBBLE_BOUNCE_IMMUNITY`.
 pub const IMMUNITY_TIME: f64 = 0.4;
 
 // Rubble coalescence: debris-rubble bodies (small, `is_rubble` origin) merge
@@ -940,6 +958,12 @@ pub const RUBBLE_BOUNCE_VRATIO: f64 = 3.0;
 
 pub const RUBBLE_BOUNCE_E: f64 = 0.35;
 
+/// A rubble-pile bounce re-arms the pair after this many time units. This is a
+/// sub-grid regularisation for a resolved disk, not a planet-scale immunity:
+/// a rubble pair that bounces is left at contact by the contact-time
+/// resolution, but the disk's orbital shear brings it back within a fraction
+/// of an orbit, and resolving every such re-contact turns the disk into a
+/// perfectly inelastic sink. Planet-scale collisions carry no immunity.
 pub const RUBBLE_BOUNCE_IMMUNITY: f64 = 0.05;
 
 pub const RUBBLE_PROMOTE_MASS: f64 = 0.05;
@@ -1501,6 +1525,24 @@ pub fn radius_from_density(m: f64, rho_gcc: f64) -> f64 {
     (K * m / rho_kg_m3).cbrt() * INV_GM_PER_M
 }
 
+/// Spin angular momentum at the strengthless rotational-breakup limit for a
+/// body of mass `m`, radius `r` and bulk density `rho` (g/cm³).
+///
+/// This is the cap every collision must respect: matter cannot stay bound to a
+/// body rotating faster than `Ω_break = sqrt(4πGρ/3)`, so a merge or a grazing
+/// impact that would exceed it has to shed the excess angular momentum into an
+/// equatorial debris ring instead of leaving an impossible spin behind.
+pub fn breakup_spin(m: f64, r: f64, rho: f64) -> f64 {
+    if !(m > 0.0) || !(r > 0.0) || !(rho > 0.0) {
+        return 0.0;
+    }
+    let rho_si = rho * 1000.0;
+    let omega_si = (4.0 * std::f64::consts::PI * G_SI * rho_si / 3.0).sqrt();
+    let omega_sim = omega_si * time_unit_s();
+    // Uniform-sphere I = 0.3 m r² (the same factor `spin_for_period` uses).
+    0.3 * m * r * r * omega_sim
+}
+
 /// True radius in Gm. For a black hole this is the Schwarzschild radius, for
 /// a neutron star `ns_radius_gm` (a mild decreasing mass–radius relation, not
 /// a constant), for a white dwarf `wd_radius_gm` (the measured mass–radius
@@ -1584,6 +1626,13 @@ pub struct Stats {
     pub energy_offset: f64,
     pub coalesces: u64,
     pub bounces: u64,
+    /// Mass (M⊕) thrown off as resolved impact fragments, cumulatively.
+    pub ejected_mass: f64,
+    /// Part of `ejected_mass` that went into a circumplanetary disk.
+    pub disk_mass: f64,
+    /// Hit-and-run impacts, counted separately from `impacts` so the matrix
+    /// can tell a stripping pass from a disruptive impact.
+    pub hit_runs: u64,
 }
 
 /// One body waiting to be appended by a spawn routine. Bundled because a
@@ -1604,6 +1653,10 @@ struct Spawn {
     /// it via `class_for`; debris fragments inherit the parent's class so an
     /// icy moon sheds ice and a rocky planet sheds rock.
     class: BodyClass,
+    /// Bulk density (g/cm³) of the fragment, inherited (or blended) from its
+    /// parent. `Bodies::push` seeds the generic mass–radius law, which is the
+    /// wrong material for an icy or metallic fragment.
+    bulk_density: f64,
     name: Option<&'static str>,
 }
 
@@ -1828,6 +1881,9 @@ impl Bodies {
                 energy_offset: 0.0,
                 coalesces: 0,
                 bounces: 0,
+                ejected_mass: 0.0,
+                disk_mass: 0.0,
+                hit_runs: 0,
             },
             events: VecDeque::new(),
             rng: XorShift::new(1),

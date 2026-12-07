@@ -749,9 +749,10 @@ fn r_rubble_bounce_fires_and_conserves() {
     // Approach reverses after the impulse.
     let rvx = b.vx[1] - b.vx[0];
     assert!(rvx > 0.0, "relative velocity must reverse, got {}", rvx);
-    // Both bodies receive a fresh immunity window.
-    assert!(b.imm[0] > t0, "body 0 not immune");
-    assert!(b.imm[1] > t0, "body 1 not immune");
+    // A rubble bounce re-arms after the short sub-grid immunity, not the old
+    // 20-day planet-scale window.
+    assert!((b.imm[0] - t0 - RUBBLE_BOUNCE_IMMUNITY).abs() < 1e-15);
+    assert!((b.imm[1] - t0 - RUBBLE_BOUNCE_IMMUNITY).abs() < 1e-15);
 }
 
 // ===========================================================================
@@ -955,21 +956,22 @@ fn w_interact_frac_edges_and_monotone() {
 }
 
 // ===========================================================================
-// x — post-collision immunity
+// x — post-collision contact state
 // ===========================================================================
-/// Every collision branch must leave both participants under
-/// `IMMUNITY_TIME`. Without it the survivor could be re-detected as
-/// overlapping (since it isn't moved out of contact by the impulse) and
-/// the pair would be resolved again on the next step.
+/// A resolved pair must not be left under a long immunity: the contact-time
+/// resolution leaves it separating, so a later re-encounter is a real second
+/// impact. (Newborn *fragments* still get `IMMUNITY_TIME`, which is tested
+/// through `m_find_collisions_respects_immunity`.)
 #[test]
-fn x_hit_and_run_grants_immunity() {
+fn x_hit_and_run_leaves_the_pair_separating() {
     let mut b = pair(1.0, 0.5, 1.5, 0.9);
     shift(&mut b, 10.0, -4.0, 0.5, 0.3);
     let t0 = b.time;
     collision_pass(&mut b, DT, None);
     assert_eq!(b.stats.impacts, 1);
-    assert!(b.imm[0] > t0, "body 0 must be immune for a while");
-    assert!(b.imm[1] > t0, "body 1 must be immune for a while");
+    assert!(!pair_hit(&b, 0, 1, false), "the pair must be separating");
+    assert!(b.imm[0] <= t0, "a resolved pair must not stay immune");
+    assert!(b.imm[1] <= t0, "a resolved pair must not stay immune");
 }
 
 // ===========================================================================
@@ -1119,4 +1121,263 @@ fn d_contact_normal_is_unit_within_the_contact_radius() {
         n.0.is_finite() && n.1.is_finite() && n.2.is_finite(),
         "degenerate pair produced {n:?}"
     );
+}
+
+// ===========================================================================
+// am — contact-time resolution (fix 1)
+// ===========================================================================
+/// The entry root of the swept segment: a body crossing from `-3r` to `+3r`
+/// enters the contact sphere `2r` at one sixth of the step, and an overlap at
+/// the start is time zero.
+#[test]
+fn n_contact_time_finds_the_entry_root() {
+    let mut b = Bodies::with_capacity(2);
+    let a = b.push(0.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+    let c = b.push(0.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+    let r = b.contact_r(a);
+    let rr = 2.0 * r;
+    b._px[c] = -3.0 * r;
+    b.x[c] = 3.0 * r;
+    let t = contact_time(&b, a, c, rr);
+    assert!((t - 1.0 / 6.0).abs() < 1e-12, "entry root {t}");
+    b._px[c] = 0.5 * r;
+    b.x[c] = 0.6 * r;
+    assert_eq!(contact_time(&b, a, c, rr), 0.0, "already in contact");
+}
+
+/// A fast swept hit must resolve at the contact point, not at the end of the
+/// step: the flash and the event carry the contact epoch.
+#[test]
+fn n_fast_pair_flashes_at_the_contact_point() {
+    let mut b = Bodies::with_capacity(2);
+    let a = b.push(0.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+    let c = b.push(0.0, 0.0, 0.0, 0.0, 0.1, BodyKind::Planet);
+    let rr = b.contact_r(a) + b.contact_r(c);
+    let v_esc = (2.0 * G * 1.1 / rr).sqrt();
+    // c approaches a at 0.2 v_esc; contact falls at the middle of the drift.
+    let travel = 0.2 * v_esc * DT;
+    let r0 = rr + 0.5 * travel;
+    b._px[c] = r0;
+    b.x[c] = r0 - travel;
+    b.vx[c] = -0.2 * v_esc;
+    let t = contact_time(&b, a, c, rr);
+    assert!(
+        (t - 0.5).abs() < 1e-9,
+        "expected a mid-step contact, got {t}"
+    );
+    collision_pass_scratch(&mut b, DT, None, &mut ColdScan::default(), true);
+    assert_eq!(b.stats.merges, 1, "the pair must merge");
+    let flash = b.flashes.last().expect("merge flashes");
+    // The contact-time COM: c is at exactly rr, a at the origin.
+    let contact_com = 0.1 * rr / 1.1;
+    assert!(
+        (flash.x - contact_com).abs() < 1e-9 * rr.max(1.0),
+        "flash at {} but the contact COM is {contact_com}",
+        flash.x
+    );
+}
+
+/// A pair on a collision course is promoted by the step-size limiter before
+/// contact, which is what makes `step_block`'s hot-only collision sweep safe.
+#[test]
+fn n_collision_limiter_promotes_before_contact() {
+    let mut b = Bodies::with_capacity(2);
+    let a = b.push(0.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+    let c = b.push(0.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+    let rr = b.contact_r(a) + b.contact_r(c);
+    b.x[c] = rr;
+    b.vx[c] = 1.0;
+    b._px[c] = rr;
+    compute_accel(&mut b);
+    assert!(b.dtl[a] < DT, "dtl[a] = {}", b.dtl[a]);
+    assert!(b.dtl[c] < DT, "dtl[c] = {}", b.dtl[c]);
+}
+
+/// Restitution falls with the normal impact speed.
+#[test]
+fn b_restitution_falls_with_speed() {
+    let slow = restitution(-0.01, 1.0, 0.5);
+    let mid = restitution(-0.35, 1.0, 0.5);
+    let fast = restitution(-1.0, 1.0, 0.5);
+    assert!(slow > mid && mid > fast && fast > 0.0);
+}
+
+/// The spin cap sheds the excess as two equatorial fragments while conserving
+/// mass, momentum and angular momentum.
+#[test]
+fn i_spin_cap_sheds_excess_and_conserves() {
+    let mut b = Bodies::with_capacity(2);
+    let i = b.push(0.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+    b.bulk_density[i] = 5.5;
+    b.r[i] = b.radius_now(i);
+    let cap = breakup_spin(b.m[i], b.r[i], 5.5);
+    b.set_spin_vec(i, [4.0 * cap, 0.0, 0.0]);
+    let m0 = b.m[i];
+    let l0 = [4.0 * cap, 0.0, 0.0];
+    let mut spawns = Vec::new();
+    cap_spin(&mut b, i, &mut spawns);
+    assert_eq!(spawns.len(), 2, "the excess is shed as a pair");
+    assert!(
+        b.spin_mag(i) <= breakup_spin(b.m[i], b.r[i], 5.5) * (1.0 + 1e-12),
+        "spin {} still exceeds breakup",
+        b.spin_mag(i)
+    );
+    let mf: f64 = spawns.iter().map(|s| s.m).sum();
+    assert!((m0 - b.m[i] - mf).abs() < 1e-15, "mass not conserved");
+    let px: f64 = spawns.iter().map(|s| s.m * s.vx).sum();
+    assert!(px.abs() < 1e-15, "linear momentum not conserved");
+    let mut l_after = b.spin_vec(i);
+    for s in &spawns {
+        l_after[0] += s.m * (s.y * s.vz - s.z * s.vy);
+        l_after[1] += s.m * (s.z * s.vx - s.x * s.vz);
+        l_after[2] += s.m * (s.x * s.vy - s.y * s.vx);
+    }
+    for k in 0..3 {
+        assert!(
+            (l_after[k] - l0[k]).abs() < 1e-12 * (1.0 + l0[k].abs()),
+            "L[{k}] {} -> {}",
+            l0[k],
+            l_after[k]
+        );
+    }
+}
+
+/// Fragments inherit the parent's bulk density, not the generic mass–radius
+/// density that `Bodies::push` seeds.
+#[test]
+fn ad_fragment_density_inherits_the_parent() {
+    let mut b = pair(1.0, 0.107, 1.5, 0.5);
+    for k in 0..b.len() {
+        b.class[k] = BodyClass::Icy;
+        b.bulk_density[k] = 1.0;
+        b.r[k] = b.radius_now(k);
+    }
+    collision_pass(&mut b, DT, None);
+    let frags: Vec<usize> = (0..b.len())
+        .filter(|&k| b.origin[k] == BodyOrigin::ImpactDebris)
+        .collect();
+    assert!(!frags.is_empty(), "the fixture must fragment");
+    for k in frags {
+        assert!(
+            (b.bulk_density[k] - 1.0).abs() < 1e-9,
+            "fragment {k} density {}",
+            b.bulk_density[k]
+        );
+    }
+}
+
+/// The accretion→erosion transition must be continuous: adjacent samples across
+/// the old `MERGE_VEL_RATIO` boundary may not differ by more than a couple of
+/// percent of the pair's mass.
+#[test]
+fn s_merge_boundary_is_continuous() {
+    let mut prev = 0.0f64;
+    let mtot = 1.0 + 0.107;
+    for k in 0..25 {
+        let ratio = 0.86 + 0.005 * k as f64;
+        let mut b = pair(1.0, 0.107, ratio, 0.0);
+        collision_pass(&mut b, DT, None);
+        let ej = b.stats.ejected_mass;
+        if k > 0 {
+            assert!(
+                (ej - prev).abs() < 0.02 * mtot,
+                "ejected mass jumped {prev} -> {ej} at ratio {ratio}"
+            );
+        }
+        prev = ej;
+    }
+}
+
+/// Every collision in a broad matrix of masses, speeds and impact parameters
+/// must conserve mass, momentum and the full angular-momentum vector.
+#[test]
+fn ak_collision_matrix_conserves() {
+    for &(mb, ms) in &[(1.0, 0.0123), (1.0, 0.107), (1.0, 1.0), (10.0, 1.0)] {
+        for &ratio in &[0.3, 0.7, 1.1, 1.8] {
+            for &bb in &[0.0, 0.4, 0.7, 0.95] {
+                let mut b = pair(mb, ms, ratio, bb);
+                let m0: f64 = b.m.iter().take(b.len()).sum();
+                let (px0, py0) = momentum(&b);
+                let l0 = total_angular_momentum_vec(&b);
+                collision_pass(&mut b, DT, None);
+                let m1: f64 = b.m.iter().take(b.len()).sum();
+                let (px1, py1) = momentum(&b);
+                let l1 = total_angular_momentum_vec(&b);
+                assert!((m1 - m0).abs() <= 1e-10 * m0, "mass {m0}->{m1}");
+                assert!((px1 - px0).abs() <= 1e-9 * (1.0 + px0.abs()), "px");
+                assert!((py1 - py0).abs() <= 1e-9 * (1.0 + py0.abs()), "py");
+                for k in 0..3 {
+                    assert!(
+                        (l1[k] - l0[k]).abs() <= 1e-8 * (1.0 + l0[k].abs()),
+                        "L[{k}] {} -> {}",
+                        l0[k],
+                        l1[k]
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Deterministic fingerprint of the impact-outcome matrix. The value changes
+/// only when the model changes; the diff is the audit trail for a calibration.
+#[test]
+fn z_collision_matrix_fingerprint() {
+    let mut h: u64 = 1469598103934665603;
+    let mut mix = |v: f64| {
+        h = (h ^ v.to_bits()).wrapping_mul(1099511628211);
+    };
+    for &(mb, ms) in &[(1.0, 0.0123), (1.0, 0.107), (1.0, 1.0), (10.0, 1.0)] {
+        for &ratio in &[0.3, 0.7, 1.1, 1.8] {
+            for &bb in &[0.0, 0.4, 0.7, 0.95] {
+                let mut b = pair(mb, ms, ratio, bb);
+                collision_pass(&mut b, DT, None);
+                for v in [
+                    mb,
+                    ms,
+                    ratio,
+                    bb,
+                    b.len() as f64,
+                    b.stats.merges as f64,
+                    b.stats.impacts as f64,
+                    b.stats.hit_runs as f64,
+                    b.stats.bounces as f64,
+                    b.stats.ejected_mass,
+                    b.stats.disk_mass,
+                    b.m[0],
+                    b.spin_mag(0),
+                ] {
+                    mix(v);
+                }
+            }
+        }
+    }
+    println!("collision matrix hash = {h:016x}");
+    assert_eq!(
+        h, 0x6c8a_0d51_5fb7_6b7c,
+        "the impact-outcome matrix changed; re-run examples/collision_matrix, \
+         review the diff, and update this pin with the new model"
+    );
+}
+
+/// A Galilean boost must not change the relative outcome.
+#[test]
+fn z_collision_outcomes_are_galilean_invariant() {
+    let mut base = pair(1.0, 0.107, 1.1, 0.5);
+    collision_pass(&mut base, DT, None);
+    let mut boosted = pair(1.0, 0.107, 1.1, 0.5);
+    shift(&mut boosted, 30.0, -12.0, 2.5, -1.5);
+    collision_pass(&mut boosted, DT, None);
+    assert_eq!(base.len(), boosted.len());
+    assert_eq!(base.stats.merges, boosted.stats.merges);
+    assert_eq!(base.stats.impacts, boosted.stats.impacts);
+    assert_eq!(base.stats.hit_runs, boosted.stats.hit_runs);
+    for k in 0..=1 {
+        assert!(
+            (base.m[k] - boosted.m[k]).abs() < 1e-12,
+            "mass[{k}] {} vs {}",
+            base.m[k],
+            boosted.m[k]
+        );
+    }
 }

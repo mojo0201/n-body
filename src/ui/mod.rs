@@ -1154,8 +1154,8 @@ fn info_text(k: &str) -> Option<&'static str> {
         "spin ang. momentum" => "Angular momentum of the body's own rotation.",
         "distance from primary" => "Distance to the most massive star-like body.",
         "mass rank" => "Position in the list of all bodies sorted by mass (1 is the heaviest).",
-        "collision immunity" => {
-            "Time left of a short grace period after a collision, during which the body cannot collide again."
+        "fragment immunity" => {
+            "Time left of the birth-step grace period of a fresh fragment, which cannot re-impact the body it was born from."
         }
         "origin" => {
             "How the body came to exist: comet, belt body, debris from an impact, interstellar visitor or rogue planet."
