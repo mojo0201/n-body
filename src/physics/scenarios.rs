@@ -159,7 +159,7 @@ pub const SCENARIOS: &[Scenario] = &[
     Scenario {
         slug: "moon_impact",
         name: "Moon-forming impact",
-        description: "Earth–Theia giant impact. The camera opens framed on both bodies; you choose the speed, zoom and pause. The ~159-day approach ends in a single contact step that throws off the debris ring, drawn emerging from the impact point, and the resolved circumplanetary disk then grows the Moon by pebble accretion over its ~10-year gas lifetime. Raise the speed for the long disk phase.",
+        description: "Earth–Theia giant impact. The camera opens framed on both bodies; you choose the speed, zoom and pause. The ~159-day approach ends in a single contact step that throws off the debris ring, and the resolved circumplanetary disk then grows the Moon by pebble accretion over its ~10-year gas lifetime. Raise the speed for the long disk phase.",
         settings: ScenarioSettings {
             // Theia falls in over ~150 days. At 0.25x (about 6 days per wall
             // second) that is a 25-second approach. The app does not change the

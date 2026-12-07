@@ -557,12 +557,11 @@ also sets the speed, star-aging multiplier, gas-disk / disk-drag / mass-transfer
 switches and camera focus that make the process visible, and opens the scenario
 paused. The Moon-forming impact frames Earth and Theia together (the encounter
 happens 1 AU from the camera otherwise) and then leaves the speed, zoom and
-pause entirely to the user: the impact produces the circumplanetary disk
-directly, and the app draws its ~256 tracers emerging from the impact point
-over the first ~15 days of simulation time, so the ring is seen forming rather
-than appearing whole. The bound debris agglomerates through pebble accretion
-over the disk's ~10-year gas lifetime, then the gas-end completion tops the Moon
-up to 1.0 lunar mass, merges the rest into Earth and circularises the orbit.
+pause entirely to the user. The impact produces the circumplanetary disk
+directly: its ~256 tracers appear on their orbits at the contact step and then
+agglomerate through pebble accretion over the disk's ~10-year gas lifetime,
+after which the gas-end completion tops the Moon up to 1.0 lunar mass, merges
+the rest into Earth and circularises the orbit.
 The result is a single 1.0-lunar Moon at ~4 R⊕ with a 5 h day and a prograde
 disk, stable and slowly receding for the following decades (validated by the
 ignored end-to-end test). At 0.25× the disk phase takes several minutes; raise
@@ -644,7 +643,7 @@ body count while building it, so its cap holds for whatever the preset contains
 
 ```
 cargo run --release --bin nbody-rust       # the app
-cargo test --lib                           # 908 headless tests
+cargo test --lib                           # 907 headless tests
 cargo clippy --all-targets -- -D warnings  # what CI enforces
 scripts/ci.sh                              # the whole gate
 scripts/ci-slow.sh                         # the 17 slow tests, ~30 min

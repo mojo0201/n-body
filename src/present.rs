@@ -26,22 +26,12 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::physics::{Bodies, DT, DiskBirth};
+use crate::physics::{Bodies, DT};
 
 /// Interpolation is only useful when a physics step is slower than a frame.
 /// Above this many wall seconds per step, bypass it: the normal render path
 /// already sees a new state every frame.
 pub const MIN_INTERP_STEP_S: f64 = 1.0 / 120.0;
-
-/// Presentation-only formation window for a collision's debris disk, in base
-/// steps. The collision model creates the disk at the contact step (it is
-/// sub-grid, so the physics disk is already on its orbits); drawing those
-/// tracers emerging from the impact point over 144 steps ≈ 15 days makes the
-/// impact visibly *create* the ring. It is measured in steps so it follows the
-/// presentation time and scales with whatever playback speed the user chose:
-/// about 2.4 s at the Moon scenario's 0.25×, longer when slowed down. It never
-/// affects the physics.
-pub const DISK_FORM_STEPS: f64 = 0.3 / DT;
 /// How far the measured wall interval may drift from `DT / sim_speed` before
 /// it is distrusted. The pacer's real cadence includes lock waits, idle
 /// sleeps and catch-up bursts, so the drawn state otherwise reaches its
@@ -97,45 +87,11 @@ impl RenderPositions<'_> {
         from[k].r + (self.to[j].r - from[k].r) * a
     }
 
-    /// Position of body `i` at the presentation time, including the
-    /// presentation-only disk-formation offset.
+    /// Position of body `i` at the presentation time.
     ///
     /// A body that is missing from the snapshot pair (spawned since it was
     /// taken) falls back to its live position rather than disappearing.
-    ///
-    /// The debris an impact spawned is drawn emerging from the surviving host
-    /// over [`DISK_FORM_STEPS`]: the collision model resolves the disk at the
-    /// contact step, so without this the ring would pop into place whole. The
-    /// offset is presentation only — the physics tracers stay on their orbits
-    /// — and it ages with the same step/alpha clock as the interpolation, so
-    /// it obeys the same slow-playback rules (and is absent when the overlay
-    /// is bypassed at high speed).
     pub fn get(&self, i: usize) -> [f64; 3] {
-        let p = self.raw_position(i);
-        let Some(birth) = self.bodies.disk_birth.as_ref() else {
-            return p;
-        };
-        if !birth.ids.contains(&self.bodies.id[i]) {
-            return p;
-        }
-        let a = self.alpha.clamp(0.0, 1.0);
-        let age = self.bodies.stats.steps as f64 - birth.step as f64 - (1.0 - a);
-        if age <= 0.0 {
-            return self.host_position(birth).unwrap_or(p);
-        }
-        if age >= DISK_FORM_STEPS {
-            return p;
-        }
-        let u = age / DISK_FORM_STEPS;
-        let s = u * u * (3.0 - 2.0 * u);
-        let Some(anchor) = self.host_position(birth) else {
-            return p;
-        };
-        std::array::from_fn(|k| anchor[k] + (p[k] - anchor[k]) * s)
-    }
-
-    /// The interpolated position without the disk-formation offset.
-    fn raw_position(&self, i: usize) -> [f64; 3] {
         let live = [self.bodies.x[i], self.bodies.y[i], self.bodies.z[i]];
         let id = self.bodies.id[i];
         let Ok(j) = self.to.binary_search_by_key(&id, |p| p.id) else {
@@ -149,12 +105,6 @@ impl RenderPositions<'_> {
         };
         let a = self.alpha.clamp(0.0, 1.0);
         hermite(from[k].p, from[k].v, self.to[j].p, self.to[j].v, a)
-    }
-
-    /// Drawn position of the host body that anchors a disk formation.
-    fn host_position(&self, birth: &DiskBirth) -> Option<[f64; 3]> {
-        let i = self.bodies.index_of_id(birth.host)?;
-        Some(self.raw_position(i))
     }
 }
 
@@ -399,8 +349,7 @@ fn collect_poses(b: &Bodies) -> Vec<Pose> {
 mod tests {
     use super::*;
     use crate::physics::BodyKind;
-    use crate::physics::{DiskBirth, G, R_EARTH_GM};
-    use std::sync::Arc;
+    use crate::physics::{G, R_EARTH_GM};
     use std::time::Duration;
 
     /// 0.01x: one physics step is `DT / 0.005` ≈ 417 ms of wall clock.
@@ -450,64 +399,6 @@ mod tests {
         let p = view.get(0);
         assert!((p[0] - 0.96).abs() < 0.02, "got {}", p[0]);
         assert_eq!(p[1], 0.0);
-    }
-
-    /// An impact's debris is drawn emerging from the host over
-    /// `DISK_FORM_STEPS`, then at its true interpolated position; the host
-    /// itself never moves. This is the presentation that makes the collision
-    /// visibly create the ring.
-    #[test]
-    fn disk_birth_emerges_from_the_host() {
-        let mut b = Bodies::with_capacity(2);
-        b.push(0.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet); // host
-        let orbit = 4.0 * R_EARTH_GM;
-        b.push(orbit, 0.0, 0.0, 0.0, 1e-6, BodyKind::Planet); // disk tracer
-        let (host, tracer) = (b.id[0], b.id[1]);
-        b.disk_birth = Some(DiskBirth {
-            step: 0,
-            host,
-            ids: vec![tracer],
-        });
-        let to: Arc<Vec<Pose>> = Arc::new(
-            (0..b.len())
-                .map(|i| Pose {
-                    id: b.id[i],
-                    p: [b.x[i], b.y[i], b.z[i]],
-                    v: [0.0; 3],
-                    r: b.r[i],
-                })
-                .collect(),
-        );
-        fn view<'a>(b: &'a Bodies, to: &Arc<Vec<Pose>>, alpha: f64) -> RenderPositions<'a> {
-            RenderPositions {
-                bodies: b,
-                from: None,
-                to: to.clone(),
-                alpha,
-            }
-        }
-
-        // The impact step: the debris is still at the host.
-        b.stats.steps = 1;
-        let start = view(&b, &to, 0.0);
-        assert_eq!(start.get(1), [0.0; 3]);
-        assert_eq!(start.get(0), [0.0; 3]);
-
-        // Half-way through the window (age = 72 steps at alpha = 1).
-        b.stats.steps = (DISK_FORM_STEPS * 0.5) as u64;
-        let mid = view(&b, &to, 1.0);
-        let p = mid.get(1);
-        assert!(
-            (p[0] - 0.5 * orbit).abs() < 0.05 * orbit,
-            "half-way the tracer should sit near half the orbit, got {}",
-            p[0]
-        );
-
-        // After the window it is at its real orbit; the host is unchanged.
-        b.stats.steps = DISK_FORM_STEPS as u64 + 1;
-        let done = view(&b, &to, 1.0);
-        assert!((done.get(1)[0] - orbit).abs() < 1e-12);
-        assert_eq!(done.get(0), [0.0; 3], "the host never moves");
     }
 
     /// A disk tracer at 4 R⊕ turns ~80° per step. Blending the two snapshots
