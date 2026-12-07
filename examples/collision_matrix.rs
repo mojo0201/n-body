@@ -32,6 +32,12 @@ fn pair(m_big: f64, m_small: f64, ratio: f64, bb: f64) -> Bodies {
     b.vx[small] = ratio * v_esc;
     b._px[small] = b.x[small];
     b._py[small] = b.y[small];
+    // The two bodies start inside each other's contact sphere, so their mutual
+    // gravity over a full base step would kick them to an enormous relative
+    // speed before the collision pass sees them. Give them a fine rung so the
+    // first sub-step resolves the contact with the physical approach velocity.
+    b.dtl[big] = DT / 256.0;
+    b.dtl[small] = DT / 256.0;
     b
 }
 
