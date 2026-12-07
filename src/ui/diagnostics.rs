@@ -336,6 +336,17 @@ pub(super) fn diag_summary(ui: &mut egui::Ui, diag: &DiagHistory, view: &ViewInf
             kv(ui, "steps / s", format!("{:.0}", view.steps_per_sec));
             kv(ui, "fine steps", format!("{}", b.stats.last_nsub));
             kv(ui, "events logged", format!("{}", b.events.len()));
+            kv(
+                ui,
+                "impacts",
+                format!("{} ({} hit-and-run)", b.stats.impacts, b.stats.hit_runs),
+            );
+            kv(
+                ui,
+                "ejected mass",
+                format!("{:.4} M⊕", b.stats.ejected_mass),
+            );
+            kv(ui, "disk mass", format!("{:.4} M⊕", b.stats.disk_mass));
         });
     if b.len() > ph::ENERGY_MAX_N {
         ui.label(

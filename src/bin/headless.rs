@@ -216,7 +216,7 @@ fn main() -> ExitCode {
                 // Interim line: `"final":false`, so a script that
                 // filters on final only keeps the summary.
                 println!(
-                    "{{\"final\":false,\"n\":{},\"n0\":{},\"seed\":\"{}\",\"speed\":{:.3},\"secs\":{:.3},\"steps\":{},\"steps_per_sec\":{:.2},\"realtime_ratio\":{:.4},\"avg_advance_us\":{:.2},\"max_rung\":{},\"last_nsub\":{},\"merges\":{},\"impacts\":{},\"tidal\":{},\"escaped\":{}}}",
+                    "{{\"final\":false,\"n\":{},\"n0\":{},\"seed\":\"{}\",\"speed\":{:.3},\"secs\":{:.3},\"steps\":{},\"steps_per_sec\":{:.2},\"realtime_ratio\":{:.4},\"avg_advance_us\":{:.2},\"max_rung\":{},\"last_nsub\":{},\"merges\":{},\"impacts\":{},\"tidal\":{},\"escaped\":{},\"hit_runs\":{},\"ejected_mass\":{:.6},\"disk_mass\":{:.6}}}",
                     b.len(),
                     n0,
                     physics::seed_to_base62(args.seed),
@@ -232,6 +232,9 @@ fn main() -> ExitCode {
                     b.stats.impacts,
                     b.stats.tidal,
                     b.stats.escaped,
+                    b.stats.hit_runs,
+                    b.stats.ejected_mass,
+                    b.stats.disk_mass,
                 );
             } else {
                 println!(
@@ -255,7 +258,7 @@ fn main() -> ExitCode {
     let avg_us = (advance_ns as f64 / steps.max(1) as f64) / 1000.0;
     if args.json {
         println!(
-            "{{\"final\":true,\"n\":{},\"n0\":{},\"seed\":\"{}\",\"speed\":{:.3},\"secs\":{:.3},\"steps\":{},\"steps_per_sec\":{:.2},\"realtime_ratio\":{:.4},\"avg_advance_us\":{:.2}}}",
+            "{{\"final\":true,\"n\":{},\"n0\":{},\"seed\":\"{}\",\"speed\":{:.3},\"secs\":{:.3},\"steps\":{},\"steps_per_sec\":{:.2},\"realtime_ratio\":{:.4},\"avg_advance_us\":{:.2},\"merges\":{},\"impacts\":{},\"hit_runs\":{},\"tidal\":{},\"escaped\":{},\"ejected_mass\":{:.6},\"disk_mass\":{:.6}}}",
             b.len(),
             n0,
             physics::seed_to_base62(args.seed),
@@ -264,7 +267,14 @@ fn main() -> ExitCode {
             steps,
             sps,
             ratio,
-            avg_us
+            avg_us,
+            b.stats.merges,
+            b.stats.impacts,
+            b.stats.hit_runs,
+            b.stats.tidal,
+            b.stats.escaped,
+            b.stats.ejected_mass,
+            b.stats.disk_mass
         );
     } else {
         println!(
