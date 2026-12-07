@@ -221,6 +221,34 @@ impl SimState {
         self.orbit_buf_valid = false;
     }
 
+    /// Frame two named bodies together, centred on the first (the scenario's
+    /// focus body) and zoomed so both stay in view with a margin.
+    ///
+    /// The Moon-forming scenario opens with Earth and Theia ~0.26 AU apart;
+    /// `frame_around`'s close-up would show Earth alone for the entire
+    /// approach. This is the only automatic camera action the scenario takes:
+    /// the zoom and the speed stay under the user's control afterwards. Falls
+    /// back to the single-body close-up if either name is missing.
+    pub(super) fn frame_pair(&mut self, b: &Bodies, pair: (&'static str, &'static str)) {
+        let find = |name: &str| b.name.iter().position(|n| n.as_deref() == Some(name));
+        let (Some(i), Some(j)) = (find(pair.0), find(pair.1)) else {
+            self.frame_around(b, Some(pair.0), 20.0);
+            return;
+        };
+        let (dx, dy, dz) = (b.x[j] - b.x[i], b.y[j] - b.y[i], b.z[j] - b.z[i]);
+        let sep = (dx * dx + dy * dy + dz * dz).sqrt();
+        let vp = self.last_vp;
+        let half = 0.5 * vp[0].min(vp[1]) as f64;
+        // 1.25× the separation keeps the second body at 80 % of the half-view;
+        // the 20 R⊕ floor keeps a contact frame from collapsing onto the
+        // primary.
+        let radius = (1.25 * sep).max(20.0 * physics::R_EARTH_GM);
+        self.cam = [b.x[i], b.y[i]];
+        self.cam_z = b.z[i];
+        self.zoom = ((half / radius) as f32).clamp(ZOOM_MIN, ZOOM_MAX);
+        self.orbit_buf_valid = false;
+    }
+
     pub(super) fn pick(&self, b: &Bodies, p: [f32; 2], vp: [f32; 2]) -> Option<u64> {
         let view = self.view();
         // Nearest to the cursor wins; on a near tie the body closer to the

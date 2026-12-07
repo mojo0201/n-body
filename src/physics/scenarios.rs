@@ -26,18 +26,19 @@ pub struct ScenarioSettings {
     /// planet is a sub-pixel dot, so an encounter the user is meant to watch
     /// needs its own framing.
     pub focus_re: Option<f64>,
-    /// Pause when the scenario's staged aftermath is ready. The Moon-forming
-    /// scenario uses it twice: on the impact's debris field, and again when
-    /// the condensed disk exists, so neither moment is missed at any speed.
-    pub pause_after_impact: bool,
+    /// A second body to keep in frame with `focus`. The Moon-forming scenario
+    /// starts with Earth and Theia ~0.26 AU apart; a `focus_re` close-up would
+    /// show Earth alone for the whole approach. The pair fit is the only
+    /// automatic camera action: the user zooms and changes speed afterwards.
+    pub focus_pair: Option<(&'static str, &'static str)>,
     /// Gas drag on circumplanetary debris (`physics::set_disk_drag`). A disk of
     /// rubble only accretes instead of grinding itself up when the eccentricity
     /// the impact leaves behind is damped, which is what the gas does.
     pub disk_drag: bool,
     /// Keep the stars at their scenario age for the whole run. The Moon-forming
-    /// scenario needs it: its ~159-day approach plus ~125-day accretion would
-    /// otherwise age the Sun by ~6 Gyr at the app's default 1 Gyr per time
-    /// unit, so the Moon would form around a 7-8 Gyr old star.
+    /// scenario needs it: its ~159-day approach and multi-year disk phase would
+    /// otherwise age the Sun at the app's default 1 Gyr per time unit, so the
+    /// Moon would form around an evolved star.
     pub freeze_aging: bool,
 }
 
@@ -58,7 +59,7 @@ impl ScenarioSettings {
         physical_mode: true,
         focus: None,
         focus_re: None,
-        pause_after_impact: false,
+        focus_pair: None,
         disk_drag: false,
         freeze_aging: false,
     };
@@ -123,7 +124,7 @@ impl Scenario {
             physical_mode: s.physical_mode,
             focus: s.focus,
             focus_re: s.focus_re,
-            pause_after_impact: s.pause_after_impact,
+            focus_pair: s.focus_pair,
             disk_drag: s.disk_drag,
             freeze_aging: s.freeze_aging,
         }
@@ -144,8 +145,9 @@ pub struct ScenarioRun {
     pub focus: Option<&'static str>,
     /// Close-up framing radius about `focus`, in Earth radii.
     pub focus_re: Option<f64>,
-    /// Pause once the scenario's staged aftermath exists.
-    pub pause_after_impact: bool,
+    /// Two-body framing: keep this pair on screen together (see
+    /// [`ScenarioSettings::focus_pair`]).
+    pub focus_pair: Option<(&'static str, &'static str)>,
     /// Process-wide switch the app must apply with `set_disk_drag`.
     pub disk_drag: bool,
     /// The scenario keeps its stars frozen at their scenario age.
@@ -157,20 +159,17 @@ pub const SCENARIOS: &[Scenario] = &[
     Scenario {
         slug: "moon_impact",
         name: "Moon-forming impact",
-        description: "Earth–Theia giant impact. The impact itself is a single step at any speed, so the scenario pauses on the debris it throws off; press play and the resolved circumplanetary disk grows the Moon by pebble accretion over its ~10-year gas lifetime, then the gas-end completion tops it up to a lunar Moon. The disk is already there when the pause lifts; drop the speed to watch it.",
+        description: "Earth–Theia giant impact. The camera opens framed on both bodies; you choose the speed, zoom and pause. The ~159-day approach ends in a single contact step that throws off the debris ring, drawn emerging from the impact point, and the resolved circumplanetary disk then grows the Moon by pebble accretion over its ~10-year gas lifetime. Raise the speed for the long disk phase.",
         settings: ScenarioSettings {
             // Theia falls in over ~150 days. At 0.25x (about 6 days per wall
-            // second) that is a 25-second approach rather than a two-minute
-            // stare at an empty close-up; the impact itself is one physics
-            // step at any speed, which is why the scenario pauses on the debris
-            // field. Press play: the resolved disk is already in place; drop to
-            // 0.01x for the disk phase.
+            // second) that is a 25-second approach. The app does not change the
+            // speed or zoom at the impact; the user controls playback.
             speed: 0.25,
             focus: Some("Earth"),
-            // Without this the encounter happens 1 AU from the camera, where
-            // Earth is a 0.02-pixel dot.
-            focus_re: Some(20.0),
-            pause_after_impact: true,
+            // Frame Earth and Theia together: a 20 R⊕ close-up would show
+            // Earth alone until the last step, and the whole point is to see
+            // the encounter.
+            focus_pair: Some(("Earth", "Theia")),
             // The resolved disk is made of rubble: without the gas drag it
             // heats through elastic bounces and rains onto Earth instead of
             // accreting (see `disk_drag` and `MOON_EMBRYO_FRAC`).
@@ -418,9 +417,11 @@ impl Scenario {
     /// dense circumplanetary disk and grow the Moon.
     ///
     /// This is the immediate form: it plans the disk and runs every release
-    /// slice at once. The app uses [`Scenario::start_after_impact`] so the
-    /// disk condenses over the physical [`MoonDiskTiming::PHYSICAL`] steps
-    /// instead of appearing whole; the same disk mass and population result.
+    /// slice at once. The staged path (kept for tests and the sub-grid
+    /// completion) uses [`Scenario::start_after_impact`] so the disk condenses
+    /// over the physical [`MoonDiskTiming::PHYSICAL`] steps instead of
+    /// appearing whole; the same disk mass and population result. The app
+    /// itself uses the live disk the collision model produces.
     ///
     /// Returns false when the scenario has no Earth, no impact debris to
     /// resolve, or the disk has already been staged (a second call would
@@ -451,8 +452,8 @@ impl Scenario {
     }
 
     /// Plan the disk's release and store it in `Bodies::moon_seed`. This call
-    /// does not edit the bodies; it only records the plan, so the app can
-    /// pause on the real impact debris field before the condensation begins.
+    /// does not edit the bodies; it only records the plan, so a caller can
+    /// inspect the real impact debris field before the condensation begins.
     ///
     /// The claimed mass is removed from the debris on the first slice (an
     /// `ImpactDebris` body that loses only part of its mass contributes the
@@ -465,8 +466,8 @@ impl Scenario {
         self.start_after_impact_with_timing(b, seed, MoonDiskTiming::PHYSICAL)
     }
 
-    /// Plan the disk with an explicit step budget. The app uses the default
-    /// (physical) timing; tests use [`MoonDiskTiming::COMPRESSED`].
+    /// Plan the disk with an explicit step budget. The staged path uses the
+    /// default (physical) timing; tests use [`MoonDiskTiming::COMPRESSED`].
     pub fn start_after_impact_with_timing(
         &self,
         b: &mut Bodies,

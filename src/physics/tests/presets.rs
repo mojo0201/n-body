@@ -3320,8 +3320,8 @@ fn scenario_apply_sets_the_expected_physics_state() {
             sc.slug
         );
         assert_eq!(
-            run.pause_after_impact, sc.settings.pause_after_impact,
-            "{} pause after staging",
+            run.focus_pair, sc.settings.focus_pair,
+            "{} pair focus",
             sc.slug
         );
         assert_eq!(

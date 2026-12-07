@@ -139,8 +139,6 @@ impl SimState {
         lock_ok(&shared.history).clear();
         self.replay = None;
         self.replay_cache = None;
-        self.moon_seed_done = false;
-        self.moon_seed_started = false;
         self.seed = seed;
         match self.preset {
             Preset::Random => {
@@ -207,11 +205,13 @@ impl SimState {
             self.queued_spawn = None;
             self.last_loaded_preset = None;
             self.focus_scenario(b, run.focus);
-            if let Some(re) = run.focus_re {
+            // Keep both bodies of the encounter in frame; the user controls
+            // the camera afterwards.
+            if let Some(pair) = run.focus_pair {
+                self.frame_pair(b, pair);
+            } else if let Some(re) = run.focus_re {
                 self.frame_around(b, run.focus, re);
             }
-            self.moon_seed_done = false;
-            self.moon_seed_started = false;
             self.orbit_buf_valid = false;
             shared.world_replaced();
             self.trail.clear();
@@ -231,8 +231,6 @@ impl SimState {
             physics::set_evolution_rate(b, self.evolution_rate);
             b.sn_kicks = self.sn_kicks;
             b.mass_transfer = self.mass_transfer;
-            self.moon_seed_done = false;
-            self.moon_seed_started = false;
             self.body_count = b.len();
             self.orbit_buf_valid = false;
             self.selected = None;
@@ -355,8 +353,6 @@ impl SimState {
         self.systems = a.systems.clamp(1, physics::MAX_SOLAR_SYSTEMS);
         self.last_loaded_preset = a.library_preset.clone();
         self.last_loaded_scenario = a.scenario.clone();
-        self.moon_seed_done = b.origin.contains(&physics::BodyOrigin::MoonEmbryo);
-        self.moon_seed_started = false;
         self.show_orbits = a.show_orbits;
         self.show_debris_orbits = a.show_debris_orbits;
         self.aging_mult = a.aging_mult.max(1.0);

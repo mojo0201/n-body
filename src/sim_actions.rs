@@ -59,8 +59,6 @@ impl SimState {
             self.preset = Preset::Random;
             self.last_loaded_preset = Some(slug.clone());
             self.last_loaded_scenario = None;
-            self.moon_seed_done = false;
-            self.moon_seed_started = false;
             ui_state.loaded_preset_slug = Some(slug.clone());
             ui_state.selected_preset_slug = Some(slug);
             ui_state.pending_count = b.len();
@@ -95,8 +93,6 @@ impl SimState {
             self.queued_spawn = None;
             self.last_loaded_preset = None;
             self.last_loaded_scenario = Some(slug.clone());
-            self.moon_seed_done = false;
-            self.moon_seed_started = false;
             ui_state.loaded_preset_slug = None;
             ui_state.selected_preset_slug = None;
             ui_state.pending_count = b.len();
@@ -105,9 +101,13 @@ impl SimState {
             self.replay_cache = None;
             self.fit(b, vp);
             self.focus_scenario(b, run.focus);
-            // A scenario that stages an encounter has to frame it: `fit` would
-            // put Earth 0.02 px from the camera at 1 AU.
-            if let Some(re) = run.focus_re {
+            // A scenario about an encounter has to frame it: `fit` would put
+            // Earth 0.02 px from the camera at 1 AU, and a close-up would hide
+            // the second body. Prefer the pair fit; the user controls the
+            // camera from here on.
+            if let Some(pair) = run.focus_pair {
+                self.frame_pair(b, pair);
+            } else if let Some(re) = run.focus_re {
                 self.frame_around(b, run.focus, re);
             }
             self.orbit_buf_valid = false;
@@ -420,8 +420,6 @@ impl SimState {
         // A Generate action leaves any loaded scenario: otherwise pressing R
         // later would reload the scenario the user thought they had left.
         self.last_loaded_scenario = None;
-        self.moon_seed_done = false;
-        self.moon_seed_started = false;
         let systems = self.systems.clamp(1, physics::MAX_SOLAR_SYSTEMS);
         let options = self.random_options.for_system_count(systems);
         if self.spawn_job.is_some() {

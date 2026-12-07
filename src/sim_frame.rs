@@ -27,30 +27,6 @@ impl SimState {
         let replaying = self.enter_replay(shared, &mut b, frame_dt);
         self.t_wait_accum += t_wait0.elapsed().as_secs_f64() * 1e6;
 
-        // The Moon-forming scenario's impact leaves a circumplanetary disk,
-        // produced by the collision model itself. Hold the impact frame, then
-        // let the disk accrete naturally: pebble accretion, the disk torque and
-        // the gas drag grow the Moon over the disk's gas lifetime.
-        if replaying.is_none()
-            && self.last_loaded_scenario.as_deref() == Some("moon_impact")
-            && b.stats.impacts > 0
-            && !self.moon_seed_done
-        {
-            self.moon_seed_done = true;
-            if physics::find_scenario("moon_impact")
-                .is_some_and(|sc| sc.settings.pause_after_impact)
-            {
-                self.paused = true;
-            }
-            self.speed = 100.0;
-            self.frame_impact_site(&b, vp);
-            self.orbit_buf_valid = false;
-            self.trail.clear();
-            self.presentation.reset();
-            self.body_count = b.len();
-            ui_state.pending_count = b.len();
-        }
-
         let new_title = self.update_fps_title(&b, shared.failed.load(Ordering::Acquire));
 
         let selected_idx = self.selected.and_then(|id| b.index_of_id(id));
@@ -237,34 +213,6 @@ impl SimState {
         } else {
             self.follow_smooth = None;
         }
-    }
-
-    /// Frame Earth and the freshly resolved disk after the Moon-forming
-    /// impact. The scenario's own close-up is 20 R⊕ and the disk reaches 11 R⊕,
-    /// so re-centre on it and fit 1.4× its outer edge.
-    fn frame_impact_site(&mut self, b: &Bodies, vp: [f32; 2]) {
-        let Some(earth) = b.name.iter().position(|n| n.as_deref() == Some("Earth")) else {
-            return;
-        };
-        let mut radius = b.r[earth];
-        for i in 0..b.len() {
-            if matches!(
-                b.origin[i],
-                BodyOrigin::ImpactDebris | BodyOrigin::MoonEmbryo
-            ) {
-                let dx = b.x[i] - b.x[earth];
-                let dy = b.y[i] - b.y[earth];
-                let dz = b.z[i] - b.z[earth];
-                let d = (dx * dx + dy * dy + dz * dz).sqrt();
-                if d < 20.0 * physics::R_EARTH_GM {
-                    radius = radius.max(d);
-                }
-            }
-        }
-        let half = 0.5 * vp[0].min(vp[1]) as f64;
-        self.zoom = ((half / (1.4 * radius).max(1e-6)) as f32).clamp(ZOOM_MIN, ZOOM_MAX);
-        self.cam = [b.x[earth], b.y[earth]];
-        self.cam_z = b.z[earth];
     }
 
     /// Everything the UI needs to know about the current state of the view.
