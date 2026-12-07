@@ -653,11 +653,6 @@ pub(super) fn collision_pass_scratch(
     if pairs.is_empty() {
         return;
     }
-    // Open the energy ledger *before* any pair is moved back to its contact
-    // point, so the reconstruction's potential-energy change is booked as an
-    // offset rather than reported as integrator drift. `merge_impl` and
-    // friends call `mark_energy` too; it is idempotent.
-    mark_energy(b);
     #[cfg(debug_assertions)]
     let before = b.kind[..b.len()]
         .iter()
@@ -669,6 +664,7 @@ pub(super) fn collision_pass_scratch(
         .collect();
     hits.sort_by(|a, c| a.0.total_cmp(&c.0).then(a.1.cmp(&c.1)).then(a.2.cmp(&c.2)));
     let mut touched = vec![false; b.len()];
+    let mut marked = false;
     for (mut t, i, j) in hits {
         if b.dead[i] || b.dead[j] {
             continue;
@@ -679,8 +675,39 @@ pub(super) fn collision_pass_scratch(
         if !pair_hit(b, i, j, true) {
             continue;
         }
+        // A pair that overlaps *at the sample* and is separating was already
+        // resolved on an earlier pass (a bounce or a hit-and-run leaves the
+        // pair at the contact point). Skipping it here — before opening the
+        // energy ledger or moving the pair — keeps a resolved disk of bounces
+        // from paying an O(n²) energy sum every sub-tick. A swept hit
+        // (`t > 0`) is not skipped: at the sample it is past the contact point,
+        // but at `t` it is still approaching.
+        if t <= 0.0 && pair_hit(b, i, j, false) {
+            let (rvx, rvy, rvz) = (b.vx[j] - b.vx[i], b.vy[j] - b.vy[i], b.vz[j] - b.vz[i]);
+            let rr = b.contact_r(i) + b.contact_r(j);
+            let (nx, ny, nz) = contact_normal(
+                b.x[j] - b.x[i],
+                b.y[j] - b.y[i],
+                b.z[j] - b.z[i],
+                rvx,
+                rvy,
+                rvz,
+                rr,
+            );
+            if rvx * nx + rvy * ny + rvz * nz > 0.0 {
+                continue;
+            }
+        }
         touched[i] = true;
         touched[j] = true;
+        if !marked {
+            // Open the ledger before the first pair is moved to its contact
+            // point, so the reconstruction is booked as an offset rather than
+            // reported as integrator drift. `merge_impl` and friends call
+            // `mark_energy` too; it is idempotent.
+            mark_energy(b);
+            marked = true;
+        }
         if t >= 1.0 {
             collide(b, i, j, &mut spawns);
             continue;
