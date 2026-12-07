@@ -47,6 +47,20 @@ fn b_hit_and_run_at_high_b() {
     assert_ne!(h.len(), 2, "head-on impact must not be a hit-and-run");
 }
 
+/// The scenario's founder is renamed only by the Moon-forming collision: a
+/// minor impactor (below `PROTO_EARTH_IMPACT_MIN`) must leave the name alone.
+#[test]
+fn b_minor_impact_does_not_rename_the_proto_earth() {
+    let mut b = pair(0.95, 0.001, 0.5, 0.2);
+    b.name[0] = Some("Proto-Earth".to_string());
+    collision_pass(&mut b, DT, None);
+    assert!(
+        b.name.iter().any(|n| n.as_deref() == Some("Proto-Earth")),
+        "a minor impact renamed the founder"
+    );
+    assert!(!b.name.iter().any(|n| n.as_deref() == Some("Earth")));
+}
+
 // ===========================================================================
 // c — moon-forming impacts
 // ===========================================================================

@@ -27,9 +27,11 @@ pub struct ScenarioSettings {
     /// needs its own framing.
     pub focus_re: Option<f64>,
     /// A second body to keep in frame with `focus`. The Moon-forming scenario
-    /// starts with Earth and Theia ~0.26 AU apart; a `focus_re` close-up would
-    /// show Earth alone for the whole approach. The pair fit is the only
-    /// automatic camera action: the user zooms and changes speed afterwards.
+    /// starts with the Proto-Earth and Theia ~0.26 AU apart; a `focus_re`
+    /// close-up would show the founder alone for the whole approach. The pair
+    /// fit is the only automatic camera action: the user zooms and changes
+    /// speed afterwards. The founder is renamed Earth at the impact, but the
+    /// app's selection and framing are by body id, so the camera follows it.
     pub focus_pair: Option<(&'static str, &'static str)>,
     /// Gas drag on circumplanetary debris (`physics::set_disk_drag`). A disk of
     /// rubble only accretes instead of grinding itself up when the eccentricity
@@ -159,17 +161,18 @@ pub const SCENARIOS: &[Scenario] = &[
     Scenario {
         slug: "moon_impact",
         name: "Moon-forming impact",
-        description: "Earth–Theia giant impact. The camera opens framed on both bodies; you choose the speed, zoom and pause. The ~159-day approach ends in a single contact step that throws off the debris ring, and the resolved circumplanetary disk then grows the Moon by pebble accretion over its ~10-year gas lifetime. Raise the speed for the long disk phase.",
+        description: "Proto-Earth–Theia giant impact. The camera opens framed on both bodies; you choose the speed, zoom and pause. The ~159-day approach ends in a single contact step that throws off the debris ring, the surviving protoplanet is renamed Earth, and the resolved circumplanetary disk then grows the Moon by pebble accretion over its ~10-year gas lifetime. Raise the speed for the long disk phase.",
         settings: ScenarioSettings {
             // Theia falls in over ~150 days. At 0.25x (about 6 days per wall
             // second) that is a 25-second approach. The app does not change the
             // speed or zoom at the impact; the user controls playback.
             speed: 0.25,
-            focus: Some("Earth"),
-            // Frame Earth and Theia together: a 20 R⊕ close-up would show
-            // Earth alone until the last step, and the whole point is to see
-            // the encounter.
-            focus_pair: Some(("Earth", "Theia")),
+            focus: Some("Proto-Earth"),
+            // Frame the founder and Theia together: a 20 R⊕ close-up would show
+            // the founder alone until the last step, and the whole point is to
+            // see the encounter. The founder is renamed Earth at the impact;
+            // the app's selection is by body id, so the camera stays on it.
+            focus_pair: Some(("Proto-Earth", "Theia")),
             // The resolved disk is made of rubble: without the gas drag it
             // heats through elastic bounces and rains onto Earth instead of
             // accreting (see `disk_drag` and `MOON_EMBRYO_FRAC`).
@@ -483,10 +486,13 @@ impl Scenario {
         if b.origin.contains(&BodyOrigin::MoonEmbryo) {
             return false;
         }
+        // The founder is named `Proto-Earth` until the giant impact renames it
+        // `Earth` (see `collisions::promote_founder_name`). Accept either
+        // spelling so the staged API works before and after the impact.
         let Some(earth) = b
             .name
             .iter()
-            .position(|n| n.as_deref() == Some("Earth"))
+            .position(|n| matches!(n.as_deref(), Some("Earth" | "Proto-Earth")))
             .filter(|&i| !b.dead[i])
         else {
             return false;
@@ -1209,9 +1215,10 @@ fn build_moon_impact(b: &mut Bodies) -> Vec<String> {
     // The Moon formed ~4.5 Gya; the scenario freezes stellar aging so the Sun
     // stays at the present-day 4.5 Gyr through the impact and accretion.
     b.age_gyr[sun] = 4.5;
-    // Proto-Earth on a near-circular 1 AU orbit. The phase is tuned so Earth
-    // meets Theia at the outbound crossing with the canonical 45° geometry
-    // (b ≈ 0.707).
+    // Proto-Earth on a near-circular 1 AU orbit. The phase is tuned so the
+    // founder meets Theia at the outbound crossing with the canonical 45°
+    // geometry (b ≈ 0.707). It keeps the `Proto-Earth` name until the impact
+    // resolves, which is when the collision model renames the survivor.
     let earth = super::presets::push_orbit(
         b,
         sun,
@@ -1220,7 +1227,7 @@ fn build_moon_impact(b: &mut Bodies) -> Vec<String> {
         MOON_IMPACT_PROTO_EARTH,
         MOON_IMPACT_EARTH_PHASE,
     );
-    b.name[earth] = Some("Earth".to_string());
+    b.name[earth] = Some("Proto-Earth".to_string());
     // Theia: a Mars-mass impactor on a crossing orbit. Starting at aphelion
     // gives ~150 days of approach; the tuned crossing is the canonical
     // moderate-velocity ~1.0-1.1 v_esc encounter (Canup 2004).

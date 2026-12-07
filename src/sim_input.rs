@@ -224,9 +224,9 @@ impl SimState {
     /// Frame two named bodies together, centred on the first (the scenario's
     /// focus body) and zoomed so both stay in view with a margin.
     ///
-    /// The Moon-forming scenario opens with Earth and Theia ~0.26 AU apart;
-    /// `frame_around`'s close-up would show Earth alone for the entire
-    /// approach. This is the only automatic camera action the scenario takes:
+    /// The Moon-forming scenario opens with the Proto-Earth and Theia ~0.26 AU
+    /// apart; `frame_around`'s close-up would show the founder alone for the
+    /// entire approach. This is the only automatic camera action the scenario takes:
     /// the zoom and the speed stay under the user's control afterwards. Falls
     /// back to the single-body close-up if either name is missing.
     pub(super) fn frame_pair(&mut self, b: &Bodies, pair: (&'static str, &'static str)) {

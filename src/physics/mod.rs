@@ -841,6 +841,13 @@ pub const DEBRIS_MIN_MASS_REL: f64 = 0.05;
 /// Hard numerical floor for a resolved fragment, in Earth masses.
 pub const DEBRIS_MIN_MASS_FLOOR: f64 = 1e-12;
 
+/// Smallest impactor mass (M⊕) that counts as the Moon-forming collision for
+/// the `Proto-Earth` → `Earth` rename. The scenario's Theia is 0.1 M⊕; a stray
+/// asteroid or a rubble clump must not turn a proto-Earth named founder into
+/// Earth before the giant impact arrives. The rename itself lives in
+/// `collisions::promote_founder_name`.
+pub const PROTO_EARTH_IMPACT_MIN: f64 = 0.01;
+
 /// Power-law slope of the fragment mass distribution: dN/dm ∝ m^-slope.
 pub const FRAG_SLOPE: f64 = 2.85;
 

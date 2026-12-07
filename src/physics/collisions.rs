@@ -1205,6 +1205,7 @@ pub(super) fn hit_and_run(
     );
     align_pole(b, big);
     cap_spin(b, big, spawns);
+    promote_founder_name(b, big, ms);
     let (cx, cy) = (
         b.x[big] + nx * b.contact_r(big),
         b.y[big] + ny * b.contact_r(big),
@@ -1624,6 +1625,29 @@ pub(super) fn is_impact_body(kind: BodyKind) -> bool {
     matches!(kind, BodyKind::Planet | BodyKind::DwarfPlanet)
 }
 
+/// The Moon-forming scenario's founder is named `Proto-Earth` while it
+/// approaches; the giant impact is what makes it `Earth`.
+///
+/// The rename lives in `collide` because that is the only place that knows the
+/// impact resolved and which body survived every branch (accretion disk, slow
+/// merge, hit-and-run). The rule is inert for every other system: no spawner or
+/// preset names a body `Proto-Earth`, and an impactor below
+/// [`PROTO_EARTH_IMPACT_MIN`] is ignored so a stray asteroid cannot rename the
+/// founder before Theia arrives.
+fn promote_founder_name(b: &mut Bodies, survivor: usize, impactor_mass: f64) {
+    if b.dead[survivor] || b.name[survivor].as_deref() != Some("Proto-Earth") {
+        return;
+    }
+    if !(impactor_mass >= PROTO_EARTH_IMPACT_MIN) {
+        return;
+    }
+    // Do not create a duplicate name (a reloaded save, or a user rename).
+    if b.name.iter().any(|n| n.as_deref() == Some("Earth")) {
+        return;
+    }
+    b.name[survivor] = Some("Earth".to_string());
+}
+
 pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn>) {
     if !is_impact_body(b.kind[i]) || !is_impact_body(b.kind[j]) {
         merge(b, i, j);
@@ -1643,6 +1667,9 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
     let ratio = vrel / (2.0 * G * mtot / rr).sqrt();
     let bb = (impact_offset(b, i, j) / rr).clamp(0.0, 1.0);
     let (big, small) = if b.m[i] >= b.m[j] { (i, j) } else { (j, i) };
+    // The rename checks the pre-collision impactor mass (the branch below may
+    // strip it). This is the Moon-forming scenario's Proto-Earth → Earth rule.
+    let m_impactor = b.m[small];
 
     // A pair already in contact and moving apart was just resolved (a bounce
     // or a hit-and-run leaves it at the contact point). Re-resolving it would
@@ -1711,11 +1738,13 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
     if w <= 0.0 {
         let rem = merge(b, i, j);
         cap_spin(b, rem, spawns);
+        promote_founder_name(b, rem, m_impactor);
         return;
     }
     if d.n_fragments < 2 || d.m_ejected < DEBRIS_MIN_MASS_FLOOR {
         let rem = merge(b, i, j);
         cap_spin(b, rem, spawns);
+        promote_founder_name(b, rem, m_impactor);
         return;
     }
 
@@ -1747,6 +1776,7 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
     let m_rem = mtot - d.m_ejected;
     b.set_mass(rem, m_rem);
     b.origin[rem] = BodyOrigin::Spawned;
+    promote_founder_name(b, rem, m_impactor);
     b.stats.ejected_mass += d.m_ejected;
     b.stats.disk_mass += d.m_disk;
 

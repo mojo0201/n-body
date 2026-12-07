@@ -3256,7 +3256,10 @@ fn every_scenario_spawns_a_usable_world() {
     let moon = find_scenario("moon_impact").unwrap();
     let mut b = Bodies::with_capacity(0);
     moon.spawn(&mut b);
-    assert!(b.name.iter().any(|n| n.as_deref() == Some("Earth")));
+    // The founder is a protoplanet until the giant impact; the rename is part
+    // of the scenario, so `Earth` must not exist in the opening frame.
+    assert!(b.name.iter().any(|n| n.as_deref() == Some("Proto-Earth")));
+    assert!(!b.name.iter().any(|n| n.as_deref() == Some("Earth")));
     assert!(b.name.iter().any(|n| n.as_deref() == Some("Theia")));
 
     let h = find_scenario("hot_jupiter_migration").unwrap();
@@ -3356,6 +3359,56 @@ fn scenario_apply_sets_the_expected_physics_state() {
             assert!(b.evolution_rate > 0.0, "{} evolution disabled", sc.slug);
         }
     }
+}
+
+/// The Moon-forming scenario's founder is `Proto-Earth` until the impact; the
+/// resolved collision must rename the surviving body `Earth` without changing
+/// its id, so the camera (which follows the id) and the staged disk finder both
+/// keep working.
+#[test]
+fn moon_impact_renames_the_founder_at_the_collision() {
+    let _mode = physical();
+    let sc = find_scenario("moon_impact").unwrap();
+    let mut b = Bodies::with_capacity(0);
+    sc.spawn(&mut b);
+    let founder = scenario_body(&b, "Proto-Earth");
+    let founder_id = b.id[founder];
+    assert!(
+        !b.name.iter().any(|n| n.as_deref() == Some("Earth")),
+        "Earth existed before the impact"
+    );
+
+    let mut impacted = false;
+    for _ in 0..20_000 {
+        advance(&mut b, DT);
+        if b.stats.impacts > 0 {
+            impacted = true;
+            break;
+        }
+    }
+    assert!(impacted, "Theia never produced a disruptive impact");
+
+    let earth = b
+        .index_of_id(founder_id)
+        .expect("the founder was destroyed");
+    assert_eq!(
+        b.name[earth].as_deref(),
+        Some("Earth"),
+        "the impact did not rename the founder"
+    );
+    assert!(
+        !b.name.iter().any(|n| n.as_deref() == Some("Proto-Earth")),
+        "a body kept the pre-impact name"
+    );
+
+    // The rename is stable through the disk phase (indices may compact).
+    for _ in 0..100 {
+        advance(&mut b, DT);
+    }
+    let earth = b
+        .index_of_id(founder_id)
+        .expect("the founder was destroyed");
+    assert_eq!(b.name[earth].as_deref(), Some("Earth"));
 }
 
 /// A tracer of the resolved Moon disk: rubble on a near-circular orbit well
