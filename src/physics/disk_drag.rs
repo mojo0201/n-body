@@ -255,16 +255,19 @@ pub(super) fn disk_drag(b: &mut Bodies, dt: f64) {
         let vk = (G * (b.m[h] + b.m[i]) / r).sqrt();
         let vaz = dvx * cx / cn + dvy * cy / cn + dvz * cz / cn;
         // The assembled Moon is exempt from the headwind; disk rubble feels it
-        // and drifts inward, which lets the outer disk reach the embryo. The
-        // headwind is the gas, and the gas dissipates: past `disk_gas_until`
-        // only the epicyclic damping remains. Without the cut-off the drain
-        // keeps pulling the assembled Moon inward through dynamical friction
-        // for as long as the simulation runs (measured: Earth impact at ~60 yr).
-        let eta = if b.origin[i] == BodyOrigin::MoonEmbryo || !(b.time < b.disk_gas_until) {
-            DRAG_ETA
-        } else {
-            DRAG_ETA_RUBBLE
-        };
+        // and drifts inward, which lets the outer disk reach the embryo. Both
+        // Moon paths must be exempt: the staged path names a `MoonEmbryo`, while
+        // the live impact names the largest disk fragment (an `ImpactDebris`)
+        // "Moon" and the pebble pass re-designates the winner. Missing the
+        // live-path name gave the assembled Moon the rubble headwind, tapping it
+        // inward while the disk drained.
+        let is_moon = b.name[i].as_deref() == Some("Moon") && b.origin[i].is_rubble();
+        let eta =
+            if b.origin[i] == BodyOrigin::MoonEmbryo || is_moon || !(b.time < b.disk_gas_until) {
+                DRAG_ETA
+            } else {
+                DRAG_ETA_RUBBLE
+            };
         let vaz_target = vaz - eta * vk;
         let (ex, ey, ez) = (
             dvx - vaz * cx / cn,
