@@ -157,14 +157,14 @@ pub const SCENARIOS: &[Scenario] = &[
     Scenario {
         slug: "moon_impact",
         name: "Moon-forming impact",
-        description: "Earth–Theia giant impact. The impact itself is a single step at any speed, so the scenario pauses on the debris it throws off; press play and the bound debris condenses into a disk within days, then accretes into a single ~lunar-mass Moon over the disk's ~2-year lifetime. Drop the speed at any point to watch the disk closely.",
+        description: "Earth–Theia giant impact. The impact itself is a single step at any speed, so the scenario pauses on the debris it throws off; press play and the resolved circumplanetary disk grows the Moon by pebble accretion over the disk's gas lifetime (~100 years). The disk is already there when the pause lifts; drop the speed to watch it.",
         settings: ScenarioSettings {
             // Theia falls in over ~150 days. At 0.25x (about 6 days per wall
             // second) that is a 25-second approach rather than a two-minute
             // stare at an empty close-up; the impact itself is one physics
             // step at any speed, which is why the scenario pauses on the debris
-            // field. Press play: the disk condenses over the next 60 steps.
-            // Drop to 0.01x for the disk phase that follows.
+            // field. Press play: the resolved disk is already in place; drop to
+            // 0.01x for the disk phase.
             speed: 0.25,
             focus: Some("Earth"),
             // Without this the encounter happens 1 AU from the camera, where
