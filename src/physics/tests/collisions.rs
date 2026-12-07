@@ -1381,3 +1381,21 @@ fn z_collision_outcomes_are_galilean_invariant() {
         );
     }
 }
+
+/// For a head-on impact (no disk), the ejected mass must be non-decreasing in
+/// the impact energy: a higher approach speed cannot accrete more material.
+#[test]
+fn z_collision_ejecta_is_monotone_in_impact_energy() {
+    let mut prev = -1.0;
+    for k in 0..20 {
+        let ratio = 0.2 + 0.1 * k as f64;
+        let mut b = pair(1.0, 0.107, ratio, 0.0);
+        collision_pass(&mut b, DT, None);
+        let ej = b.stats.ejected_mass;
+        assert!(
+            ej >= prev - 1e-12,
+            "ejected mass fell at ratio {ratio}: {prev} -> {ej}"
+        );
+        prev = ej;
+    }
+}
