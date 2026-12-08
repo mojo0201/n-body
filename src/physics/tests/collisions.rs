@@ -1195,6 +1195,11 @@ fn c_giant_impact_disk_mass_matches_the_published_range() {
     );
     let rec = b.last_impact.expect("impact record");
     assert!((rec.m_disk - b.stats.disk_mass).abs() < 1e-12);
+    assert!(
+        rec.e_heat > 0.0 && rec.e_heat.is_finite(),
+        "impact heat {}",
+        rec.e_heat
+    );
 }
 
 /// The impact record must expose the encounter geometry the published maps

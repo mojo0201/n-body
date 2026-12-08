@@ -77,8 +77,17 @@ fn inertia_factor(kind: BodyKind) -> f64 {
     }
 }
 
-/// Love number over quality factor for rocky / icy planets and moons.
+/// Love number over quality factor for rocky / icy planets and moons in the
+/// accelerated demo mode (and the spawner's despinning proxy).
 pub const TIDAL_K2_Q_ROCKY: f64 = 0.3 / 100.0;
+
+/// Effective `k2/Q` of a rocky planet in **physical** mode, calibrated to the
+/// present lunar recession (3.8 cm/yr at the Moon's 60.3 R⊕ orbit with Earth's
+/// 24 h spin). It is much smaller than the seismic `0.3/12` because the ocean's
+/// response and the present lunar orbit make the effective dissipation lower;
+/// the spawner's despinning proxy keeps [`TIDAL_K2_Q_ROCKY`] so seeded systems
+/// do not change.
+pub const TIDAL_K2_Q_ROCKY_PHYSICAL: f64 = 0.000_636;
 /// Love number over quality factor for gas giants.
 pub const TIDAL_K2_Q_GIANT: f64 = 0.5 / 1e5;
 /// Extra boost, relative to `tidal_boost()`, for tides raised in planets
@@ -95,6 +104,9 @@ fn k2_over_q(b: &Bodies, k: usize) -> f64 {
         BodyKind::Planet | BodyKind::DwarfPlanet => {
             let base = if b.m[k] >= GIANT_M_MIN {
                 TIDAL_K2_Q_GIANT
+            } else if physical_mode() {
+                // Calibrated to the observed lunar recession; see the constant.
+                TIDAL_K2_Q_ROCKY_PHYSICAL
             } else {
                 TIDAL_K2_Q_ROCKY
             };
@@ -183,8 +195,8 @@ fn orbit_normal(b: &Bodies, host: usize, child: usize) -> [f64; 3] {
 
 /// Tidal dissipation in watts of body `j` raised by its parent `host`
 /// (Peale 1979, synchronous rotation): Ė = (21/2)(k₂/Q) G M_h² R⁵ n e² / a⁶.
-/// Uses the *physical* `k₂/Q` (no boost) and SI units, independent of the
-/// simulation's G. Returns 0 for unbound or circular orbits.
+/// Uses the calibrated *physical* `k₂/Q` (no boost) and SI units, independent
+/// of the simulation's G. Returns 0 for unbound or circular orbits.
 pub fn tidal_heating_w(b: &Bodies, j: usize, host: usize) -> f64 {
     if !matches!(b.kind[j], BodyKind::Planet | BodyKind::DwarfPlanet) {
         return 0.0;
@@ -196,7 +208,7 @@ pub fn tidal_heating_w(b: &Bodies, j: usize, host: usize) -> f64 {
     let k2q = if b.m[j] >= GIANT_M_MIN {
         TIDAL_K2_Q_GIANT
     } else {
-        TIDAL_K2_Q_ROCKY
+        TIDAL_K2_Q_ROCKY_PHYSICAL
     };
     let a = o.semi_major * LEN_KM * 1e3;
     let r = b.r[j] * LEN_KM * 1e3;
@@ -234,9 +246,11 @@ pub fn corotation_spin(b: &Bodies, host: usize, child: usize, a_gm: f64) -> f64 
 /// `τ = L/N` = `Ω k M a⁶ / ((3/2)(k₂/Q) G M_h² R³)`. Both are evaluated in
 /// simulation units, which is why only `G` (not `G_SI`) appears.
 ///
-/// Uses the **physical** `k₂/Q` (no `TIDAL_BOOST`), so the answer does not
-/// depend on the physical/accelerated switch: a system must spawn the same in
-/// both modes.
+/// Uses the spawner's conservative proxy [`TIDAL_K2_Q_ROCKY`] (no
+/// `TIDAL_BOOST`), so the answer does not depend on the physical/accelerated
+/// switch: a system must spawn the same in both modes. The *live* physical
+/// tide uses [`TIDAL_K2_Q_ROCKY_PHYSICAL`], which is calibrated separately to
+/// the lunar recession.
 pub fn despin_time_gyr(b: &Bodies, host: usize, child: usize, a_gm: f64) -> f64 {
     if a_gm <= 0.0 || !a_gm.is_finite() || b.r[child] <= 0.0 {
         return f64::INFINITY;

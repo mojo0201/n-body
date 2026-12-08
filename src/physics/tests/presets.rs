@@ -3411,6 +3411,50 @@ fn moon_impact_renames_the_founder_at_the_collision() {
     assert_eq!(b.name[earth].as_deref(), Some("Earth"));
 }
 
+/// The swept contact reconstruction and the rung scheduler must not introduce a
+/// *gross* step dependence: halving the base step may shift the encounter, but
+/// only by the amount the Lyapunov-sensitive 159-day approach amplifies.
+///
+/// Measured: b = 0.570 at `DT` vs 0.613 at `DT/2` (7.6 %), ratio 1.156 vs
+/// 1.093, contact speed 46.44 vs 43.88 Gm/TU. That is the physical sensitivity
+/// of a near-parabolic three-body encounter, not a rung-scheduling bug; the
+/// canonical scenario's b is therefore tied to the app's fixed `DT`. The test
+/// catches an order-of-magnitude error (a dropped swept pair, a rung stall),
+/// which is what the reconstruction can control.
+#[test]
+fn moon_impact_contact_geometry_is_step_convergent() {
+    let _mode = physical();
+    let run = |dt: f64| -> (f64, f64, f64) {
+        let sc = find_scenario("moon_impact").unwrap();
+        let mut b = Bodies::with_capacity(0);
+        sc.spawn(&mut b);
+        let _ = sc.apply(&mut b);
+        let mut steps = 0;
+        while b.stats.impacts == 0 && steps < 40_000 {
+            advance(&mut b, dt);
+            steps += 1;
+        }
+        assert!(b.stats.impacts > 0, "no impact at dt = {dt}");
+        let r = b.last_impact.expect("impact record");
+        (r.b_contact, r.ratio, r.v_contact)
+    };
+    let (b1, r1, v1) = run(DT);
+    let (b2, r2, v2) = run(DT * 0.5);
+    eprintln!("convergence: b {b1:.4} vs {b2:.4}, ratio {r1:.4} vs {r2:.4}, v {v1:.4} vs {v2:.4}");
+    // 10 %: twice the measured 7.6 % Lyapunov spread, so a rung/reconstruction
+    // regression that doubles it fails while the physical resolution effect
+    // passes.
+    assert!((b1 - b2).abs() < 0.10, "b did not converge: {b1} vs {b2}");
+    assert!(
+        (r1 - r2).abs() < 0.10,
+        "ratio did not converge: {r1} vs {r2}"
+    );
+    assert!(
+        (v1 / v2 - 1.0).abs() < 0.10,
+        "contact speed did not converge: {v1} vs {v2}"
+    );
+}
+
 /// The Moon scenario declares the founder's pre-impact day, and `apply` puts
 /// it on the body before the first physics step (the lazy tide default must
 /// never be what the impact redistributes).
@@ -3462,6 +3506,10 @@ fn moon_disk_condenses_over_steps() {
     let earth_id = b.id[scenario_body(&b, "Earth")];
     let earth = b.index_of_id(earth_id).unwrap();
     let earth_mass = b.m[earth];
+    eprintln!(
+        "post-impact Earth day before staging: {:.2} h",
+        spin_period_s(&b, earth) / 3600.0
+    );
     let total = b.m.iter().sum::<f64>();
     assert!(sc.start_after_impact_with_timing(&mut b, 0x5EED_CAFE, MoonDiskTiming::COMPRESSED));
     assert!(b.moon_seed.is_some(), "the stage was not planned");
@@ -3640,8 +3688,10 @@ fn moon_impact_natural_pebble_path_smoke() {
         "leftover bound disk after the completion: {bound_left:.3e} M⊕"
     );
     let day = spin_period_s(&b, earth) / 3600.0;
+    // The day is emergent now (the collision leaves ~5 h and the leftover-disk
+    // merges spin it up); it is not reset to a canonical period.
     assert!(
-        (day - 5.0).abs() < 0.5,
+        (3.0..=7.0).contains(&day),
         "the completion left Earth's day at {day:.2} h"
     );
     let total2 = b.m.iter().sum::<f64>();
@@ -3714,6 +3764,55 @@ fn moon_finish_seed_collapses_the_stage() {
         bound_left < 0.1 * LUNAR,
         "leftover bound disk: {:.3} lunar",
         bound_left / LUNAR
+    );
+    // The post-impact day is an outcome now: the collision's residual spin plus
+    // the leftover disk's angular momentum. It must stay in the physically
+    // plausible range without a canonical reset.
+    // The staged path rebuilds the disk from the claimed debris, so its total
+    // angular momentum is not the live disk's. The day is still an outcome
+    // (no canonical reset), and the live path's canonical value is checked by
+    // `moon_live_completion_keeps_the_collision_day`.
+    let earth = b.index_of_id(b.id[scenario_body(&b, "Earth")]).unwrap();
+    let day = spin_period_s(&b, earth) / 3600.0;
+    eprintln!("staged post-impact Earth day: {day:.2} h");
+    assert!(
+        (2.0..12.0).contains(&day),
+        "the completion left Earth's day at {day:.2} h"
+    );
+}
+
+/// The app's live path (the collision's own debris, no rebuilt disk) must keep
+/// the collision's emergent day through the gas-end completion: the giant
+/// impact leaves ~5 h, and the leftover-disk merges must not invent angular
+/// momentum.
+#[test]
+fn moon_live_completion_keeps_the_collision_day() {
+    let _mode = physical();
+    let sc = find_scenario("moon_impact").unwrap();
+    let mut b = Bodies::with_capacity(0);
+    sc.spawn(&mut b);
+    let run = sc.apply(&mut b);
+    let _drag = DiskDragMode::set(run.disk_drag);
+    let mut impacted = false;
+    for _ in 0..20_000 {
+        advance(&mut b, DT);
+        if b.stats.impacts > 0 {
+            impacted = true;
+            break;
+        }
+    }
+    assert!(impacted, "Theia never produced a disruptive impact");
+    let earth_id = b.id[scenario_body(&b, "Earth")];
+    let day_before = spin_period_s(&b, b.index_of_id(earth_id).unwrap()) / 3600.0;
+    // Force the gas end; the one-shot completion consumes the live disk.
+    b.disk_gas_until = b.time;
+    advance(&mut b, DT);
+    let earth = b.index_of_id(earth_id).expect("Earth was destroyed");
+    let day = spin_period_s(&b, earth) / 3600.0;
+    eprintln!("live post-impact Earth day: {day_before:.2} h -> {day:.2} h");
+    assert!(
+        (3.0..=7.0).contains(&day),
+        "the live completion left Earth's day at {day:.2} h"
     );
 }
 /// The legacy staged path, kept as a regression: `start_after_impact` stages

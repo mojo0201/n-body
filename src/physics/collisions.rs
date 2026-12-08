@@ -1794,6 +1794,7 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
         m_disk: d.m_disk,
         m_eroded: d.m_erode,
         m_ejected: d.m_ejected,
+        e_heat: 0.0,
         l_pair: pair_rel_l_vec(b, big, small),
         l_disk: [0.0; 3],
         l_spin: [0.0; 3],
@@ -1835,6 +1836,7 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
     // conserved to round-off. The pair-relative direction is recorded
     // separately: it is the trustworthy post-impact pole for the Moon-forming
     // scenario's disk plane (the heliocentric difference is not).
+    let e_pre = total_energy(b).unwrap_or(0.0);
     let l_before = pair_l_vec(b, i, j);
     let l_dir = pair_rel_l_vec(b, i, j);
     let ln = l_dir[0].hypot(l_dir[1]).hypot(l_dir[2]);
@@ -1930,6 +1932,7 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
     );
     align_pole(b, rem);
     cap_spin(b, rem, spawns);
+    record.e_heat = (e_pre - total_energy(b).unwrap_or(e_pre)).max(0.0);
     finish_record(b, &record, rem);
 
     b.stats.impacts += 1;
@@ -1998,6 +2001,11 @@ pub struct ImpactRecord {
     pub m_disk: f64,
     pub m_eroded: f64,
     pub m_ejected: f64,
+    /// Mechanical energy removed by the impact (shock heating, vaporisation
+    /// and the energy carried by escaping ejecta), in simulation units. This
+    /// is the ledger's loss for the event; the disk gas lifetime is still a
+    /// separate model input.
+    pub e_heat: f64,
     /// Pair-relative angular momentum at contact, and the shares carried away
     /// by the resolved disk and retained as the survivor's spin.
     pub l_pair: [f64; 3],

@@ -14,8 +14,8 @@
 
 use super::shared::*;
 use crate::physics::tides::{
-    TIDAL_BOOST, TIDAL_K2_STAR, TIDAL_Q_STAR, corotation_spin, despin_time_gyr,
-    lock_despun_planets, tidal_dissipation,
+    TIDAL_BOOST, TIDAL_K2_Q_ROCKY_PHYSICAL, TIDAL_K2_STAR, TIDAL_Q_STAR, corotation_spin,
+    despin_time_gyr, lock_despun_planets, tidal_dissipation,
 };
 use crate::physics::*;
 
@@ -729,6 +729,27 @@ fn physical_mode_is_the_default_and_much_slower() {
     assert!(
         (ratio / TIDAL_BOOST - 1.0).abs() < 5e-3,
         "boost ratio {ratio} should be TIDAL_BOOST = {TIDAL_BOOST}"
+    );
+}
+
+/// The physical rocky `k2/Q` is calibrated, not guessed: it must reproduce the
+/// observed present-day lunar recession (3.8 cm/yr) through the model's own
+/// Hut-rate formula. The model's live tide stops at 50 R⊕ (the present Moon is
+/// at 60.3), so this is an analytic anchor for the constant, not a `tide_pair`
+/// integration.
+#[test]
+fn physical_rocky_tide_matches_the_lunar_recession() {
+    let a = 60.3 * R_EARTH_GM;
+    let q = 0.0123; // Moon / Earth
+    let mu = G * (1.0 + q);
+    let n = (mu / (a * a * a)).sqrt();
+    let omega = std::f64::consts::TAU / (86164.0 / time_unit_s());
+    let rate = 4.5 * TIDAL_K2_Q_ROCKY_PHYSICAL * q * (1.0 + q) * (R_EARTH_GM / a).powi(5) * n;
+    let da_dt = a * rate * (omega / n - 1.0); // Gm per time unit
+    let cm_per_year = da_dt * 1e11 * 3.155_76e7 / time_unit_s();
+    assert!(
+        (3.0..=4.6).contains(&cm_per_year),
+        "lunar recession {cm_per_year:.2} cm/yr"
     );
 }
 

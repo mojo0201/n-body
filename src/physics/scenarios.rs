@@ -831,16 +831,20 @@ pub fn moon_condense(b: &mut Bodies) {
             return;
         };
         earth = e;
-        // Post-impact Earth: a ~5 h day along the impact's angular-momentum
-        // axis. The circumplanetary disk follows that equatorial plane. The
-        // spin is set here, after the fallback mass, so its inertia matches the
-        // final Earth.
-        let spin = spin_for_period(
-            BodyKind::Planet,
-            b.m[earth],
-            b.r[earth],
-            MOON_IMPACT_DAY_HOURS * 3600.0,
-        );
+        // The collision already set Earth's spin from the residual pair L, so
+        // keep that magnitude: the 5 h day is an outcome now, not an input.
+        // Only align the axis with the impact plane, which is the disk's
+        // equatorial plane. Fall back to the canonical day only if a staged
+        // seed starts from a spinless body (no collision in the world).
+        let mut spin = b.spin_mag(earth);
+        if !(spin > 0.0) || !spin.is_finite() {
+            spin = spin_for_period(
+                BodyKind::Planet,
+                b.m[earth],
+                b.r[earth],
+                MOON_IMPACT_DAY_HOURS * 3600.0,
+            );
+        }
         b.set_spin_vec(
             earth,
             [
@@ -1022,6 +1026,10 @@ fn circularise_moon(b: &mut Bodies, earth_id: u64) {
     let (tx, ty, tz) = (v_circ * cx / cn, v_circ * cy / cn, v_circ * cz / cn);
     let (kx, ky, kz) = (tx - dvx, ty - dvy, tz - dvz);
     mark_energy(b);
+    // Keep the pair-relative L: the circularisation and the Moon's synchronous
+    // spin both change it, and the difference belongs in Earth's spin (the
+    // sub-grid stand-in for the gas disk's torque).
+    let l_before = super::collisions::pair_rel_l_vec(b, earth, moon);
     b.vx[moon] += kx;
     b.vy[moon] += ky;
     b.vz[moon] += kz;
@@ -1030,6 +1038,15 @@ fn circularise_moon(b: &mut Bodies, earth_id: u64) {
     b.vy[earth] -= ky * ratio;
     b.vz[earth] -= kz * ratio;
     set_synchronous_spin(b, moon, earth);
+    let l_after = super::collisions::pair_rel_l_vec(b, earth, moon);
+    b.add_spin_vec(
+        earth,
+        [
+            l_before[0] - l_after[0],
+            l_before[1] - l_after[1],
+            l_before[2] - l_after[2],
+        ],
+    );
 }
 
 /// Canonical final Moon mass (M⊕): 1.0 lunar mass. The completion tops the
@@ -1123,18 +1140,22 @@ pub(super) fn finish_moon_accretion(b: &mut Bodies, earth_id: u64) {
     let Some(earth) = b.index_of_id(earth_id) else {
         return;
     };
-    // The completion is sub-grid: it does not model the disk's angular
-    // momentum transfer, so keep the canonical 5 h post-impact day instead of
-    // letting the merged rubble spin Earth up arbitrarily.
+    // The leftover-disk merges above already transferred their angular
+    // momentum to Earth's spin, so the post-impact day is an outcome now.
+    // Keep that magnitude and align the axis with the disk plane; fall back to
+    // the canonical day only if the completion started from a spinless body.
     let normal = b.pole[earth]
         .or_else(|| impact_l_dir(b))
         .unwrap_or([0.0, 0.0, 1.0]);
-    let spin = spin_for_period(
-        BodyKind::Planet,
-        b.m[earth],
-        b.r[earth],
-        MOON_IMPACT_DAY_HOURS * 3600.0,
-    );
+    let mut spin = b.spin_mag(earth);
+    if !(spin > 0.0) || !spin.is_finite() {
+        spin = spin_for_period(
+            BodyKind::Planet,
+            b.m[earth],
+            b.r[earth],
+            MOON_IMPACT_DAY_HOURS * 3600.0,
+        );
+    }
     b.set_spin_vec(
         earth,
         [spin * normal[0], spin * normal[1], spin * normal[2]],
