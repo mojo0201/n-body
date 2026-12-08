@@ -1058,6 +1058,31 @@ fn momentum3(b: &Bodies) -> [f64; 3] {
     p
 }
 
+/// Mechanical energy of the pair about its own barycentre:
+/// `½ μ |v_rel|² − G m_i m_j / r` (softened, matching the force law).
+///
+/// This is the energy an impact dissipates. A difference of *heliocentric*
+/// totals also books the ejecta's change of heliocentric orbit — the reason
+/// `pair_rel_l_vec` exists alongside `pair_l_vec` — and at the canonical Moon
+/// impact that nearly doubled `e_heat`, pushed `shock_temperature` across the
+/// silicate vaporisation step and lengthened the disk's gas window by 12 %.
+pub(super) fn pair_internal_energy(b: &Bodies, i: usize, j: usize) -> f64 {
+    let mtot = b.m[i] + b.m[j];
+    if !(mtot > 0.0) {
+        return 0.0;
+    }
+    let mu = b.m[i] * b.m[j] / mtot;
+    let dx = b.x[j] - b.x[i];
+    let dy = b.y[j] - b.y[i];
+    let dz = b.z[j] - b.z[i];
+    let dvx = b.vx[j] - b.vx[i];
+    let dvy = b.vy[j] - b.vy[i];
+    let dvz = b.vz[j] - b.vz[i];
+    let ke = 0.5 * mu * (dvx * dvx + dvy * dvy + dvz * dvz);
+    let pe = -G * b.m[i] * b.m[j] / (dx * dx + dy * dy + dz * dz + SOFT2).sqrt();
+    ke + pe
+}
+
 /// Specific orbital angular momentum of body `i` about the origin:
 /// `m · (r × v)`, taking the z-component only.
 #[inline]
@@ -2143,7 +2168,17 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
     // conserved to round-off. The pair-relative direction is recorded
     // separately: it is the trustworthy post-impact pole for the Moon-forming
     // scenario's disk plane (the heliocentric difference is not).
-    let e_pre = total_energy(b).unwrap_or(0.0);
+    // The impact's dissipated energy is a *pair-frame* quantity. `e_pre` is the
+    // pair's own mechanical energy and the products are measured in the pair's
+    // barycentric frame below, so the ledger does not book the ejecta's change
+    // of heliocentric orbit as heat (see `pair_internal_energy`).
+    let e_pre = pair_internal_energy(b, i, j);
+    let mtot0 = b.m[i] + b.m[j];
+    let cmv = [
+        (b.m[i] * b.vx[i] + b.m[j] * b.vx[j]) / mtot0.max(1e-30),
+        (b.m[i] * b.vy[i] + b.m[j] * b.vy[j]) / mtot0.max(1e-30),
+        (b.m[i] * b.vz[i] + b.m[j] * b.vz[j]) / mtot0.max(1e-30),
+    ];
     let l_before = pair_l_vec(b, i, j);
     let l_dir = pair_rel_l_vec(b, i, j);
     let ln = l_dir[0].hypot(l_dir[1]).hypot(l_dir[2]);
@@ -2239,23 +2274,37 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
     );
     align_pole(b, rem);
     cap_spin(b, rem, spawns);
-    // Mechanical-energy ledger: the pre-impact pair against the live survivors
-    // **plus** the ejecta. The fragments are still queued in `spawns` here —
-    // they are pushed onto `b` only at the end of the pass — so a `total_energy`
-    // of `b` alone would book the vanished ejecta mass as heat. `total_energy`
-    // skips dead bodies (the killer is still in the arrays), which is what makes
-    // this difference the impact's own loss.
-    let mut e_after = total_energy(b).unwrap_or(e_pre);
+    // Mechanical-energy ledger: the pre-impact pair against its products, in the
+    // same barycentric frame. The fragments are still queued in `spawns` here —
+    // they are pushed onto `b` only at the end of the pass — so `b`'s own energy
+    // would book the vanished ejecta mass as heat. Momentum is conserved across
+    // the event, so the frame velocity cancels out of the internal energy; the
+    // rest of the system is deliberately excluded (its tidal contribution is
+    // second-order over one contact radius, and it is what made a heliocentric
+    // difference frame-dependent).
+    let mut prod: Vec<(f64, [f64; 3], [f64; 3])> = Vec::with_capacity(1 + spawns.len() - s0);
+    prod.push((
+        b.m[rem],
+        [b.vx[rem] - cmv[0], b.vy[rem] - cmv[1], b.vz[rem] - cmv[2]],
+        [b.x[rem], b.y[rem], b.z[rem]],
+    ));
     for s in &spawns[s0..] {
-        e_after += 0.5 * s.m * (s.vx * s.vx + s.vy * s.vy + s.vz * s.vz);
-        for k in 0..b.len() {
-            if b.dead[k] || !(b.m[k] > 0.0) {
-                continue;
-            }
-            let dx = s.x - b.x[k];
-            let dy = s.y - b.y[k];
-            let dz = s.z - b.z[k];
-            e_after -= G * s.m * b.m[k] / (dx * dx + dy * dy + dz * dz + SOFT2).sqrt();
+        prod.push((
+            s.m,
+            [s.vx - cmv[0], s.vy - cmv[1], s.vz - cmv[2]],
+            [s.x, s.y, s.z],
+        ));
+    }
+    let mut e_after = 0.0;
+    for (m, v, _) in &prod {
+        e_after += 0.5 * m * (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    }
+    for a in 0..prod.len() {
+        for c in (a + 1)..prod.len() {
+            let dx = prod[a].2[0] - prod[c].2[0];
+            let dy = prod[a].2[1] - prod[c].2[1];
+            let dz = prod[a].2[2] - prod[c].2[2];
+            e_after -= G * prod[a].0 * prod[c].0 / (dx * dx + dy * dy + dz * dz + SOFT2).sqrt();
         }
     }
     record.e_heat = (e_pre - e_after).max(0.0);
@@ -2348,6 +2397,9 @@ pub struct ImpactRecord {
     /// and the energy carried by escaping ejecta), in simulation units. This
     /// is the ledger's loss for the event; it sets the post-shock temperature
     /// (`shock_temperature`) and the disk gas lifetime (`disk_gas_years`).
+    /// Measured in the pair's barycentric frame (`pair_internal_energy`), not
+    /// as a difference of heliocentric totals, which also books the ejecta's
+    /// change of heliocentric orbit.
     pub e_heat: f64,
     /// Pair-relative angular momentum at contact, and the shares carried away
     /// by the resolved disk and retained as the survivor's spin.
