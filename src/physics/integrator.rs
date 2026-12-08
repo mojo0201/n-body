@@ -658,6 +658,7 @@ pub fn advance_run(
     // coalescence/Roche passes see the new tracers.
     moon_condense(b);
     coalesce_debris(b);
+    debris::roche_infall(b);
     tidal_breakup(b);
     comet_sublimate(b, dt);
     cull_escaped(b);

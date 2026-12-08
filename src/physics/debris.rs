@@ -34,24 +34,86 @@ pub(super) fn coalesce_debris(b: &mut Bodies) {
     // doesn't resume a stale capture streak when it re-enters.
     reset_rubble_counters(b, |i| cands.position(i).is_none());
 
-    let (mut pairs, in_capture) = find_capture_pairs(b, &hosts, &cands);
+    let (mut pairs, in_capture) = find_capture_pairs(b, &hosts, &cands, capture_limits(b));
     pairs.retain(|&(i, j)| !inside_common_roche(b, i, j));
     advance_capture_streaks(b, &cands.eligible, &in_capture);
     if pairs.is_empty() {
         return;
     }
-    if merge_captured_pairs(b, pairs) {
+    if merge_captured_pairs(b, pairs, capture_limits(b).steps) {
+        b.compact();
+    }
+}
+
+/// Rain small rubble inside its host's Roche limit onto the host.
+///
+/// A clump that drifts inside the fluid Roche limit cannot survive there in a
+/// gas-rich disk; leaving it in place lets it scatter the assembling Moon into
+/// a decaying orbit. A body large enough to be rigid (the Moon itself) is
+/// exempt and can survive a temporary dip.
+pub(super) fn roche_infall(b: &mut Bodies) {
+    // The staged test path releases tracers on a fixed schedule; leave it
+    // untouched so its pinned outcome stays reproducible.
+    if b.moon_seed.is_some() || b.origin.contains(&BodyOrigin::MoonEmbryo) {
+        return;
+    }
+    let n = b.len();
+    if n < 3 {
+        return;
+    }
+    let mut victims: Vec<(u64, u64)> = Vec::new();
+    for i in 0..n {
+        if b.dead[i] || !b.origin[i].is_rubble() || b.m[i] >= ROCHE_INFALL_MAX_MASS {
+            continue;
+        }
+        let Some(h) = b.parent_cache.get(i).copied().flatten() else {
+            continue;
+        };
+        if h >= n || b.dead[h] || !matches!(b.kind[h], BodyKind::Planet | BodyKind::DwarfPlanet) {
+            continue;
+        }
+        let (dx, dy, dz) = (b.x[i] - b.x[h], b.y[i] - b.y[h], b.z[i] - b.z[h]);
+        let d = (dx * dx + dy * dy + dz * dz).sqrt();
+        if d > 0.0 && d < roche_limit(b, i, h) {
+            victims.push((b.id[h], b.id[i]));
+        }
+    }
+    if victims.is_empty() {
+        return;
+    }
+    let mut merged = false;
+    for (hid, iid) in victims {
+        let (Some(h), Some(i)) = (b.index_of_id(hid), b.index_of_id(iid)) else {
+            continue;
+        };
+        if b.dead[i] || b.dead[h] || i == h {
+            continue;
+        }
+        super::collisions::merge_impl(b, h, i, /*silent=*/ true);
+        merged = true;
+    }
+    if merged {
         b.compact();
     }
 }
 
 /// A live rubble fragment small enough and old enough to coalesce.
 fn can_coalesce(b: &Bodies, i: usize) -> bool {
-    // While a circumplanetary gas disk is alive the disk grows by pebble
-    // accretion; merging oligarchs would random-walk the Moon's orbit.
+    // Gas-phase coalescence is the primary Moon-building path: a gas-rich
+    // protolunar disk grows its clumps by mutual accretion while the drag
+    // damps their eccentricity. This used to be disabled while the disk gas
+    // lived (only pebble accretion could grow the Moon), which is why the
+    // scenario needed a seeded embryo and a scripted completion to reach
+    // lunar mass. Belt, Kuiper and interstellar rubble is unaffected: the
+    // pass only pairs fragments that share a parent host and a mutual Hill
+    // sphere.
+    //
+    // The staged test path keeps its old behaviour: its embryo/tracers are
+    // released on a fixed schedule and the staged outcome is pinned by tests,
+    // so it must not extra-coalesce while its gas marker is live.
     if b.disk_gas_until.is_finite()
         && b.time < b.disk_gas_until
-        && b.parent_cache.get(i).copied().flatten().is_some()
+        && (b.moon_seed.is_some() || b.origin.contains(&BodyOrigin::MoonEmbryo))
     {
         return false;
     }
@@ -128,6 +190,32 @@ impl Candidates {
     }
 }
 
+/// Capture thresholds for the current epoch. A live circumplanetary disk uses
+/// a shorter persistence and a wider Hill/velocity window; the cold rules are
+/// the conservative debris-field defaults.
+#[derive(Clone, Copy)]
+struct CaptureLimits {
+    hill_frac: f64,
+    vel_ratio: f64,
+    steps: u32,
+}
+
+fn capture_limits(b: &Bodies) -> CaptureLimits {
+    if b.disk_gas_until.is_finite() && b.time < b.disk_gas_until {
+        CaptureLimits {
+            hill_frac: DEBRIS_CAPTURE_HILL_FRAC_GAS,
+            vel_ratio: DEBRIS_CAPTURE_VEL_RATIO_GAS,
+            steps: DEBRIS_CAPTURE_STEPS_GAS,
+        }
+    } else {
+        CaptureLimits {
+            hill_frac: DEBRIS_CAPTURE_HILL_FRAC,
+            vel_ratio: DEBRIS_CAPTURE_VEL_RATIO,
+            steps: DEBRIS_CAPTURE_STEPS,
+        }
+    }
+}
+
 /// Find fragment pairs that are bound to each other right now. Returns the
 /// pairs and, per body, whether it is in at least one.
 ///
@@ -139,6 +227,7 @@ fn find_capture_pairs(
     b: &Bodies,
     hosts: &[usize],
     cands: &Candidates,
+    limits: CaptureLimits,
 ) -> (Vec<(usize, usize)>, Vec<bool>) {
     let eligible = &cands.eligible;
     let max_cr = eligible
@@ -194,7 +283,7 @@ fn find_capture_pairs(
                         continue;
                     }
                     let d_j = cands.d_to_parent[pos_j];
-                    if is_bound_pair(b, i, j, m_p, (d_i + d_j) * 0.5) {
+                    if is_bound_pair(b, i, j, m_p, (d_i + d_j) * 0.5, limits) {
                         in_capture[i] = true;
                         in_capture[j] = true;
                         pairs.push((i, j));
@@ -208,7 +297,14 @@ fn find_capture_pairs(
 
 /// Whether fragments `i` and `j` are close and slow enough to stay bound
 /// around a host of mass `m_p` at mean orbital distance `d_mean`.
-fn is_bound_pair(b: &Bodies, i: usize, j: usize, m_p: f64, d_mean: f64) -> bool {
+fn is_bound_pair(
+    b: &Bodies,
+    i: usize,
+    j: usize,
+    m_p: f64,
+    d_mean: f64,
+    limits: CaptureLimits,
+) -> bool {
     let dx = b.x[j] - b.x[i];
     let dy = b.y[j] - b.y[i];
     let dz = b.z[j] - b.z[i];
@@ -219,7 +315,7 @@ fn is_bound_pair(b: &Bodies, i: usize, j: usize, m_p: f64, d_mean: f64) -> bool 
     // to remain bound long enough to merge.
     let m_ij = b.m[i] + b.m[j];
     let r_hill = (m_ij / (3.0 * m_p)).cbrt() * d_mean;
-    if dist >= DEBRIS_CAPTURE_HILL_FRAC * r_hill {
+    if dist >= limits.hill_frac * r_hill {
         return false;
     }
 
@@ -230,7 +326,7 @@ fn is_bound_pair(b: &Bodies, i: usize, j: usize, m_p: f64, d_mean: f64) -> bool 
     let dvz = b.vz[j] - b.vz[i];
     let vrel = (dvx * dvx + dvy * dvy + dvz * dvz).sqrt();
     let v_esc = (2.0 * G * m_ij / dist.max(1e-12)).sqrt();
-    vrel < DEBRIS_CAPTURE_VEL_RATIO * v_esc
+    vrel < limits.vel_ratio * v_esc
 }
 
 /// Advance the capture streak for fragments currently in capture and reset
@@ -247,8 +343,8 @@ fn advance_capture_streaks(b: &mut Bodies, eligible: &[usize], in_capture: &[boo
 
 /// Merge the pairs whose members have both been bound for long enough.
 /// Returns whether anything merged (the caller then compacts the arrays).
-fn merge_captured_pairs(b: &mut Bodies, mut pairs: Vec<(usize, usize)>) -> bool {
-    let persisted = |b: &Bodies, i: usize| b.coalesce_counter[i] >= DEBRIS_CAPTURE_STEPS;
+fn merge_captured_pairs(b: &mut Bodies, mut pairs: Vec<(usize, usize)>, steps: u32) -> bool {
+    let persisted = |b: &Bodies, i: usize| b.coalesce_counter[i] >= steps;
     pairs.retain(|&(i, j)| persisted(b, i) && persisted(b, j));
 
     let mut merged_any = false;

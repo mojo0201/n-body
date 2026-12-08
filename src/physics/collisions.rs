@@ -2000,12 +2000,45 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
         // `dust` field models. Inside a planet's Roche limit nothing sticks at
         // all — the ejection speeds are low enough that accretion there would
         // be an artefact.
+        let host = b.parent_cache.get(i).copied().flatten();
+        let shared_host = host.filter(|&h| b.parent_cache.get(j).copied().flatten() == Some(h));
         let gas_disk = b.disk_gas_until.is_finite()
             && b.time < b.disk_gas_until
-            && b.parent_cache.get(i).copied().flatten().is_some();
-        if gas_disk || (ratio < ROCHE_BOUNCE_VRATIO && inside_common_roche(b, i, j)) {
+            && b.moon_seed.is_none()
+            && !b.origin.contains(&BodyOrigin::MoonEmbryo)
+            && shared_host.is_some();
+        if ratio < ROCHE_BOUNCE_VRATIO && inside_common_roche(b, i, j) {
             rubble_bounce(b, i, j, rr);
-        } else if ratio < RUBBLE_COALESCE_VRATIO {
+            return;
+        }
+        if gas_disk {
+            // Gas-assisted capture. The mutual-escape test alone would bounce
+            // every contact in a resolved disk: a tracer stands for an
+            // unresolved pebble/clump population and its own escape speed is
+            // far below the local orbital shear. A contact below a shear-scale
+            // speed sticks with a probability; the gas cools the bounces, so
+            // the disk coagulates into the Moon instead of grinding itself up.
+            let h = shared_host.unwrap();
+            let dx = b.x[i] - b.x[h];
+            let dy = b.y[i] - b.y[h];
+            let dz = b.z[i] - b.z[h];
+            let r = (dx * dx + dy * dy + dz * dz).sqrt();
+            let vk = if r > 0.0 {
+                (G * b.m[h] / r).sqrt()
+            } else {
+                0.0
+            };
+            let slow = vk > 0.0 && vrel < RUBBLE_STICK_VK_FRAC * vk;
+            let mut rng = collision_rng(b.id[i], b.id[j], b.time);
+            if (ratio < RUBBLE_COALESCE_VRATIO || slow) && rng.next_f64() < RUBBLE_STICK_PROB {
+                merge(b, i, j);
+                b.stats.coalesces += 1;
+            } else {
+                rubble_bounce(b, i, j, rr);
+            }
+            return;
+        }
+        if ratio < RUBBLE_COALESCE_VRATIO {
             merge(b, i, j);
             b.stats.coalesces += 1;
         } else {

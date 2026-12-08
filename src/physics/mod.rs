@@ -875,9 +875,16 @@ pub const DISK_MASS_FRAC: f64 = 0.3;
 /// canonical 45 deg, ~1 v_esc Earth-Theia impact makes 2-3 M_Moon (Canup 2004).
 pub const DISK_MASS_FRAC_PLANET: f64 = 0.35;
 pub const DISK_PLANET_HOST_MIN: f64 = 0.3;
-pub const DISK_FRAGMENT_MASS: f64 = 1e-4;
-pub const DISK_FRAGMENT_MIN_COUNT: usize = 120;
-pub const FRAG_COUNT_MAX_PLANET: usize = 256;
+/// Mass of one resolved disk fragment. The Moon is assembled by the disk's own
+/// coagulation (plus unresolved pebble accretion), not placed as an embryo, so
+/// the disk is resolved finely enough that the largest initial fragment is only
+/// a modest seed rather than most of the Moon.
+pub const DISK_FRAGMENT_MASS: f64 = 5e-5;
+pub const DISK_FRAGMENT_MIN_COUNT: usize = 240;
+/// Per-event cap on planet-scale disk fragments. Sized so a canonical 2 M_Moon
+/// disk is resolved into several hundred bodies (still inside the O(n²)
+/// collision broad phase, `BH_THRESHOLD` is 600).
+pub const FRAG_COUNT_MAX_PLANET: usize = 512;
 /// Minimum post-impact disk-accretion window before the live Moon completion:
 /// the staged `MoonDiskTiming::PHYSICAL` accretion budget (8 000 steps ≈ 2.3 yr).
 /// The resolved fragments stay visible and evolve for this window; completing
@@ -911,6 +918,15 @@ pub const DISK_MAX_N: usize = 1500;
 pub const DISK_R_MIN: f64 = 3.2;
 pub const DISK_R_MAX: f64 = 6.0;
 pub const DISK_SIGMA_SLOPE: f64 = 2.5;
+
+/// A Moon nucleus must be on a disk-like orbit about its host: a bound,
+/// low-eccentricity body inside the disk's neighbourhood. The impact also
+/// leaves bound *ejecta* (e up to ~0.9, out to tens of R⊕) with the same
+/// `ImpactDebris` origin; those are not disk material and must not be grown
+/// into the Moon.
+pub const MOON_DISK_MAX_ECC: f64 = 0.30;
+pub const MOON_DISK_MAX_A_RE: f64 = 8.0;
+pub const MOON_DISK_MIN_A_RE: f64 = 1.5;
 
 /// Draw a disk radius from Σ(r) ∝ r^-n between `r_in` and `r_out`, by inverse
 /// CDF of the enclosed mass `M(<r) ∝ r^(2-n)`. Exactly one random draw, so
@@ -1005,6 +1021,22 @@ pub const RUBBLE_BOUNCE_VRATIO: f64 = 3.0;
 
 pub const RUBBLE_BOUNCE_E: f64 = 0.35;
 
+/// Gas-phase sticking. Inside a live circumplanetary gas disk, a rubble–rubble
+/// contact whose relative speed is below this fraction of the **local
+/// Keplerian speed** sticks with probability [`RUBBLE_STICK_PROB`] instead of
+/// bouncing. The mutual-escape test alone is wrong for a gas disk: a 300 km
+/// tracer represents an unresolved pebble/clump population, and the mutual
+/// escape of two such tracers is far below the disk's orbital shear, so every
+/// contact would bounce and nothing could ever assemble. The threshold is a
+/// fraction of `v_k` (a shear-scale speed), with the resolved bodies' own
+/// escape-speed merge retained as the low-speed limit.
+pub const RUBBLE_STICK_VK_FRAC: f64 = 0.30;
+
+/// Probability that a gas-phase rubble contact below the sticking threshold
+/// merges. Sticking is not perfectly efficient; a bounce is cooled by the gas
+/// and retried rather than destroying the clump.
+pub const RUBBLE_STICK_PROB: f64 = 0.9;
+
 /// A rubble-pile bounce re-arms the pair after this many time units. This is a
 /// sub-grid regularisation for a resolved disk, not a planet-scale immunity:
 /// a rubble pair that bounces is left at contact by the contact-time
@@ -1021,8 +1053,23 @@ pub const DEBRIS_CAPTURE_HILL_FRAC: f64 = 0.3;
 /// Capture search runs for this many steps before giving up.
 pub const DEBRIS_CAPTURE_STEPS: u32 = 200;
 
+/// Gas-phase capture is deliberately more permissive: a gas-rich protolunar
+/// disk has to coagulate its clumps within its ~10–100 yr lifetime, and the
+/// drag keeps their relative velocities low. The cold (post-gas) rules stay
+/// strict so a passive debris field cannot chain-merge on a flyby.
+pub const DEBRIS_CAPTURE_STEPS_GAS: u32 = 50;
+pub const DEBRIS_CAPTURE_HILL_FRAC_GAS: f64 = 0.45;
+pub const DEBRIS_CAPTURE_VEL_RATIO_GAS: f64 = 1.0;
+
 /// Capture succeeds below this fraction of the Hill velocity.
 pub const DEBRIS_CAPTURE_VEL_RATIO: f64 = 0.5;
+
+/// Maximum mass of a rubble body that is lost to its host inside the Roche
+/// limit. A small clump cannot survive there (the fluid Roche limit is inside
+/// the rigid one), so it rains onto the planet; a lunar-size solid body is
+/// exempt, because it can survive a temporary dip inside the fluid limit and
+/// removing it would destroy the Moon mid-assembly.
+pub const ROCHE_INFALL_MAX_MASS: f64 = 1e-3;
 
 /// Maximum mass a coalescing debris clump can reach before promotion.
 pub const DEBRIS_COALESCE_MAX_MASS: f64 = 0.05;
