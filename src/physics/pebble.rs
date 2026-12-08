@@ -2,6 +2,12 @@
 //!
 //! `Mdot = 2 R_acc Sigma v_rel`, `R_acc = R_H (St/0.1)^(1/3)`,
 //! `v_rel = 2 St eta v_k / (1 + St^2)`. The tracers are the pebble reservoir.
+//!
+//! This is the unresolved-solids channel of the natural Moon formation path:
+//! it grows the dominant bound clump while the gas lives, alongside the
+//! resolved disk's own gas-phase coagulation (`debris::coalesce_debris` and
+//! the gas-sticking rubble branch in `collisions::collide`). Neither channel
+//! triggers a completion; the Moon's final mass and orbit are outcomes.
 
 use super::*;
 
@@ -25,46 +31,67 @@ pub(super) fn pebble_accretion(b: &mut Bodies, dt: f64) {
         return;
     }
     if !(b.time < b.disk_gas_until) {
-        // The circumplanetary gas has ended. Finish the live impact path with
-        // the staged sub-grid completion, exactly once: top the named Moon up
-        // to 1 lunar from the bound leftovers, merge the rest into the host,
-        // and circularise. A positive `disk_gas_until` marks a disk that was
-        // alive; 0.0 marks the completion done (and stays finite for saves).
-        if b.disk_gas_until > 0.0 {
-            b.disk_gas_until = 0.0;
-            super::scenarios::finish_natural_moon(b);
-        }
+        // The circumplanetary gas has ended. The disk's solids are on their
+        // own now: whatever the natural coagulation and the disk's own drag
+        // delivered is the outcome. There is no scripted top-up or forced
+        // circularisation — the Moon's mass and orbit are results of the
+        // resolved disk, not inputs.
         return;
     }
     let n = b.len();
     if n < 3 || !b.parent_cache_valid {
         return;
     }
-    let Some(sat) = (0..n)
-        .find(|&i| !b.dead[i] && b.name[i].as_deref() == Some("Moon") && b.origin[i].is_rubble())
-    else {
-        // Re-designate the largest bound disk oligarch as the Moon (display
-        // convention): the named nucleus may have been absorbed by Earth or a
-        // heavier fragment, and the scenario should follow the winner.
-        let mut best: Option<(f64, usize)> = None;
-        for i in 0..n {
-            if b.dead[i] || !b.origin[i].is_rubble() {
-                continue;
-            }
-            let Some(host) = b.parent_cache.get(i).copied().flatten() else {
-                continue;
-            };
-            if host >= n || !orbit_info(b, i, host).bound {
-                continue;
-            }
-            if best.is_none_or(|(m, _)| b.m[i] > m) {
-                best = Some((b.m[i], i));
-            }
+    // Follow the winner: the Moon is the largest bound rubble satellite of a
+    // planet. The impact-time name is only a starting designation; if another
+    // clump has clearly overtaken it (or the named body is gone or unbound),
+    // the name moves so the pebble pass, the disk torque and the drag
+    // exemption all track the body that is actually assembling.
+    let named = (0..n)
+        .find(|&i| !b.dead[i] && b.name[i].as_deref() == Some("Moon") && b.origin[i].is_rubble());
+    let mut best: Option<(f64, usize)> = None;
+    let mut named_in_set = false;
+    for i in 0..n {
+        if b.dead[i] || !b.origin[i].is_rubble() {
+            continue;
         }
-        if let Some((_, i)) = best {
-            b.name[i] = Some("Moon".to_string());
+        let Some(host) = b.parent_cache.get(i).copied().flatten() else {
+            continue;
+        };
+        if host >= n || !is_planet_kind(b.kind[host]) {
+            continue;
         }
+        // Only disk-like orbits can be the Moon's nucleus. The impact also
+        // leaves bound *ejecta* (high-e fragments out to tens of R⊕) with the
+        // same `ImpactDebris` origin; they are escaping debris, not part of the
+        // circumplanetary disk, and must not be grown into a Moon.
+        let o = orbit_info(b, i, host);
+        if !o.bound
+            || o.ecc > MOON_DISK_MAX_ECC
+            || o.semi_major > MOON_DISK_MAX_A_RE * R_EARTH_GM
+            || o.semi_major < MOON_DISK_MIN_A_RE * R_EARTH_GM
+        {
+            continue;
+        }
+        if Some(i) == named {
+            named_in_set = true;
+        }
+        if best.is_none_or(|(m, _)| b.m[i] > m) {
+            best = Some((b.m[i], i));
+        }
+    }
+    let Some((best_m, best_i)) = best else {
         return;
+    };
+    let sat = match named {
+        Some(i) if named_in_set && b.m[i] * 1.1 >= best_m => i,
+        _ => {
+            if let Some(i) = named {
+                b.name[i] = None;
+            }
+            b.name[best_i] = Some("Moon".to_string());
+            best_i
+        }
     };
     let Some(host) = b.parent_cache.get(sat).copied().flatten() else {
         return;
@@ -114,24 +141,18 @@ pub(super) fn pebble_accretion(b: &mut Bodies, dt: f64) {
         return;
     }
     let r_acc = r_hill * (PEBBLE_STOKES / 0.1).cbrt();
-    let m_iso = (4.0 * std::f64::consts::PI * sigma * rs * rs).powf(1.5) / (3.0 * m_host).sqrt();
+    // Isolation scale for a satellite in a circumplanetary disk: the mass of
+    // its own 3-Hill-radius feeding annulus, `2π r · 2·(3 r_H) · Σ`. This
+    // grows with the satellite (unlike a planetary-disk isolation mass, which
+    // is evaluated once at the target's orbit), and it is what lets a lunar
+    // Moon assemble from a ~2 M_Moon disk instead of stalling near half a
+    // lunar.
+    let m_iso = 12.0 * std::f64::consts::PI * sigma * rs * rs * (m_sat / (3.0 * m_host)).cbrt();
     if m_sat >= m_iso {
-        // The resolved oligarch has reached its isolation mass; the rest of
-        // the assembly is sub-grid. Complete after the disk has had its
-        // accretion window (the disk stays visible and evolves), and **while**
-        // the bound disk still exists: waiting for the physical gas end (tens
-        // of years) drains the leftovers, leaving only the pebble Moon
-        // (measured 0.28 lunar at 20 yr; the completion at ~2.3 yr has ~0.7
-        // lunar to add). `disk_gas_until = 0` is the "completion done" marker.
-        let complete_at = b
-            .last_impact
-            .as_ref()
-            .map(|r| r.time + super::DISK_ACCRETION_WINDOW)
-            .unwrap_or(b.time);
-        if b.time >= complete_at {
-            b.disk_gas_until = 0.0;
-            super::scenarios::finish_natural_moon(b);
-        }
+        // The resolved oligarch has reached its isolation mass: the remaining
+        // reservoir is no longer reachable by this body's feeding zone. No
+        // completion runs; the bound leftovers either join the Moon through
+        // the disk's own coagulation or stay as (real) minor debris.
         return;
     }
     let dm = (2.0 * r_acc * sigma * v_rel * dt).min(0.5 * m_zone);

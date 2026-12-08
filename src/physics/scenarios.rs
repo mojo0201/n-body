@@ -1272,39 +1272,6 @@ pub(super) fn finish_moon_accretion(b: &mut Bodies, earth_id: u64) {
     );
 }
 
-/// The live impact path's late-stage completion. The app resolves a real
-/// circumplanetary disk at the impact and grows the named Moon by pebble
-/// accretion; once the oligarch reaches its isolation mass (the resolved disk
-/// can no longer grow it), this runs the same sub-grid completion as the
-/// staged path: bound leftovers top the Moon up to 1 lunar, the rest
-/// reaccretes onto the host, and the orbit is circularised. Called once by
-/// `pebble_accretion` at the isolation mass (which marks `disk_gas_until = 0`
-/// as the done flag); waiting for the physical gas end instead drains the
-/// leftovers and leaves a pebble-only Moon.
-pub(super) fn finish_natural_moon(b: &mut Bodies) {
-    // The staged path has its own completion; never run the natural one there.
-    if b.origin.contains(&BodyOrigin::MoonEmbryo) {
-        return;
-    }
-    // Only the live path's Moon: a named `ImpactDebris` (or another rubble
-    // origin) from the resolved disk.
-    let Some(moon) = (0..b.len()).find(|&i| {
-        !b.dead[i]
-            && b.name[i].as_deref() == Some("Moon")
-            && b.origin[i].is_rubble()
-            && b.origin[i] != BodyOrigin::MoonEmbryo
-    }) else {
-        return;
-    };
-    let Some(host) = find_parent(b, moon)
-        .filter(|&h| h < b.len() && !b.dead[h] && super::disk_drag::is_planet_kind(b.kind[h]))
-    else {
-        return;
-    };
-    let host_id = b.id[host];
-    finish_moon_accretion(b, host_id);
-}
-
 /// Collapse a half-finished Moon stage to its end state. Used before a save or
 /// a replay snapshot so the world is never stored half-condensed or
 /// half-accreted.

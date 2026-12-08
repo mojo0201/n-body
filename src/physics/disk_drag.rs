@@ -70,7 +70,13 @@ const DRAG_R_MAX_RE: f64 = 40.0;
 /// Per-step cap on `|Δv| / v`, so a pathological state cannot be teleported.
 const DRAG_MAX_FRAC: f64 = 0.05;
 
-const DISK_TORQUE_YEARS: f64 = 100.0;
+/// Timescale on which the draining disk's angular momentum is handed to the
+/// satellite. It is deliberately long compared with the disk lifetime: the
+/// Moon must stay in the disk's feeding zone while it assembles, and the
+/// canonical large-scale recession happens later under Earth's tide. A shorter
+/// value (the old 100 yr) pushed the small seed past the outer disk edge
+/// within a few years, where it could no longer accrete.
+const DISK_TORQUE_YEARS: f64 = 1_000.0;
 const DISK_TORQUE_MAX_FRAC: f64 = 0.01;
 
 /// The draining disk hands its angular momentum to the satellite, which
