@@ -1,8 +1,8 @@
 # AGENTS.md
 
 Operating manual for AI coding agents working in `nbody-rust`: a real-time 3D
-N-body planetary-system simulator in Rust (wgpu + egui + winit), ~61,000 lines
-under `src/` (about 38,600 excluding tests). The physics is the hard part; its
+N-body planetary-system simulator in Rust (wgpu + egui + winit), ~69,000 lines
+under `src/` (about 44,100 excluding tests). The physics is the hard part; its
 own rules live in `src/physics/AGENTS.md`. Three specialised agents expand on
 this file:
 `AGENTS.docs.md` (documentation), `AGENTS.testing.md` (running/CI), and
@@ -18,7 +18,7 @@ Build and run:
 
 Test:
 
-- `cargo test --lib` — 938 headless tests; 17 are `#[ignore]`d.
+- `cargo test --lib` — 947 headless tests; 17 are `#[ignore]`d.
 - `scripts/ci-slow.sh` — the 17 ignored slow tests, run serially, ~30 min. Use before a release or when touching the spawner, early-evolution, or moon code.
 - `scripts/ci.sh` — the whole gate: clippy, rustfmt, unit tests, release headless, CLI contract, examples build, sweep.sh format. Run before pushing.
 

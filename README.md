@@ -640,7 +640,7 @@ body count while building it, so its cap holds for whatever the preset contains
 
 ```
 cargo run --release --bin nbody-rust       # the app
-cargo test --lib                           # 938 headless tests
+cargo test --lib                           # 947 headless tests
 cargo clippy --all-targets -- -D warnings  # what CI enforces
 scripts/ci.sh                              # the whole gate
 scripts/ci-slow.sh                         # the 17 slow tests, ~30 min
@@ -716,3 +716,14 @@ scripts/ci-slow.sh                         # the 17 slow tests, ~30 min
   `planet_true_r` fallback (`ROCKY_R_M_MAX` / `GIANT_R_TABLE`) is used for
   defaults, insights and new bodies; there is no core-size or equation-of-state
   solve.
+- **Spawned moons start at 5 R_planet.** `spawn_moon` draws the semi-major axis
+  from `[5 R_planet, 0.25 r_Hill]`, so a Phobos-like (2.76 R_Mars) satellite
+  cannot be generated; closer moons must be authored in a preset. Lowering the
+  floor would move every seeded moon's draw and re-baseline the spawn census.
+- **Atmosphere retention is a calibration.** `surface_climate`'s
+  `v_esc² / (T_eq · S^¼)` test is the one exponent that puts all nine Solar
+  System bodies in their observed class; it is not a thermal-escape criterion.
+- **The collision broad phase is 2-D.** `cell_key` buckets by (x, y) only, which
+  is the right shape for the disk-like scenes the spawner produces; a genuinely
+  spherical 3-D scene degrades to an O(k²) scan per x–y column (correctness is
+  unaffected — `pair_hit_rr` always tests the true 3-D distance).
