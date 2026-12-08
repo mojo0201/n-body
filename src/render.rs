@@ -1120,6 +1120,13 @@ pub struct Renderer {
     instance_capacity: u64,
     body_count: u32,
     instance_scratch: Vec<BodyInstance>,
+    /// Reused per-frame scratch for the far-to-near sort: unsorted depths, the
+    /// index permutation, the sorted instance buffer and the sorted depths.
+    /// Without these, a frame allocated ~n-sized buffers and threw away the
+    /// `instance_scratch` capacity on every sort.
+    depth_scratch: Vec<f64>,
+    order_scratch: Vec<usize>,
+    by_depth_scratch: Vec<BodyInstance>,
     /// View-space depth of each instance in `instance_scratch`, descending
     /// (far to near). `body_split` uses it to slot the black-hole shadow into
     /// the painter's order.
@@ -1774,6 +1781,25 @@ fn position_of(b: &Bodies, i: usize, positions: Option<&RenderPositions<'_>>) ->
     }
 }
 
+/// Painter's order: far instances first, writing the permuted instances and
+/// their depths into the caller's scratch. `depth` is indexed like `instances`.
+fn sort_far_to_near(
+    instances: &mut Vec<BodyInstance>,
+    depth: &[f64],
+    order: &mut Vec<usize>,
+    sorted: &mut Vec<BodyInstance>,
+    sorted_depth: &mut Vec<f64>,
+) {
+    order.clear();
+    order.extend(0..instances.len());
+    order.sort_by(|&a, &c| depth[c].total_cmp(&depth[a]));
+    sorted.clear();
+    sorted.extend(order.iter().map(|&k| instances[k]));
+    std::mem::swap(instances, sorted);
+    sorted_depth.clear();
+    sorted_depth.extend(order.iter().map(|&k| depth[k]));
+}
+
 impl Renderer {
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
         let cameras = create_camera_resources(device);
@@ -1849,6 +1875,9 @@ impl Renderer {
             instance_capacity,
             body_count: 0,
             instance_scratch: Vec::new(),
+            depth_scratch: Vec::new(),
+            order_scratch: Vec::new(),
+            by_depth_scratch: Vec::new(),
             body_depth: Vec::new(),
             body_split: 0,
             light_scratch: Vec::new(),
@@ -1997,8 +2026,14 @@ impl Renderer {
             self.instance_scratch
                 .reserve(n - self.instance_scratch.capacity());
         }
-        // View-space depth of each instance, for far-to-near drawing.
-        let mut depth: Vec<f64> = Vec::with_capacity(n);
+        // View-space depth of each instance, for far-to-near drawing. Reused
+        // between frames; the old `Vec::with_capacity(n)` allocated one buffer
+        // per frame and the sorted permute reallocated `instance_scratch`.
+        let depth = &mut self.depth_scratch;
+        depth.clear();
+        if depth.capacity() < n {
+            depth.reserve(n - depth.capacity());
+        }
         for i in 0..n {
             if b.kind[i] == BodyKind::BlackHole {
                 continue; // Handled by the dedicated pipeline
@@ -2042,16 +2077,17 @@ impl Renderer {
         // Painter's order: far bodies first. A stable sort leaves a top-down
         // (all depths equal) scene in its old index order. The sorted depths
         // are kept so a black hole can be slotted into the same order.
-        self.body_depth = if !view.is_top_down() || depth.iter().any(|&d| d != 0.0) {
-            let mut order: Vec<usize> = (0..self.instance_scratch.len()).collect();
-            order.sort_by(|&a, &c| depth[c].total_cmp(&depth[a]));
-            let sorted: Vec<BodyInstance> =
-                order.iter().map(|&k| self.instance_scratch[k]).collect();
-            self.instance_scratch = sorted;
-            order.iter().map(|&k| depth[k]).collect()
+        if !view.is_top_down() || depth.iter().any(|&d| d != 0.0) {
+            sort_far_to_near(
+                &mut self.instance_scratch,
+                depth,
+                &mut self.order_scratch,
+                &mut self.by_depth_scratch,
+                &mut self.body_depth,
+            );
         } else {
-            depth
-        };
+            std::mem::swap(&mut self.body_depth, depth);
+        }
         self.body_count = self.instance_scratch.len() as u32;
     }
 
@@ -3166,5 +3202,38 @@ mod tests {
             .hypot((p[1] - q[1]) as f64)
             .hypot((p[2] - q[2]) as f64);
         assert!(w > 0.0, "head-on tail has no width");
+    }
+
+    /// The painter's order is far-to-near, and the permuted depths stay aligned
+    /// with the permuted instances (the black-hole split reads them).
+    #[test]
+    fn body_instances_are_sorted_far_to_near() {
+        let mk = |z: f64| {
+            BodyInstance::new(
+                BodyKind::Planet,
+                BodyOrigin::Spawned,
+                [1.0; 3],
+                0.0,
+                0.0,
+                z,
+                1.0,
+                1.0,
+            )
+        };
+        let mut inst = vec![mk(0.0), mk(5.0), mk(-2.0)];
+        let depth = [0.0, 5.0, -2.0];
+        let (mut order, mut sorted, mut sorted_depth) = (Vec::new(), Vec::new(), Vec::new());
+        sort_far_to_near(
+            &mut inst,
+            &depth,
+            &mut order,
+            &mut sorted,
+            &mut sorted_depth,
+        );
+        let zs: Vec<f32> = inst.iter().map(|i| i.pos[2]).collect();
+        assert_eq!(zs, vec![5.0, 0.0, -2.0], "instances not far-to-near");
+        assert_eq!(sorted_depth, vec![5.0, 0.0, -2.0], "depths misaligned");
+        // The scratch buffer holds the previous instances for reuse.
+        assert_eq!(sorted.len(), 3);
     }
 }

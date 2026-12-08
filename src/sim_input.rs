@@ -251,14 +251,17 @@ impl SimState {
 
     pub(super) fn pick(&self, b: &Bodies, p: [f32; 2], vp: [f32; 2]) -> Option<u64> {
         let view = self.view();
+        // The renderer draws from the presentation overlay whenever it is
+        // active; pick must project the same position or a body drawn at A is
+        // clicked at its live mid-step position B.
+        let overlay = self.presentation.view(b);
         // Nearest to the cursor wins; on a near tie the body closer to the
         // viewer (smaller view-space depth) wins, as it is drawn on top.
         let mut best: Option<(f64, f64, usize)> = None;
         for i in 0..b.len() {
-            // Match the exact position the renderer uses (follow smooth or raw).
-            let pos = match self.follow_smooth {
-                Some((id, pos)) if b.id[i] == id => pos,
-                _ => [b.x[i], b.y[i], b.z[i]],
+            let pos = match overlay.as_ref() {
+                Some(o) => o.get(i),
+                None => [b.x[i], b.y[i], b.z[i]],
             };
             let v = view.project(pos);
             let sx = vp[0] as f64 * 0.5 + v[0] * self.zoom as f64;
@@ -320,5 +323,38 @@ impl SimState {
             }
         };
         self.selected = Some(list[next as usize].1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Picking must hit the body drawn under the cursor: it projects the same
+    /// position the renderer uses, applies the per-kind pixel radius, and
+    /// resolves overlaps to the nearest (then the front-most) body.
+    #[test]
+    fn p_pick_resolves_the_body_under_the_cursor() {
+        let sim = SimState::new();
+        let vp = [800.0, 600.0];
+        let mut b = Bodies::with_capacity(2);
+        b.push(0.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+        // 5 px to the right at the default zoom (0.7), inside both pick radii.
+        b.push(5.0 / 0.7, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+        assert_eq!(
+            sim.pick(&b, [400.0, 300.0], vp),
+            Some(b.id[0]),
+            "the body at the centre was not picked"
+        );
+        assert_eq!(
+            sim.pick(&b, [405.0, 300.0], vp),
+            Some(b.id[1]),
+            "the closer body lost the pick"
+        );
+        assert_eq!(
+            sim.pick(&b, [50.0, 50.0], vp),
+            None,
+            "empty space picked a body"
+        );
     }
 }

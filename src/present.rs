@@ -63,6 +63,8 @@ pub struct RenderPositions<'a> {
     from: Option<Arc<Vec<Pose>>>,
     to: Arc<Vec<Pose>>,
     alpha: f64,
+    /// Simulation-time interval between the snapshot pair.
+    dt: f64,
 }
 
 impl RenderPositions<'_> {
@@ -104,21 +106,22 @@ impl RenderPositions<'_> {
             return live;
         };
         let a = self.alpha.clamp(0.0, 1.0);
-        hermite(from[k].p, from[k].v, self.to[j].p, self.to[j].v, a)
+        hermite(from[k].p, from[k].v, self.to[j].p, self.to[j].v, self.dt, a)
     }
 }
 
-/// Cubic Hermite between two states one `DT` apart. It matches both positions
-/// and both velocities, so a body moving on a curve is drawn *on* that curve
-/// instead of on the chord between the endpoints.
-fn hermite(x0: [f64; 3], v0: [f64; 3], x1: [f64; 3], v1: [f64; 3], u: f64) -> [f64; 3] {
+/// Cubic Hermite between two states `h` apart in simulation time. It matches
+/// both positions and both velocities, so a body moving on a curve is drawn
+/// *on* that curve instead of on the chord between the endpoints. `h` is the
+/// measured interval between the snapshots, not `DT`: a pause or a catch-up
+/// burst can leave them more than one step apart.
+fn hermite(x0: [f64; 3], v0: [f64; 3], x1: [f64; 3], v1: [f64; 3], h: f64, u: f64) -> [f64; 3] {
     let u2 = u * u;
     let u3 = u2 * u;
     let h00 = 2.0 * u3 - 3.0 * u2 + 1.0;
     let h10 = u3 - 2.0 * u2 + u;
     let h01 = -2.0 * u3 + 3.0 * u2;
     let h11 = u3 - u2;
-    let h = DT;
     std::array::from_fn(|k| h00 * x0[k] + h10 * h * v0[k] + h01 * x1[k] + h11 * h * v1[k])
 }
 
@@ -141,6 +144,10 @@ pub struct PresentationClock {
     /// When the last completed step was *measured*, kept apart from `step_at`
     /// because the latter is rebased on a pause or a speed change.
     measured_at: Instant,
+    /// Simulation time of the `to` snapshot, for the interval between the pair.
+    last_time: f64,
+    /// Simulation-time interval between the `from` and `to` snapshots.
+    dt: f64,
 }
 
 impl Default for PresentationClock {
@@ -162,6 +169,8 @@ impl PresentationClock {
             cadence_speed: 0.0,
             was_paused: false,
             measured_at: Instant::now(),
+            last_time: f64::NEG_INFINITY,
+            dt: DT,
         }
     }
 
@@ -178,6 +187,8 @@ impl PresentationClock {
         self.cadence_speed = 0.0;
         self.was_paused = false;
         self.measured_at = Instant::now();
+        self.last_time = f64::NEG_INFINITY;
+        self.dt = DT;
     }
 
     /// Refresh the clock from the live state. `sim_speed` is in simulation
@@ -258,7 +269,29 @@ impl PresentationClock {
                 }
             }
             self.measured_at = now;
-            let next = collect_poses(b);
+            // Recycle the oldest pose buffer: `from` is about to be dropped and
+            // its `Arc` is unique once the previous frame has finished. The
+            // allocator would otherwise see a body-sized Vec per completed step.
+            let mut buf = match self.from.take() {
+                Some(arc) => match Arc::try_unwrap(arc) {
+                    Ok(v) => v,
+                    // Still borrowed by a live frame: fall back to a copy.
+                    Err(arc) => (*arc).clone(),
+                },
+                None => Vec::with_capacity(b.len()),
+            };
+            fill_poses(b, &mut buf);
+            let next = buf;
+            // The interval the pair actually spans, not an assumed `DT`: a
+            // pause/resume or a catch-up burst can leave the two completed
+            // states more than one step apart, and scaling the Hermite
+            // tangents by `DT` then undershoots the arc.
+            self.dt = if first {
+                DT
+            } else {
+                (b.time - self.last_time).max(1e-12)
+            };
+            self.last_time = b.time;
             // The previous completed state stays the "from" side even when the
             // body set changed: a merge or a birth must not snap the rest of
             // the scene, and the id lookup already handles a body that only
@@ -324,12 +357,14 @@ impl PresentationClock {
             from: self.from.clone(),
             to,
             alpha: self.alpha,
+            dt: self.dt,
         })
     }
 }
 
-fn collect_poses(b: &Bodies) -> Vec<Pose> {
-    let mut out = Vec::with_capacity(b.len());
+fn fill_poses(b: &Bodies, out: &mut Vec<Pose>) {
+    out.clear();
+    out.reserve(b.len().saturating_sub(out.capacity()));
     for i in 0..b.len() {
         if b.dead[i] {
             continue;
@@ -342,7 +377,6 @@ fn collect_poses(b: &Bodies) -> Vec<Pose> {
         });
     }
     out.sort_unstable_by_key(|p| p.id);
-    out
 }
 
 #[cfg(test)]
@@ -367,10 +401,12 @@ mod tests {
     }
 
     /// Advance the body one step along +x at a constant velocity, so the
-    /// Hermite tangents describe exactly the motion that took place.
+    /// Hermite tangents describe exactly the motion that took place. `b.time`
+    /// advances by one base step, as a completed physics step does.
     fn step_along_x(b: &mut Bodies, dx: f64) {
         b.x[0] += dx;
         b.vx[0] = dx / DT;
+        b.time += DT;
         b.stats.steps += 1;
     }
 
@@ -423,6 +459,7 @@ mod tests {
         b.y[0] = a * s;
         b.vx[0] = -vc * s;
         b.vy[0] = vc * c;
+        b.time += DT;
         b.stats.steps = 1;
         let t1 = at(t0, STEP_S);
         clock.update_at(&b, SLOW, false, false, false, t1);
@@ -659,6 +696,7 @@ mod tests {
             from: Some(from),
             to,
             alpha: 0.5,
+            dt: DT,
         };
         assert_eq!(view.get(1)[0], 7.0);
     }
@@ -670,7 +708,53 @@ mod tests {
         let x1 = [-4.0, 5.0, 0.5];
         let v0 = [0.1, -0.2, 0.3];
         let v1 = [0.4, 0.5, -0.6];
-        assert_eq!(hermite(x0, v0, x1, v1, 0.0), x0);
-        assert_eq!(hermite(x0, v0, x1, v1, 1.0), x1);
+        assert_eq!(hermite(x0, v0, x1, v1, DT, 0.0), x0);
+        assert_eq!(hermite(x0, v0, x1, v1, DT, 1.0), x1);
+    }
+
+    /// The tangent scale is the interval the snapshot pair actually spans.
+    ///
+    /// A pause/resume or a catch-up burst can leave `from` and `to` more than
+    /// one step apart. On `x(t) = t²` over t ∈ [0, 2] the Hermite with h = 2
+    /// reproduces the parabola exactly at its midpoint; assuming a one-step
+    /// interval (h = 1) gives 1.5 instead of 1.0.
+    #[test]
+    fn hermite_uses_the_snapshot_interval() {
+        let x = hermite([0.0; 3], [0.0; 3], [4.0; 3], [4.0; 3], 2.0, 0.5);
+        assert!(
+            (x[0] - 1.0).abs() < 1e-12,
+            "h = 2 should follow x = t²: got {}",
+            x[0]
+        );
+        assert!(
+            (hermite([0.0; 3], [0.0; 3], [4.0; 3], [4.0; 3], 1.0, 0.5)[0] - 1.5).abs() < 1e-12,
+            "the h = 1 form is the regression this pins"
+        );
+    }
+
+    /// The oldest pose buffer is recycled into the next `to`, so a completed
+    /// step does not allocate a body-sized Vec (the history ring and the pacer
+    /// recopy snapshots every frame at slow playback).
+    #[test]
+    fn pose_buffers_are_recycled() {
+        let mut b = one_body();
+        b.vx[0] = 4.0 / DT;
+        let mut clock = PresentationClock::new();
+        let t0 = Instant::now();
+        clock.update_at(&b, SLOW, false, false, false, t0);
+        // First completed state: `to` = A, `from` = None.
+        let first_to = std::sync::Arc::as_ptr(clock.to.as_ref().unwrap()) as usize;
+        step_along_x(&mut b, 4.0);
+        let t1 = at(t0, STEP_S);
+        clock.update_at(&b, SLOW, false, false, false, t1);
+        // Second: `to` = B, `from` = A.
+        step_along_x(&mut b, 4.0);
+        clock.update_at(&b, SLOW, false, false, false, at(t1, STEP_S));
+        // Third: the oldest buffer A is recycled into `to`.
+        let final_to = std::sync::Arc::as_ptr(clock.to.as_ref().unwrap()) as usize;
+        assert_eq!(
+            final_to, first_to,
+            "the oldest pose buffer was not recycled"
+        );
     }
 }

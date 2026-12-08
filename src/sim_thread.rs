@@ -73,6 +73,14 @@ impl Shared {
     /// no frame draws them. Call with the bodies lock held.
     pub(super) fn world_replaced(&self) {
         self.clear_accum.store(true, Ordering::Release);
+        // Drop any step in flight *now*. The physics loop only notices
+        // `clear_accum` on its next iteration; until then the render thread can
+        // call `settle_step` (an edit on the next frame) and would run a job
+        // built for the old body set against the new one — stale indices in
+        // `by_rung` panic on a smaller world. `bodies` is held here, so this
+        // respects the `bodies -> job` lock order.
+        *lock_ok(&self.job) = None;
+        self.mid_step.store(false, Ordering::Release);
         *lock_ok(&self.orbit_req) = None;
         *lock_ok(&self.orbit_out) = None;
     }
@@ -309,5 +317,38 @@ pub(super) fn physics_loop(sh: Arc<Shared>) {
         if !worked {
             pacer.idle_sleep(speed, paused);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `world_replaced` must drop the step in flight immediately. The physics
+    /// loop only notices `clear_accum` on its next iteration; until then a
+    /// render-thread `settle_step` would run a job built for the old body set
+    /// against the new one (stale `by_rung` indices panic on a smaller world).
+    #[test]
+    fn world_replaced_drops_the_step_in_flight() {
+        let mut b = Bodies::with_capacity(1);
+        b.push(0.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+        let sh = Shared::new(b, false, 1.0);
+        {
+            let mut bodies = lock_ok(&sh.bodies);
+            let job = physics::advance_begin(&mut bodies, physics::DT);
+            assert!(job.is_some(), "a one-body step must produce a job");
+            *lock_ok(&sh.job) = job;
+            sh.mid_step.store(true, Ordering::Release);
+            sh.world_replaced();
+            assert!(
+                lock_ok(&sh.job).is_none(),
+                "the in-flight job survived the world replacement"
+            );
+            assert!(!sh.mid_step.load(Ordering::Acquire));
+        }
+        assert!(
+            sh.clear_accum.load(Ordering::Acquire),
+            "the pacer was not told to drop its backlog"
+        );
     }
 }

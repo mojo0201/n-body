@@ -1,6 +1,5 @@
 //! Split out of the former single-file `ui.rs`; see `mod.rs`.
 
-use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use egui::{Color32, RichText};
@@ -24,13 +23,6 @@ pub(super) fn list_window(
     if st.list_time.elapsed() > Duration::from_millis(300) || st.list_rows.is_empty() {
         refresh_rows(st, b);
         st.list_time = Instant::now();
-    }
-    // Bodies that merged or escaped since the last frame leave the ticked
-    // set. Build the live-id set once: `index_of_id` is a linear scan, so
-    // `retain` with it is O(ticked × n) every frame.
-    if !st.multi.is_empty() {
-        let alive: HashSet<u64> = b.id.iter().copied().collect();
-        st.multi.retain(|id| alive.contains(id));
     }
     let si = st.units_si;
     let mut open = st.show_list;

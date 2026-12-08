@@ -234,11 +234,7 @@ pub(super) fn add_primary_stats(b: &Bodies, s: &mut StatsSnapshot, p: usize) {
         let dy = b.y[i] - b.y[p];
         let dz = b.z[i] - b.z[p];
         let r = (dx * dx + dy * dy + dz * dz).sqrt().max(1e-12);
-        let dvx = b.vx[i] - b.vx[p];
-        let dvy = b.vy[i] - b.vy[p];
-        let dvz = b.vz[i] - b.vz[p];
-        let mu = ph::G * (b.m[p] + b.m[i]);
-        if 0.5 * (dvx * dvx + dvy * dvy + dvz * dvz) - mu / r >= 0.0 {
+        if ph::is_unbound_from_host(b, i, p) {
             s.unbound += 1;
         } else if far.is_none_or(|(_, d)| r > d) {
             far = Some((i, r));

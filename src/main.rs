@@ -771,12 +771,7 @@ impl App {
             gfx.window.set_title(&t);
         }
 
-        let busy = !self.sim.paused
-            || self.sim.spawn_job.is_some()
-            || flashes_active
-            || self.sim.follow
-            || repaint_now
-            || self.sim.orbit_posted > self.sim.orbit_applied;
+        let busy = self.sim.is_busy(flashes_active, repaint_now);
         self.idle_frames = if busy {
             0
         } else {

@@ -320,12 +320,19 @@ impl SimState {
                 return;
             }
         };
+        // Build the world before taking the bodies lock: `restore_save_into`
+        // validates, restores and computes accelerations, which for a large
+        // save is a multi-millisecond job and must not stall the physics thread.
+        let nb = match physics::restore_save_into(&file) {
+            Ok(nb) => nb,
+            Err(e) => {
+                ui_state.set_save_msg(format!("Load failed: {e}"), false);
+                return;
+            }
+        };
         let mut b = shared.lock_for_render();
         let b = &mut *b;
-        if let Err(e) = physics::restore_save(b, &file) {
-            ui_state.set_save_msg(format!("Load failed: {e}"), false);
-            return;
-        }
+        *b = nb;
         // The state loaded: now apply the process-wide switches it recorded.
         physics::apply_saved_switches(&file.app);
         // The load worked, so the old timeline is over. Cleared under the bodies

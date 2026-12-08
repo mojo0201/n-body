@@ -367,6 +367,11 @@ pub struct UiState {
     list_time: Instant,
     pub stats: StatsSnapshot,
     stats_time: Instant,
+    /// Cached adjacent-planet stability table: `(star id, body count, pairs)`.
+    /// The window redraws every frame; the O(n) member scan and the table are
+    /// rebuilt at `stats`'s cadence instead.
+    pub(super) stability_cache: Option<(u64, usize, Vec<ph::PairStability>)>,
+    stability_time: Instant,
 }
 
 /// A fresh random seed that uses all `SEED_LEN` base62 digits, so the text
@@ -583,6 +588,8 @@ impl UiState {
             list_time: old,
             stats: StatsSnapshot::default(),
             stats_time: old,
+            stability_cache: None,
+            stability_time: old,
         }
     }
 }
@@ -1236,7 +1243,13 @@ fn heading_row(ui: &mut egui::Ui, text: &str) {
 /// leave over. `Context::content_rect()` cannot be used as that rect: egui
 /// only subtracts OS notches from it, never panels, so a scale bar pinned to
 /// its bottom edge ends up *underneath* the timeline.
-pub fn draw(root: &mut egui::Ui, ui_state: &mut UiState, view: &ViewInfo, b: &Bodies) -> Actions {
+pub fn draw(
+    root: &mut egui::Ui,
+    ui_state: &mut UiState,
+    view: &ViewInfo,
+    b: &Bodies,
+    positions: Option<&crate::present::RenderPositions<'_>>,
+) -> Actions {
     let ctx = &root.ctx().clone();
     let mut act = Actions::default();
 
@@ -1277,6 +1290,7 @@ pub fn draw(root: &mut egui::Ui, ui_state: &mut UiState, view: &ViewInfo, b: &Bo
         ui_state,
         view,
         b,
+        positions,
     );
     if ui_state.diag.visible {
         diag_window(ctx, ui_state, view, b, &mut act);
@@ -1375,7 +1389,19 @@ fn nice_length(target: f64) -> f64 {
 /// returns the smoothed position from `ViewInfo::follow_smooth`; for
 /// everything else it returns the raw physics position.
 #[inline]
-fn drawn_pos(view: &ViewInfo, b: &Bodies, i: usize) -> (f64, f64, f64) {
+fn drawn_pos(
+    view: &ViewInfo,
+    b: &Bodies,
+    i: usize,
+    positions: Option<&crate::present::RenderPositions<'_>>,
+) -> (f64, f64, f64) {
+    // The renderer draws from the presentation overlay whenever it is active;
+    // every other on-screen position (labels, selection ring, spin axes) must
+    // read the same source or it lags the scene by up to a whole step.
+    if let Some(p) = positions {
+        let v = p.get(i);
+        return (v[0], v[1], v[2]);
+    }
     if let Some((id, pos)) = view.follow_smooth
         && b.id[i] == id
     {
@@ -1422,6 +1448,7 @@ fn draw_overlays(
     st: &UiState,
     view: &ViewInfo,
     b: &Bodies,
+    positions: Option<&crate::present::RenderPositions<'_>>,
 ) {
     if !screen.is_positive() {
         return;
@@ -1432,7 +1459,7 @@ fn draw_overlays(
     if let Some(id) = view.selected
         && let Some(i) = b.index_of_id(id)
     {
-        let (bx, by, bz) = drawn_pos(view, b, i);
+        let (bx, by, bz) = drawn_pos(view, b, i, positions);
         let c = world_to_screen(view, bx, by, bz);
         let r_px = (b.r[i] * view.zoom as f64) as f32 / view.ppp;
         // Ring is 5 points outside the body, or 5 points outside a
@@ -1457,7 +1484,7 @@ fn draw_overlays(
         && let Some(i) = b.index_of_id(id)
         && let Some(axis) = ph::body_spin_axis(b, i)
     {
-        let (bx, by, bz) = drawn_pos(view, b, i);
+        let (bx, by, bz) = drawn_pos(view, b, i, positions);
         let len = (b.r[i] * 4.0).max(12.0 * view.ppp as f64 / view.zoom.max(1e-6) as f64);
         let tip = [bx + axis[0] * len, by + axis[1] * len, bz + axis[2] * len];
         let c = world_to_screen(view, bx, by, bz);
@@ -1477,7 +1504,7 @@ fn draw_overlays(
             if !matches!(b.origin[i], BodyOrigin::Spawned | BodyOrigin::MoonEmbryo) {
                 continue;
             }
-            let (bx, by, bz) = drawn_pos(view, b, i);
+            let (bx, by, bz) = drawn_pos(view, b, i, positions);
             let c = world_to_screen(view, bx, by, bz);
             // Cull off-screen labels — `painter.text` still does layout
             // work even for off-screen glyphs on some backends.
@@ -3473,6 +3500,13 @@ fn refresh_rows(st: &mut UiState, b: &Bodies) {
             }
         })
         .collect();
+
+    // Drop ticked ids that no longer exist here, not every frame: the live-id
+    // set is population-sized and this refresh is already throttled to 300 ms.
+    if !st.multi.is_empty() {
+        let alive: std::collections::HashSet<u64> = b.id.iter().copied().collect();
+        st.multi.retain(|id| alive.contains(id));
+    }
 }
 
 #[cfg(test)]

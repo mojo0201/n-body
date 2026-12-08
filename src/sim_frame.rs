@@ -40,9 +40,23 @@ impl SimState {
         }
 
         let view_info = self.make_view_info(shared, vp, gfx.egui_ctx.pixels_per_point(), b.len());
-        let full_output = gfx.egui_ctx.run_ui(raw_input, |ui| {
-            actions = ui::draw(ui, ui_state, &view_info, &b);
-        });
+        // Presentation-only: at 0.01x a physics step takes ~0.42 s, so draw
+        // between the last two completed states instead of showing a freeze
+        // followed by a jump. Updated *before* the UI so every overlay position
+        // (labels, selection ring, spin axes) matches the rendered scene.
+        self.presentation.update(
+            &b,
+            self.speed * SPEED_SCALE,
+            self.paused,
+            replaying.is_some(),
+            shared.mid_step.load(Ordering::Acquire),
+        );
+        let full_output = {
+            let positions = self.presentation.view(&b);
+            gfx.egui_ctx.run_ui(raw_input, |ui| {
+                actions = ui::draw(ui, ui_state, &view_info, &b, positions.as_ref());
+            })
+        };
         if let Some(t) = actions.timeline.take() {
             self.handle_timeline(t, shared);
         }
@@ -59,16 +73,8 @@ impl SimState {
         if changes_bodies {
             self.presentation.reset();
         }
-        // Presentation-only: at 0.01x a physics step takes ~0.42 s, so draw
-        // between the last two completed states instead of showing a freeze
-        // followed by a jump.
-        self.presentation.update(
-            &b,
-            self.speed * SPEED_SCALE,
-            self.paused,
-            replaying.is_some(),
-            shared.mid_step.load(Ordering::Acquire),
-        );
+        // The actions may have replaced or edited the world; take the overlay
+        // again for the camera, trails and renderer.
         let positions = self.presentation.view(&b);
         // After `view`, so the camera follows what is actually drawn rather than
         // the live columns (see `update_follow`).
@@ -144,6 +150,22 @@ impl SimState {
             &data.comet_tail_verts,
             trail_verts.as_deref(),
         );
+    }
+
+    /// Whether this frame should keep the event loop awake.
+    ///
+    /// A replay that is playing advances its time inside `enter_replay`, which
+    /// only runs on a redraw. With the simulation paused (the usual state while
+    /// scrubbing) nothing else in this predicate is true, so omitting
+    /// `playing` froze the replay after `IDLE_FRAMES` frames.
+    pub(super) fn is_busy(&self, flashes_active: bool, repaint_now: bool) -> bool {
+        !self.paused
+            || self.spawn_job.is_some()
+            || flashes_active
+            || self.follow
+            || self.replay.as_ref().is_some_and(|r| r.playing)
+            || repaint_now
+            || self.orbit_posted > self.orbit_applied
     }
 
     /// Count a frame and, twice a second, refresh fps / steps-per-second.
@@ -411,5 +433,33 @@ impl SimState {
             self.t_inst_accum = 0.0;
             self.t_comet_accum = 0.0;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A replay that is playing advances its time inside `enter_replay`, which
+    /// only runs on a redraw. With the simulation paused (the usual state while
+    /// scrubbing) nothing else in `is_busy` is true, so omitting `playing`
+    /// froze playback after `IDLE_FRAMES` frames.
+    #[test]
+    fn a_playing_replay_keeps_the_frame_loop_awake() {
+        let mut sim = SimState::new();
+        sim.paused = true;
+        assert!(!sim.is_busy(false, false), "an idle paused app must sleep");
+        sim.replay = Some(Replay {
+            time: 0.0,
+            playing: true,
+        });
+        assert!(sim.is_busy(false, false), "a playing replay froze");
+        sim.replay.as_mut().unwrap().playing = false;
+        assert!(!sim.is_busy(false, false));
+        assert!(sim.is_busy(true, false), "a flash keeps the scene moving");
+        assert!(
+            sim.is_busy(false, true),
+            "egui asked for an immediate repaint"
+        );
     }
 }

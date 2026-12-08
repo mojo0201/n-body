@@ -14,6 +14,25 @@ pub(super) fn stability_window(ctx: &egui::Context, st: &mut UiState, view: &Vie
         .and_then(|id| b.index_of_id(id))
         .filter(|&i| b.kind[i] == BodyKind::Star)
         .or_else(|| ph::primary_index(b));
+    // The window redraws every frame. `system_members` scans all bodies and
+    // `system_stability` sorts the planets, so rebuild the table at the stats
+    // cadence (250 ms) rather than at frame rate.
+    let pairs = match star {
+        Some(s) => {
+            let fresh = st.stability_time.elapsed() < Duration::from_millis(250)
+                && matches!(&st.stability_cache, Some((id, n, _)) if *id == b.id[s] && *n == b.len());
+            if fresh {
+                st.stability_cache.as_ref().unwrap().2.clone()
+            } else {
+                let members = super::system_members(b, s);
+                let pairs = ph::system_stability(b, s, &members);
+                st.stability_cache = Some((b.id[s], b.len(), pairs.clone()));
+                st.stability_time = Instant::now();
+                pairs
+            }
+        }
+        None => Vec::new(),
+    };
     egui::Window::new("Stability")
         .open(&mut open)
         .default_pos(WIN_STABILITY)
@@ -27,8 +46,6 @@ pub(super) fn stability_window(ctx: &egui::Context, st: &mut UiState, view: &Vie
                 );
                 return;
             };
-            let members = super::system_members(b, s);
-            let pairs = ph::system_stability(b, s, &members);
             ui.label(
                 RichText::new(format!("{} · {} planets", ph::tag(b, s), pairs.len() + 1))
                     .strong(),
