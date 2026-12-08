@@ -197,11 +197,21 @@ pub fn star_state(m_init: f64, m: f64, age_gyr: f64) -> StarState {
     let massive = m_init >= EVO_MASSIVE_M;
     let post = t_ms * post_ms_frac(m_init);
     let p = ((age_gyr - t_ms) / post).clamp(0.0, 1.0);
-    let (r0, _l0, t0) = ms(m_init, 1.0);
+    // Anchor the post-MS track on the *current* mass: the MS branch above
+    // ends at `ms(m, 1.0)`, so using `m_init` here would jump in radius and
+    // temperature at `t_ms` after significant mass loss (Roche-lobe stripping,
+    // a heavy wind). A non-positive current mass falls back to the initial one.
+    let anchor = if m > 0.0 { m } else { m_init };
+    let (r0, _l0, t0) = ms(anchor, 1.0);
     let smooth_r = |a: f64, c: f64, q: f64| a * (c / a).powf(smoothstep(q));
     let (r, t, phase) = if massive {
-        let r_sg = r0 * 2.0;
+        // Cross the Hertzsprung gap at roughly constant luminosity: a massive
+        // star does not dim by an order of magnitude on its way to the red
+        // supergiant branch. Keeping `R²T⁴` fixed from the MS endpoint gives
+        // `r_sg = r0·(t0/t_sg)²`; the `.max` floor keeps a cool anchor from
+        // shrinking the star at the start of the subgiant phase.
         let t_sg = 10_000.0;
+        let r_sg = (r0 * (t0 / t_sg).powi(2)).max(r0 * 1.05);
         let r_rsg = (EVO_SUPERGIANT_R_SUN * (m_init / (20.0 * M_SUN_ME)).sqrt())
             .clamp(500.0, 1500.0)
             * R_SUN_GM;
@@ -461,11 +471,16 @@ pub struct DwarfState {
 ///   L ∝ M^2.64 · t^-1.3
 /// The radius relaxes toward `physical_radius` on a timescale of
 /// `BD_R_CONTRACT_GYR`, normalized so that at `BD_DEFAULT_AGE_GYR`
-/// the radius matches the static preset value (zero excess).
+/// the radius matches the static preset value (zero excess). The excess is
+/// clamped at zero: past the reference age the contraction term would go
+/// negative and push the radius *below* the mass–radius law, which is not a
+/// state any brown dwarf reaches.
 pub fn bd_state(m: f64, age_gyr: f64) -> DwarfState {
     let mj = m / JUPITER_MASS;
     let age = age_gyr.max(0.0);
-    let shrink = (-age / BD_R_CONTRACT_GYR).exp() - (-BD_DEFAULT_AGE_GYR / BD_R_CONTRACT_GYR).exp();
+    let shrink = ((-age / BD_R_CONTRACT_GYR).exp()
+        - (-BD_DEFAULT_AGE_GYR / BD_R_CONTRACT_GYR).exp())
+    .max(0.0);
     let r = physical_radius(BodyKind::BrownDwarf, m) * (1.0 + BD_R_YOUNG_EXCESS * shrink);
     let t = age.max(BD_AGE_FLOOR_GYR) / BD_DEFAULT_AGE_GYR;
     let l = BD_L_REF * (mj / 80.0).powf(BD_L_MASS_EXP) * t.powf(-BD_L_TIME_EXP);

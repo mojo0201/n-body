@@ -1523,16 +1523,23 @@ fn build_algol(b: &mut Bodies) -> Vec<String> {
     // or a different pre-transfer mass, so the demo uses a purpose-built pair.
     //
     // Donor: 1.2 M☉, 4.75 Gyr (early subgiant, ≈1.9 R☉), so its surface
-    // overfills the Roche lobe at a = 0.0215 AU. Companion: 0.9 M☉, coeval
+    // overfills the Roche lobe at a = 0.0205 AU. Companion: 0.9 M☉, coeval
     // and still on the main sequence. q = 1.33 is below the 1.4 giant-donor
     // stability limit, so this transfers rather than merging.
+    //
+    // The separation is 0.0205 AU rather than the 0.0215 AU that only just
+    // overfilled: the post-MS envelope loss shrinks the donor's radius (the
+    // track follows the *current* mass, so it stays continuous with the MS
+    // endpoint) and the adiabatic expansion widens the orbit, and a 0.0215 AU
+    // pair drops out of contact after the first mass-loss step. The smaller
+    // separation keeps a ~4 % overflow margin through that step.
     let donor_m = 1.2 * M_SUN_ME;
     let companion_m = 0.9 * M_SUN_ME;
     let donor = b.push(0.0, 0.0, 0.0, 0.0, donor_m, BodyKind::Star);
     b.name[donor] = Some("Donor".to_string());
     b.age_gyr[donor] = 4.75;
     b.set_mass(donor, donor_m);
-    let companion = super::presets::push_orbit(b, donor, 0.0215, 0.0, companion_m, 0.0);
+    let companion = super::presets::push_orbit(b, donor, 0.0205, 0.0, companion_m, 0.0);
     b.kind[companion] = BodyKind::Star;
     b.name[companion] = Some("Companion".to_string());
     b.age_gyr[companion] = 4.75;

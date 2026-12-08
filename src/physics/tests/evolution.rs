@@ -1242,3 +1242,41 @@ fn al_wind_accretes_onto_a_close_companion() {
         b.m[s1]
     );
 }
+
+/// The contraction term must not take a brown dwarf below the static
+/// mass–radius law: at the reference age the excess is exactly zero, and for
+/// older ages it stays there (the old formula went negative past 1 Gyr and
+/// returned a radius ~3.6 % below the law).
+#[test]
+fn al_brown_dwarf_radius_never_drops_below_the_law() {
+    let m = 60.0 * JUPITER_MASS;
+    let law = physical_radius(BodyKind::BrownDwarf, m);
+    for age in [1.0, 3.0, 10.0, 100.0] {
+        let st = bd_state(m, age);
+        assert!(
+            st.radius_gm >= law * (1.0 - 1e-15),
+            "age {age}: {} < {law}",
+            st.radius_gm
+        );
+    }
+    assert_eq!(bd_state(m, BD_DEFAULT_AGE_GYR).radius_gm, law);
+}
+
+/// A massive star crosses the Hertzsprung gap at roughly constant luminosity.
+/// The old track doubled the radius while dropping T to 10 000 K, which dimmed
+/// a 20 M☉ star by more than an order of magnitude before the RSG branch.
+#[test]
+fn al_massive_subgiant_keeps_its_luminosity() {
+    let m = 20.0 * M_SUN_ME;
+    let t_ms = star_lifetime_gyr(BodyKind::Star, m);
+    let post = t_ms * EVO_POST_MS_FRAC_MASSIVE;
+    let ms_end = star_state(m, m, t_ms * 0.999_999);
+    for q in [0.05, 0.10, 0.15] {
+        let sub = star_state(m, m, t_ms + post * q);
+        let ratio = sub.luminosity / ms_end.luminosity;
+        assert!(
+            (0.5..=3.0).contains(&ratio),
+            "subgiant q={q} luminosity ratio {ratio}"
+        );
+    }
+}
