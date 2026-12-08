@@ -1121,3 +1121,29 @@ fn account_gw_loss_matches_full_scan() {
         "got {got}, brute {brute}"
     );
 }
+
+/// `total_energy` must ignore bodies that are marked dead but not yet
+/// compacted away.
+///
+/// A killed body keeps its last mass, position and velocity until `compact`,
+/// and `collide` measures the shock energy on either side of a merge — after
+/// `merge_impl` has marked the killer dead. Counting the dead body double-books
+/// the mass the survivor just absorbed, which biased `e_heat`, the post-shock
+/// temperature and the disk gas lifetime.
+#[test]
+fn energy_ignores_dead_bodies() {
+    let mut b = Bodies::with_capacity(4);
+    b.push(0.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+    b.push(1.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+    let live = total_energy(&b).expect("finite energy");
+    // The pair energy is the only contribution: -G m1 m2 / r (softened).
+    let expected = -G / (1.0f64 + SOFT2).sqrt();
+    assert!((live - expected).abs() < 1e-12, "live {live} vs {expected}");
+
+    b.dead[1] = true;
+    let with_dead = total_energy(&b).expect("finite energy");
+    assert!(
+        with_dead.abs() < 1e-12,
+        "total_energy still counts a dead body: {with_dead}"
+    );
+}

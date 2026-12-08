@@ -314,6 +314,23 @@ pub(super) struct BlockJob {
     stale_accel: bool,
 }
 
+/// (Re)build the block's Barnes-Hut tree into `slot`, reusing the arena.
+///
+/// Below `BH_THRESHOLD` the direct path is used and the slot is dropped (as
+/// before). Above it, a rebuild refills the existing node arena instead of
+/// allocating two body-sized buffers, which matters because a block rebuilds
+/// once at the start and again after every collision that changes the set.
+fn build_tree(slot: &mut Option<Tree>, b: &Bodies) {
+    if b.len() < BH_THRESHOLD {
+        *slot = None;
+        return;
+    }
+    match slot {
+        Some(t) => t.rebuild(b),
+        None => *slot = Some(Tree::build(b)),
+    }
+}
+
 impl BlockJob {
     pub(super) fn begin(b: &mut Bodies, dt: f64, kmax: u8) -> BlockJob {
         let ticks = 1u32 << kmax;
@@ -338,12 +355,12 @@ impl BlockJob {
         }
 
         // Build the BH tree once for the whole block. See the doc comment above
-        // for why reuse is safe and when it gets rebuilt.
-        let tree = if b.len() >= BH_THRESHOLD {
-            Some(Tree::build(&*b))
-        } else {
-            None
-        };
+        // for why reuse is safe and when it gets rebuilt. The tree stores
+        // gravitational source masses, so the column must be current before the
+        // build (the first block after a load only has the `push` defaults).
+        fill_grav_mass(b);
+        let mut tree = None;
+        build_tree(&mut tree, b);
         let tree_len = b.len();
 
         // Per-rung index lists and the sorted `hot` set (rung >= 1). Both are
@@ -413,11 +430,10 @@ impl BlockJob {
             // paused. Either remaps every index, so rebuild the tree and the rung
             // lists before the active set is taken from them.
             if b.len() != tree_len {
-                tree = if b.len() >= BH_THRESHOLD {
-                    Some(Tree::build(&*b))
-                } else {
-                    None
-                };
+                // Newborn bodies (fragments) only have the `push` default in
+                // `grav_mass`, so refresh the column before the rebuild.
+                fill_grav_mass(b);
+                build_tree(&mut tree, &*b);
                 tree_len = b.len();
                 rebuild_rung_lists(&*b, kmax, &mut by_rung, &mut bucket_pos, &mut hot);
             }
@@ -492,11 +508,9 @@ impl BlockJob {
             }
             stale_accel = needs_rebuild;
             if needs_rebuild {
-                tree = if b.len() >= BH_THRESHOLD {
-                    Some(Tree::build(&*b))
-                } else {
-                    None
-                };
+                // Same reason as above: a collision may have spawned rubble.
+                fill_grav_mass(b);
+                build_tree(&mut tree, &*b);
                 tree_len = b.len();
                 rebuild_rung_lists(&*b, kmax, &mut by_rung, &mut bucket_pos, &mut hot);
             }

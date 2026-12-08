@@ -20,8 +20,8 @@ use super::*;
 pub(super) const DIRECT_CHUNK: usize = 2048;
 
 /// PN corrections run when some body moves faster than this fraction of
-/// `c`. 1e-5 (about 3 km/s) is below the speed of every planet, so GR
-/// works for ordinary planetary systems.
+/// `c`. 1e-5 is about 3 km/s — far below Mercury's 47 km/s, so GR is active
+/// for ordinary planetary systems, while a quiet system costs one O(n) scan.
 pub(super) const PN_V_OVER_C_MIN: f64 = 1e-5;
 
 /// The 2.5PN drag runs for a pair when `(v_rel / c)^2` is above this value
@@ -387,7 +387,7 @@ pub(super) fn force_direct_on_parallel(b: &Bodies, i: usize) -> (f64, f64, f64, 
 ///   - `s_max[i]` and `w_max[i]` are final at the end of iteration
 ///     `i`, so `dt_limit` is called in place and the separate `dtl`
 ///     pass is skipped.
-fn fill_grav_mass(b: &mut Bodies) {
+pub(super) fn fill_grav_mass(b: &mut Bodies) {
     let n = b.len();
     b.grav_mass.clear();
     b.grav_mass.reserve(n);

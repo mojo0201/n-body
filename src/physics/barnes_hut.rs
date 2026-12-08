@@ -15,6 +15,20 @@ pub(super) const MIN_NODE_SIZE: f64 = 1e-9;
 /// DFS stack; `MIN_NODE_SIZE` bounds effective depth (~50) well below this.
 const MAX_STACK: usize = 1024;
 
+/// Gravitational source mass of body `i`.
+///
+/// Every force path must read the same column: `fill_grav_mass` scales rubble
+/// tracers (`ImpactDebris` / `TidalDebris`) by `RUBBLE_GRAV_FRAC`, and the
+/// direct kernels use that column (`forces.rs`). The tree used to read `m`, so
+/// a resolved disk's self-gravity was 1/`RUBBLE_GRAV_FRAC` = 1000× stronger the
+/// moment a scene crossed `BH_THRESHOLD`, and the same bodies' trajectories
+/// depended on the total body count. Falls back to `m` when the column has not
+/// been filled for this body set (a hand-built `Bodies` in a test).
+#[inline]
+fn gmass(b: &Bodies, i: usize) -> f64 {
+    b.grav_mass.get(i).copied().unwrap_or(b.m[i])
+}
+
 /// One octree cell. `body` encodes the node kind:
 ///   `>= 0` — leaf holding a single body index,
 ///   `-1`   — internal node with children,
@@ -55,31 +69,36 @@ impl Node {
 /// Flat arena of all nodes. Index 0 is the root after `build` returns.
 pub struct Tree {
     pub(super) nodes: Vec<Node>,
-}
-
-/// Unstable partition of `idx` so that all elements satisfying `pred` come
-/// first. Returns the split point. Works in place with a single pass.
-pub(super) fn partition_in_place(idx: &mut [u32], mut pred: impl FnMut(u32) -> bool) -> usize {
-    let mut lo = 0;
-    let mut hi = idx.len();
-    while lo < hi {
-        if pred(idx[lo]) {
-            lo += 1;
-        } else {
-            hi -= 1;
-            idx.swap(lo, hi);
-        }
-    }
-    lo
+    /// Reused build scratch: the body indices in octant-partition order. Kept
+    /// on the tree so `rebuild` allocates nothing in the steady state.
+    idx: Vec<u32>,
 }
 
 impl Tree {
-    /// Build the full tree. The root cell is a square covering the body
+    /// Build the full tree. The root cell is a cube covering the body
     /// bounding box with margin, so all bodies fall strictly inside.
     pub fn build(b: &Bodies) -> Self {
+        let mut tree = Tree {
+            nodes: Vec::new(),
+            idx: Vec::new(),
+        };
+        tree.rebuild(b);
+        tree
+    }
+
+    /// Rebuild `self` from `b`, reusing the node arena and the index buffer.
+    ///
+    /// The block stepper rebuilds once per block and again after any collision
+    /// that changes the body set, so at n ≥ `BH_THRESHOLD` this saves two
+    /// multi-hundred-kilobyte allocations per base step. The result is
+    /// identical to `Tree::build`: same octant order, same node indices, same
+    /// moments, so every force derived from it is unchanged.
+    pub fn rebuild(&mut self, b: &Bodies) {
         let n = b.len();
+        self.nodes.clear();
+        self.idx.clear();
         if n == 0 {
-            return Tree { nodes: Vec::new() };
+            return;
         }
         let (mut xmin, mut xmax, mut ymin, mut ymax) = (
             f64::INFINITY,
@@ -100,19 +119,38 @@ impl Tree {
         let cy = (ymin + ymax) * 0.5;
         let cz = (zmin + zmax) * 0.5;
         let size = (xmax - xmin).max(ymax - ymin).max(zmax - zmin).max(1.0) * 0.5 + 1.0;
-        let mut idx: Vec<u32> = (0..n as u32).collect();
+        self.idx.extend(0..n as u32);
         // Flat arena: the root is index 0 and every internal node's children
         // are appended in octant order immediately after it (depth first). One
-        // allocation per build (a binary-octree over n bodies has at most
+        // arena for the whole tree (a binary-octree over n bodies has at most
         // 2n - 1 nodes; a chain of single-child cells grows it, which `Vec`
         // handles), no per-octant `Vec`, and no index-fixup pass — a child's
         // slot is reserved before it is filled, so its index is known up front.
-        let mut nodes: Vec<Node> = Vec::with_capacity(2 * n - 1);
-        nodes.push(Node::empty());
-        fill_subtree(b, &mut idx, cx, cy, cz, size, 0, &mut nodes);
-        Tree { nodes }
+        // `reserve` keeps the previous block's capacity when it is larger.
+        self.nodes.reserve(2 * n - 1);
+        self.nodes.push(Node::empty());
+        let Tree { nodes, idx } = self;
+        fill_subtree(b, idx, cx, cy, cz, size, 0, nodes);
     }
+}
 
+/// Unstable partition of `idx` so that all elements satisfying `pred` come
+/// first. Returns the split point. Works in place with a single pass.
+pub(super) fn partition_in_place(idx: &mut [u32], mut pred: impl FnMut(u32) -> bool) -> usize {
+    let mut lo = 0;
+    let mut hi = idx.len();
+    while lo < hi {
+        if pred(idx[lo]) {
+            lo += 1;
+        } else {
+            hi -= 1;
+            idx.swap(lo, hi);
+        }
+    }
+    lo
+}
+
+impl Tree {
     /// Acceleration on body `i` plus a suggested timestep limit.
     ///
     /// Walks the tree with an explicit stack, accepting a node either as a
@@ -124,7 +162,8 @@ impl Tree {
         let xi = b.x[i];
         let yi = b.y[i];
         let zi = b.z[i];
-        let mi = b.m[i];
+        // Source mass for the step limiter: the same column the force uses.
+        let mi = gmass(b, i);
         let vxi = b.vx[i];
         let vyi = b.vy[i];
         let vzi = b.vz[i];
@@ -317,8 +356,11 @@ fn fill_subtree(
 }
 
 /// A leaf holding exactly one body (centre of the cell if it is massless).
+///
+/// The mass is the gravitational source mass (`gmass`), not the inertial one,
+/// so a leaf and an internal node feed the same value to the force sum.
 fn single_body_leaf(b: &Bodies, i: usize, cx: f64, cy: f64, cz: f64, size: f64) -> Node {
-    let m = b.m[i];
+    let m = gmass(b, i);
     let (com_x, com_y, com_z) = if m > 0.0 {
         (b.x[i], b.y[i], b.z[i])
     } else {
@@ -339,6 +381,9 @@ fn single_body_leaf(b: &Bodies, i: usize, cx: f64, cy: f64, cz: f64, size: f64) 
 }
 
 /// A leaf standing for several bodies too close to separate (`body == -2`).
+///
+/// Mass and centre of mass must come from the same column, or the node would
+/// weight positions by inertial mass while contributing a different total mass.
 fn collapsed_leaf(b: &Bodies, indices: &[u32], cx: f64, cy: f64, cz: f64, size: f64) -> Node {
     let mut total_m = 0.0;
     let mut com_x = 0.0;
@@ -346,10 +391,11 @@ fn collapsed_leaf(b: &Bodies, indices: &[u32], cx: f64, cy: f64, cz: f64, size: 
     let mut com_z = 0.0;
     for &i in indices {
         let i = i as usize;
-        total_m += b.m[i];
-        com_x += b.m[i] * b.x[i];
-        com_y += b.m[i] * b.y[i];
-        com_z += b.m[i] * b.z[i];
+        let mi = gmass(b, i);
+        total_m += mi;
+        com_x += mi * b.x[i];
+        com_y += mi * b.y[i];
+        com_z += mi * b.z[i];
     }
     let (com_x, com_y, com_z) = if total_m > 0.0 {
         (com_x / total_m, com_y / total_m, com_z / total_m)

@@ -1321,11 +1321,18 @@ pub(super) fn q_star_d(b: &Bodies, big: usize, small: usize) -> f64 {
     q_star_gravity_at(rho_sim, b.r[big], gamma) + q_star_strength(b, big)
 }
 
-/// Draw `n` fragment masses from a power-law distribution with slope
-/// `FRAG_SLOPE`, spanning `FRAG_DYN_RANGE` (largest / smallest mass),
-/// then rescale so the total is exactly `md`. Inverse-CDF sampling; the
-/// single rescale means the masses sum to `md` to round-off.
+/// Draw `n` fragment masses from a collisional-cascade distribution spanning
+/// `FRAG_DYN_RANGE` (largest / smallest mass), then rescale so the total is
+/// exactly `md`. Inverse-CDF sampling; the single rescale means the masses sum
+/// to `md` to round-off.
+///
+/// `beta` is the cumulative *mass* exponent. `FRAG_SLOPE` is the cumulative
+/// *size* slope (see its docs), so with `m ∝ D³` the population has
+/// `N(>m) ∝ m^-(FRAG_SLOPE/3)` and `dN/dm ∝ m^-(1 + FRAG_SLOPE/3)`. Because
+/// `beta < 1` there is no finite mean per draw, which is why
+/// `ad_frag_masses_sum_and_skew` measures the spread across many draws.
 pub(super) fn frag_masses(rng: &mut XorShift, n: usize, md: f64) -> Vec<f64> {
+    // Cumulative mass exponent: `FRAG_SLOPE` is the size slope and m ∝ D³.
     let beta = FRAG_SLOPE / 3.0;
     let hi = FRAG_DYN_RANGE.powf(-beta);
     let mut v: Vec<f64> = (0..n)
@@ -2232,7 +2239,26 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
     );
     align_pole(b, rem);
     cap_spin(b, rem, spawns);
-    record.e_heat = (e_pre - total_energy(b).unwrap_or(e_pre)).max(0.0);
+    // Mechanical-energy ledger: the pre-impact pair against the live survivors
+    // **plus** the ejecta. The fragments are still queued in `spawns` here —
+    // they are pushed onto `b` only at the end of the pass — so a `total_energy`
+    // of `b` alone would book the vanished ejecta mass as heat. `total_energy`
+    // skips dead bodies (the killer is still in the arrays), which is what makes
+    // this difference the impact's own loss.
+    let mut e_after = total_energy(b).unwrap_or(e_pre);
+    for s in &spawns[s0..] {
+        e_after += 0.5 * s.m * (s.vx * s.vx + s.vy * s.vy + s.vz * s.vz);
+        for k in 0..b.len() {
+            if b.dead[k] || !(b.m[k] > 0.0) {
+                continue;
+            }
+            let dx = s.x - b.x[k];
+            let dy = s.y - b.y[k];
+            let dz = s.z - b.z[k];
+            e_after -= G * s.m * b.m[k] / (dx * dx + dy * dy + dz * dz + SOFT2).sqrt();
+        }
+    }
+    record.e_heat = (e_pre - e_after).max(0.0);
     // Shock heating, shared over the colliding mass. The survivor and the
     // freshly ejected disk carry the same bulk temperature (the ejecta is the
     // shocked mantle); it sets the vapour fraction and the gas lifetime.

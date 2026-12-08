@@ -718,6 +718,35 @@ fn j_compact_remaps_parent_cache() {
     assert_eq!(c.parent_cache, vec![None, Some(2), Some(1)]);
 }
 
+/// `compact()` must survive a `parent_cache` that has been dropped.
+///
+/// The cache's only legal lengths are 0 and `n` (`assert_columns_consistent`),
+/// and `copy_from` deliberately leaves it empty — the snapshot/replay path
+/// depends on that. The copy loop used to index the cache unconditionally, so
+/// the first death in a `copy_from`-built `Bodies` panicked with "index out of
+/// bounds: the len is 0".
+#[test]
+fn j_compact_survives_a_dropped_parent_cache() {
+    let mut src = Bodies::with_capacity(4);
+    src.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    src.push(10.0, 0.0, 0.0, 0.1, 1.0, BodyKind::Planet);
+    src.push(20.0, 0.0, 0.0, 0.1, 1.0, BodyKind::Planet);
+    src.refresh_parent_cache();
+
+    let mut b = Bodies::with_capacity(4);
+    b.copy_from(&src);
+    assert!(b.parent_cache.is_empty(), "copy_from drops the cache");
+    // A live body after a dead one is what makes `compact` shift indices.
+    b.dead[1] = true;
+    b.compact();
+    b.assert_columns_consistent();
+    assert_eq!(b.len(), 2);
+    assert!(b.parent_cache.is_empty(), "a dropped cache stays dropped");
+    assert!(!b.parent_cache_valid, "a dropped cache is not valid");
+    assert_eq!(b.m[1], 1.0, "compact lost a body");
+    assert_eq!(b.id[1], 3, "compact shifted the wrong body");
+}
+
 /// Every per-body column survives `push`, `compact` and `copy_from` with the
 /// same length.
 ///

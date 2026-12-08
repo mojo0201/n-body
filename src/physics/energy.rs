@@ -19,6 +19,13 @@ const PE_PAR_THRESHOLD: usize = 128;
 /// cheaply refuse to compute an O(n²) diagnostic on huge systems
 /// instead of stalling the frame.  The same cap is enforced (silently)
 /// by `energy_dissipated_pct`, so the two stay consistent.
+///
+/// Bodies marked `dead` are skipped, matching `total_momentum`. A killed body
+/// keeps its last mass, position and velocity until `compact`, and counting it
+/// books its mass twice once a merge has moved that mass into the survivor.
+/// `collide` measures its shock energy on either side of a merge, so a dead
+/// body in the sum biases `ImpactRecord::e_heat` — and with it the post-shock
+/// temperature and the disk gas lifetime (`disk_gas_years`).
 pub fn total_energy(b: &Bodies) -> Option<f64> {
     let n = b.len();
     if n > ENERGY_MAX_N {
@@ -30,6 +37,9 @@ pub fn total_energy(b: &Bodies) -> Option<f64> {
     // compiler keep them in registers across the square.
     let ke: f64 = (0..n)
         .map(|i| {
+            if b.dead[i] {
+                return 0.0;
+            }
             let vx = b.vx[i];
             let vy = b.vy[i];
             let vz = b.vz[i];
@@ -50,12 +60,19 @@ pub fn total_energy(b: &Bodies) -> Option<f64> {
 /// placement, and `-x + y == y - x` in IEEE 754.
 #[inline]
 fn row_pe(b: &Bodies, i: usize, n: usize) -> f64 {
+    // A dead body is not part of the system any more (see `total_energy`).
+    if b.dead[i] {
+        return 0.0;
+    }
     let xi = b.x[i];
     let yi = b.y[i];
     let zi = b.z[i];
     let gmi = -G * b.m[i];
     let mut s = 0.0;
     for m in (i + 1)..n {
+        if b.dead[m] {
+            continue;
+        }
         let dx = b.x[m] - xi;
         let dy = b.y[m] - yi;
         let dz = b.z[m] - zi;

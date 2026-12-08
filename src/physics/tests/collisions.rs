@@ -499,9 +499,10 @@ fn ac_rubble_bounce_noop_on_graze() {
 // ===========================================================================
 /// Fragments must (a) sum exactly to the requested total, (b) all be
 /// positive, and (c) have a heavy-tailed size distribution — the Pareto
-/// slope `FRAG_SLOPE/3 = 0.95 < 1` has an infinite mean per draw, so the
-/// variance must be measured across many draws rather than relied on
-/// within one.
+/// exponent is the cumulative *mass* slope `FRAG_SLOPE/3 = 0.95 < 1` (the
+/// constant itself is the cumulative *size* slope), so the mean per draw is
+/// infinite and the variance must be measured across many draws rather than
+/// relied on within one.
 #[test]
 fn ad_frag_masses_sum_and_skew() {
     let mut rng = XorShift::new(11);
@@ -518,8 +519,8 @@ fn ad_frag_masses_sum_and_skew() {
         }
     }
 
-    // The Pareto tail (FRAG_SLOPE = 2.85 → beta = 0.95 < 1) has infinite
-    // mean, so a *single* draw's CV is not reliable. Average it.
+    // The Pareto tail (cumulative mass exponent beta = FRAG_SLOPE/3 = 0.95 < 1)
+    // has infinite mean, so a *single* draw's CV is not reliable. Average it.
     for n in [5, 20] {
         let draws = 100;
         let mut cv_sum = 0.0;

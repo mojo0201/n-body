@@ -312,6 +312,91 @@ fn l_bh_vs_direct_random() {
     );
 }
 
+/// The tree must use the **gravitational** source mass, not the inertial one.
+///
+/// `fill_grav_mass` scales rubble tracers by `RUBBLE_GRAV_FRAC` (a tracer
+/// stands for an unresolved pebble/clump population), and the direct kernels
+/// read that column. The tree read `m`, so a resolved impact disk's self-gravity
+/// was 1000× stronger the moment a scene crossed `BH_THRESHOLD` — the same
+/// bodies' trajectories depended on the total body count. One rubble source and
+/// one target is enough to pin it: the tree and the direct sum must agree.
+#[test]
+fn l_bh_vs_direct_uses_grav_mass() {
+    let mut b = Bodies::with_capacity(4);
+    b.push(0.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+    let source = b.push(1.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+    b.origin[source] = BodyOrigin::ImpactDebris;
+    fill_grav_mass(&mut b);
+    assert!(
+        b.grav_mass[source] < 1e-2 * b.m[source],
+        "fill_grav_mass must scale a rubble tracer's gravitational mass"
+    );
+
+    let tree = Tree::build(&b);
+    let (direct, _, _, _) = force_direct_on(&b, 0);
+    let (tree_a, _, _, _) = tree.accel_for(&b, 0);
+    assert!(direct > 0.0);
+    assert!(
+        (tree_a - direct).abs() <= 1e-9 * direct.abs(),
+        "tree accel {tree_a:.6e} vs direct {direct:.6e}: the tree ignored grav_mass"
+    );
+}
+
+/// `Tree::rebuild` (the block stepper's allocation-free path) must produce a
+/// tree bit-identical to `Tree::build`.
+///
+/// The node arena and the index buffer are reused across blocks, so a node
+/// left behind by `clear`, or a shift in the octant partition order, would show
+/// up as a force change that appears only on the *second* block of a run. The
+/// rebuild here is driven from a different body count and different positions
+/// first, so the arena really is dirty.
+#[test]
+fn l_bh_rebuild_matches_build() {
+    let mut b = Bodies::with_capacity(128);
+    b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let mut rng = XorShift::new(99);
+    for _ in 0..127 {
+        let a = 2.0 + 80.0 * rng.next_f64();
+        let th = rng.next_f64() * std::f64::consts::TAU;
+        let vc = (G * M_SUN_ME / a).sqrt();
+        b.push(
+            a * th.cos(),
+            a * th.sin(),
+            vc * th.cos(),
+            vc * th.sin(),
+            0.5,
+            BodyKind::Planet,
+        );
+    }
+    let fresh = Tree::build(&b);
+    let mut reused = Tree::build(&b);
+    let mut dirty = b.clone();
+    for i in 0..dirty.len() {
+        dirty.x[i] *= 1.5;
+    }
+    dirty.dead[3] = true;
+    reused.rebuild(&dirty);
+    reused.rebuild(&b);
+
+    assert_eq!(reused.nodes.len(), fresh.nodes.len(), "node count changed");
+    for (a, c) in fresh.nodes.iter().zip(reused.nodes.iter()) {
+        assert_eq!(a.body, c.body, "leaf/internal identity changed");
+        assert_eq!(a.children, c.children, "child indices changed");
+        assert_eq!(
+            (a.cx, a.cy, a.cz, a.size, a.m, a.com_x, a.com_y, a.com_z),
+            (c.cx, c.cy, c.cz, c.size, c.m, c.com_x, c.com_y, c.com_z),
+            "node moments changed across a rebuild"
+        );
+    }
+    for i in 0..b.len() {
+        assert_eq!(
+            fresh.accel_for(&b, i),
+            reused.accel_for(&b, i),
+            "rebuild changed the force on body {i}"
+        );
+    }
+}
+
 /// A body's own leaf must be skipped: an isolated body feels zero force
 /// from itself. Guards against the tree walk including the query body's
 /// own node in its sum.

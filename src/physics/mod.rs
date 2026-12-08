@@ -849,7 +849,14 @@ pub const DEBRIS_MIN_MASS_FLOOR: f64 = 1e-12;
 /// `collisions::promote_founder_name`.
 pub const PROTO_EARTH_IMPACT_MIN: f64 = 0.01;
 
-/// Power-law slope of the fragment mass distribution: dN/dm ∝ m^-slope.
+/// Cumulative **size**-distribution slope of the fragment population.
+///
+/// `collisions::frag_masses` samples `m ∝ (1 − u·(1 − 1/hi))^(−1/β)` with
+/// `β = FRAG_SLOPE/3`: β is the cumulative *mass* exponent, and since `m ∝ D³`
+/// the cumulative *size* exponent is `3β = FRAG_SLOPE`. 2.85 is the classical
+/// collisional-cascade value (Dohnanyi 1969 gives 2.5; observed families span
+/// 2.5–3), which is why the sampler divides by 3 rather than using the
+/// constant directly.
 pub const FRAG_SLOPE: f64 = 2.85;
 
 /// Dynamic range (largest / smallest fragment mass) produced by one collision.
@@ -1861,8 +1868,9 @@ pub struct Bodies {
     pub y: Vec<f64>,
     pub vx: Vec<f64>,
     pub vy: Vec<f64>,
-    /// Out-of-plane position and velocity. Zero everywhere until the 3D work
-    /// lands; nothing reads them yet.
+    /// Out-of-plane position and velocity, completing the 3D state. Every
+    /// force, collision, tide and orbit helper reads them; planar spawns leave
+    /// both at zero.
     pub z: Vec<f64>,
     pub vz: Vec<f64>,
     pub ax: Vec<f64>,
@@ -2426,6 +2434,16 @@ impl Bodies {
             return;
         }
         let old_n = self.len();
+        // `parent_cache` is a cache, not a column: its legal lengths are 0 and
+        // `old_n` (see `assert_columns_consistent`), and `copy_from` leaves it
+        // empty. Normalise a partial cache to "dropped" *before* the copy loop
+        // below indexes it, or a `Bodies` built by `copy_from` panics the first
+        // time a body dies.
+        let remap_cache = self.parent_cache.len() == old_n;
+        if !remap_cache {
+            self.parent_cache.clear();
+            self.parent_cache_valid = false;
+        }
         // old index -> new index (usize::MAX for removed bodies).
         let mut remap = vec![usize::MAX; old_n];
         let mut write = 0;
@@ -2470,7 +2488,9 @@ impl Bodies {
                 self.pole[write] = self.pole[read];
                 self.disrupting[write] = self.disrupting[read];
                 self.coalesce_counter[write] = self.coalesce_counter[read];
-                self.parent_cache[write] = self.parent_cache[read];
+                if remap_cache {
+                    self.parent_cache[write] = self.parent_cache[read];
+                }
                 self.age_gyr[write] = self.age_gyr[read];
                 self.m_init[write] = self.m_init[read];
                 self.rlof[write] = self.rlof[read];
@@ -2515,7 +2535,9 @@ impl Bodies {
         self.pole.truncate(write);
         self.disrupting.truncate(write);
         self.coalesce_counter.truncate(write);
-        self.parent_cache.truncate(write);
+        if remap_cache {
+            self.parent_cache.truncate(write);
+        }
         self.age_gyr.truncate(write);
         self.m_init.truncate(write);
         self.rlof.truncate(write);
