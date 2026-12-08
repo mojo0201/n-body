@@ -953,7 +953,11 @@ pub const DEBRIS_ANGLE_JIT: f64 = 0.4;
 /// Angular gap (fraction of 2π) between adjacent debris fragments.
 pub const DEBRIS_GAP_FRAC: f64 = 0.1;
 
-/// Time (simulation units) a newborn fragment is immune to further collisions.
+/// Time (simulation units) a newborn fragment is immune to further *swept*
+/// collisions. An immune body that is already overlapping another is in real
+/// contact and is still resolved: without that, a newborn disk fragment can
+/// pass through a planet's softened core, be slingshot to an unphysical speed,
+/// and later cancel the planet's orbital velocity when it merges.
 /// Resolved planet-scale pairs are not immune: the contact-time resolution
 /// leaves them separating, and `collide` ignores a separating overlap. Rubble
 /// bounces use the shorter `RUBBLE_BOUNCE_IMMUNITY`.

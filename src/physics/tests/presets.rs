@@ -3781,6 +3781,64 @@ fn moon_finish_seed_collapses_the_stage() {
     );
 }
 
+/// The live giant impact must leave Earth on a stable heliocentric orbit.
+///
+/// Regression: a newborn disk fragment that stayed immune while overlapping
+/// Earth could tunnel through the softened core, gain an unphysical velocity
+/// and later merge with Earth. The (physically correct) conservation of that
+/// momentum cancelled Earth's orbital velocity, and Earth free-fell into the
+/// Sun ~35 days after the impact (measured t = 179 d, Sun impact at 241 d).
+#[test]
+fn moon_impact_leaves_earth_on_a_stable_orbit() {
+    let _mode = physical();
+    let sc = find_scenario("moon_impact").unwrap();
+    let mut b = Bodies::with_capacity(0);
+    sc.spawn(&mut b);
+    let run = sc.apply(&mut b);
+    let _drag = DiskDragMode::set(run.disk_drag);
+    let mut steps = 0;
+    while b.stats.impacts == 0 && steps < 20_000 {
+        advance(&mut b, DT);
+        steps += 1;
+    }
+    let earth_id = b.id[scenario_body(&b, "Earth")];
+    let sun_mass = b.m[b
+        .name
+        .iter()
+        .position(|n| n.as_deref() == Some("Sun"))
+        .unwrap()];
+    // The slingshot (and Earth's loss) happened within 360 steps; 500 steps
+    // cover the immediate aftermath (Earth is already on the plunge if the
+    // overlap bug returns) without making the fast suite slow.
+    for _ in 0..500 {
+        advance(&mut b, DT);
+    }
+    let earth = b.index_of_id(earth_id).expect("Earth was destroyed");
+    let sun = b
+        .name
+        .iter()
+        .position(|n| n.as_deref() == Some("Sun"))
+        .expect("Sun was destroyed");
+    let o = orbit_info(&b, earth, sun);
+    eprintln!(
+        "post-impact Earth orbit: a {:.4} AU, e {:.4}, bound {}",
+        o.semi_major / au_in_gm(),
+        o.ecc,
+        o.bound
+    );
+    assert!(o.bound, "Earth is not bound to the Sun");
+    assert!(
+        (0.9..=1.1).contains(&(o.semi_major / au_in_gm())),
+        "Earth's orbit changed: a = {:.3} AU",
+        o.semi_major / au_in_gm()
+    );
+    assert!(o.ecc < 0.1, "Earth's orbit is too eccentric: {}", o.ecc);
+    assert!(
+        (b.m[sun] / sun_mass - 1.0).abs() < 1e-6,
+        "the Sun's mass changed"
+    );
+}
+
 /// The app's live path (the collision's own debris, no rebuilt disk) must keep
 /// the collision's emergent day through the gas-end completion: the giant
 /// impact leaves ~5 h, and the leftover-disk merges must not invent angular

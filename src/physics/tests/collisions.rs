@@ -181,23 +181,86 @@ fn m_find_collisions_hash_matches_bruteforce() {
     assert!(!pairs.is_empty(), "test should produce collisions");
 }
 
-/// Immunity is the mechanism that prevents a resolved pair from being
-/// re-resolved on the same step. Both sides must be able to trigger it.
+/// Immunity suppresses only *swept, non-overlapping* re-encounters. An immune
+/// newborn body that is already overlapping is in real contact and must be
+/// resolved; otherwise it can pass through a planet, be flung by the softened
+/// core, and later cancel the planet's orbital velocity when it merges.
 #[test]
 fn m_find_collisions_respects_immunity() {
+    // Overlapping immune pair: still returned (a real contact).
     let mut b = Bodies::with_capacity(2);
     b.push(0.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
     let r = b.contact_r(0);
     b.push(r - 0.001, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
-    // Sanity: without immunity, they collide.
     assert_eq!(find_collisions(&b, false, DT), vec![(0, 1)]);
-    // Now make body 0 immune.
     b.imm[0] = 10.0;
-    assert!(find_collisions(&b, false, DT).is_empty());
-    // And immune on the other body.
+    assert_eq!(
+        find_collisions(&b, false, DT),
+        vec![(0, 1)],
+        "an overlap is a real contact even when immune"
+    );
     b.imm[0] = 0.0;
     b.imm[1] = 10.0;
-    assert!(find_collisions(&b, false, DT).is_empty());
+    assert_eq!(
+        find_collisions(&b, false, DT),
+        vec![(0, 1)],
+        "immunity on either side must not hide an overlap"
+    );
+
+    // Swept, non-overlapping pair: immunity suppresses the re-encounter.
+    let mut s = Bodies::with_capacity(2);
+    s.push(0.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+    let r = s.contact_r(0);
+    // The current separation 3r is outside the 2r contact sum, but the
+    // `_p -> x` segment starts at -2r and crosses the sphere.
+    let i = s.push(3.0 * r, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+    s._px[i] = -2.0 * r;
+    assert_eq!(
+        find_collisions(&s, true, DT),
+        vec![(0, 1)],
+        "sanity: the swept segment must hit"
+    );
+    s.imm[i] = 10.0;
+    assert!(
+        find_collisions(&s, true, DT).is_empty(),
+        "immunity must suppress a swept non-overlap"
+    );
+    s.imm[i] = 0.0;
+    s.imm[0] = 10.0;
+    assert!(
+        find_collisions(&s, true, DT).is_empty(),
+        "immunity on the planet side must suppress it too"
+    );
+}
+
+/// Regression for the Earth-into-Sun bug: a newborn rubble fragment that is
+/// overlapping a planet must merge immediately, not tunnel through the
+/// softened core and return with an unphysical velocity.
+#[test]
+fn m_immune_rubble_overlapping_a_planet_is_merged() {
+    let mut b = Bodies::with_capacity(3);
+    let sun = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let a = au_in_gm();
+    let v = (G * (M_SUN_ME + 1.0) / a).sqrt();
+    let planet_idx = b.push(a, 0.0, 0.0, v, 1.0, BodyKind::Planet);
+    let planet_id = b.id[planet_idx];
+    let r = b.contact_r(planet_idx);
+    let frag = b.push(a + 0.5 * r, 0.0, 0.0, v - 5.0, 1e-4, BodyKind::Planet);
+    b.origin[frag] = BodyOrigin::ImpactDebris;
+    b.bulk_density[frag] = MANTLE_DENSITY_GCC;
+    b.core_frac[frag] = DISK_IRON_FRAC;
+    b.r[frag] = b.radius_now(frag);
+    b.parent_cache = vec![None, Some(sun), Some(planet_idx)];
+    b.imm[planet_idx] = 10.0;
+    b.imm[frag] = 10.0;
+    collision_pass(&mut b, DT, None);
+    assert_eq!(
+        b.len(),
+        2,
+        "the immune fragment must merge, not pass through"
+    );
+    let rem = b.index_of_id(planet_id).expect("the planet survives");
+    assert!((b.m[rem] - 1.0001).abs() < 1e-9, "mass {}", b.m[rem]);
 }
 
 // ===========================================================================

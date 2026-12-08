@@ -95,6 +95,26 @@ pub(super) fn pair_hit_rr(b: &Bodies, i: usize, j: usize, rr: f64, sweep: bool) 
     cx * cx + cy * cy + cz * cz < rr2
 }
 
+/// A pair involving a newborn (immune) body is resolved only when it is
+/// already overlapping: that is a real contact, not the resolved bounce the
+/// immunity exists to suppress.
+///
+/// Without this an immune disk fragment can pass through a planet, be flung by
+/// the softened core (measured: an ~8,800 km/s fragment), and later merge with
+/// enough momentum to cancel the planet's orbital velocity — the Earth then
+/// free-falls into the Sun.
+#[inline]
+fn pair_hittable(b: &Bodies, i: usize, j: usize, rr: f64, sweep: bool, t_now: f64) -> bool {
+    if t_now >= b.imm[i] && t_now >= b.imm[j] {
+        return pair_hit_rr(b, i, j, rr, sweep);
+    }
+    // An immune body that is already overlapping is in real contact, whatever
+    // the immunity was armed for. `RUBBLE_BOUNCE_IMMUNITY` still suppresses a
+    // *swept* re-contact, and a resolved bounce leaves the pair separating
+    // (which `collide` skips), so the sub-grid regularisation survives.
+    pair_hit_rr(b, i, j, rr, false)
+}
+
 /// Entry time of the relative segment `_p -> x` of bodies `(i, j)` into the
 /// contact sphere `rr = contact_r(i) + contact_r(j)`, as a fraction of the
 /// sub-tick: `0.0` when the pair is already inside the sphere at the start of
@@ -199,15 +219,15 @@ pub(super) fn find_collisions(b: &Bodies, sweep: bool, dt: f64) -> Vec<(usize, u
     if n < HASH_THRESHOLD {
         let radii: Vec<f64> = (0..n).map(|i| b.contact_r(i)).collect();
         for i in 0..n {
-            if b.dead[i] || t_now < b.imm[i] {
+            if b.dead[i] {
                 continue;
             }
             let ri = radii[i];
             for j in (i + 1)..n {
-                if b.dead[j] || t_now < b.imm[j] {
+                if b.dead[j] {
                     continue;
                 }
-                if pair_hit_rr(b, i, j, ri + radii[j], sweep) {
+                if pair_hittable(b, i, j, ri + radii[j], sweep, t_now) {
                     pairs.push((i, j));
                 }
             }
@@ -242,11 +262,11 @@ pub(super) fn find_collisions(b: &Bodies, sweep: bool, dt: f64) -> Vec<(usize, u
     let cell = (2.0 * max_cr + motion).max(1e-4);
     let inv_cell = 1.0 / cell;
 
-    // Immune bodies never collide, so they are not added to the sorted key
-    // list — every pair query already filters them out on either side.
+    // Immune newborn bodies stay in the key list: `pair_hittable` lets them
+    // collide only when they are already overlapping (a real contact).
     let mut keys: Vec<(u64, u32)> = Vec::with_capacity(n);
     for i in 0..n {
-        if b.dead[i] || t_now < b.imm[i] {
+        if b.dead[i] {
             continue;
         }
         let cx = (b.x[i] * inv_cell).floor() as i64;
@@ -260,7 +280,7 @@ pub(super) fn find_collisions(b: &Bodies, sweep: bool, dt: f64) -> Vec<(usize, u
     }
 
     for i in 0..n {
-        if b.dead[i] || t_now < b.imm[i] {
+        if b.dead[i] {
             continue;
         }
         let cx = (b.x[i] * inv_cell).floor() as i64;
@@ -275,10 +295,10 @@ pub(super) fn find_collisions(b: &Bodies, sweep: bool, dt: f64) -> Vec<(usize, u
                         break;
                     }
                     let j = e.1 as usize;
-                    if j <= i || b.dead[j] || t_now < b.imm[j] {
+                    if j <= i || b.dead[j] {
                         continue;
                     }
-                    if pair_hit_rr(b, i, j, ri + radii[j], sweep) {
+                    if pair_hittable(b, i, j, ri + radii[j], sweep, t_now) {
                         pairs.push((i, j));
                     }
                 }
@@ -308,11 +328,9 @@ pub(super) fn find_collisions_hot(
         return find_collisions(b, sweep, dt);
     }
     let t_now = b.time;
-    let live: Vec<usize> = hot
-        .iter()
-        .copied()
-        .filter(|&i| !b.dead[i] && t_now >= b.imm[i])
-        .collect();
+    // Immune newborn bodies stay in the candidate set; `pair_hittable` lets
+    // them collide only when they are already overlapping.
+    let live: Vec<usize> = hot.iter().copied().filter(|&i| !b.dead[i]).collect();
     let nl = live.len();
     let mut pairs = Vec::new();
 
@@ -322,7 +340,7 @@ pub(super) fn find_collisions_hot(
         for (a, &i) in live.iter().enumerate() {
             let ri = radii[a];
             for (k, &j) in live[a + 1..].iter().enumerate() {
-                if pair_hit_rr(b, i, j, ri + radii[a + 1 + k], sweep) {
+                if pair_hittable(b, i, j, ri + radii[a + 1 + k], sweep, t_now) {
                     pairs.push((i, j));
                 }
             }
@@ -401,7 +419,7 @@ pub(super) fn find_collisions_hot(
                         continue;
                     }
                     let j = live[q];
-                    if pair_hit_rr(b, i, j, ri + radii[q], sweep) {
+                    if pair_hittable(b, i, j, ri + radii[q], sweep, t_now) {
                         pairs.push((i, j));
                     }
                 }
@@ -455,15 +473,14 @@ pub(super) fn hot_vs_cold(b: &Bodies, hot: &[usize], s: &mut ColdScan) -> Vec<(u
             s.in_hot[i] = true;
         }
     }
+    // Immune newborn bodies stay in both candidate sets; `pair_hittable`
+    // restricts them to current overlaps.
     s.live_hot.clear();
-    s.live_hot.extend(
-        hot.iter()
-            .copied()
-            .filter(|&i| i < n && !b.dead[i] && t_now >= b.imm[i]),
-    );
+    s.live_hot
+        .extend(hot.iter().copied().filter(|&i| i < n && !b.dead[i]));
     s.cold.clear();
     for j in 0..n {
-        if !s.in_hot[j] && !b.dead[j] && t_now >= b.imm[j] {
+        if !s.in_hot[j] && !b.dead[j] {
             s.cold.push(j);
         }
     }
@@ -515,7 +532,7 @@ pub(super) fn hot_vs_cold(b: &Bodies, hot: &[usize], s: &mut ColdScan) -> Vec<(u
                 if (b.y[j] - yi).abs() > cell {
                     continue;
                 }
-                if pair_hit_rr(b, i, j, ri + b.contact_r(j), true) {
+                if pair_hittable(b, i, j, ri + b.contact_r(j), true, t_now) {
                     out.push((i.min(j), i.max(j)));
                 }
             }
@@ -581,7 +598,7 @@ pub(super) fn hot_vs_cold(b: &Bodies, hot: &[usize], s: &mut ColdScan) -> Vec<(u
                 for &q in &items[start[k] as usize..start[k + 1] as usize] {
                     let q = q as usize;
                     let j = cold[q];
-                    if pair_hit_rr(b, i, j, ri + radii[q], true) {
+                    if pair_hittable(b, i, j, ri + radii[q], true, t_now) {
                         out.push((i.min(j), i.max(j)));
                     }
                 }
