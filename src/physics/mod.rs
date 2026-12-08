@@ -894,9 +894,13 @@ pub const DISK_MAX_N: usize = 1500;
 /// Innermost and outermost disk orbital radii, in host radii, and the surface
 /// density slope Σ ∝ r^-n. The canonical protolunar disk is strongly
 /// inner-concentrated (n ~ 2-3); the live and staged disks draw mass-weighted
-/// radii from this profile by inverse CDF.
+/// radii from this profile by inverse CDF. The **resolved live** fragments stop
+/// at 6 R⊕: beyond that only a few weakly bound perturbers remain, and their
+/// close encounters eject the growing Moon (measured at 5.7 and 5.1 R⊕). The
+/// staged tracer disk keeps the 8 R⊕ tail — those are unresolved dust, not
+/// scattering oligarchs.
 pub const DISK_R_MIN: f64 = 3.2;
-pub const DISK_R_MAX: f64 = 8.0;
+pub const DISK_R_MAX: f64 = 6.0;
 pub const DISK_SIGMA_SLOPE: f64 = 2.5;
 
 /// Draw a disk radius from Σ(r) ∝ r^-n between `r_in` and `r_out`, by inverse

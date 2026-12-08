@@ -186,7 +186,7 @@ pub const SCENARIOS: &[Scenario] = &[
     Scenario {
         slug: "moon_impact",
         name: "Moon-forming impact",
-        description: "Proto-Earth–Theia giant impact. The camera opens framed on both bodies; you choose the speed, zoom and pause. The ~159-day approach ends in a single contact step that throws off the debris ring, the surviving protoplanet is renamed Earth, and the resolved circumplanetary disk then grows the Moon by pebble accretion over its ~10-year gas lifetime. Raise the speed for the long disk phase.",
+        description: "Proto-Earth–Theia giant impact with Theia's orbit inclined about the Sun–encounter line. The camera opens framed on both bodies; you choose the speed, zoom and pause. The ~159-day approach ends in a single contact step that throws off the debris ring; the relative velocity carries an out-of-plane component, so the disk plane and Earth's obliquity are derived from the impact's angular momentum. The surviving protoplanet is renamed Earth, and the resolved circumplanetary disk grows the Moon by pebble accretion over its gas lifetime. Raise the speed for the long disk phase.",
         settings: ScenarioSettings {
             // Theia falls in over ~150 days. At 0.25x (about 6 days per wall
             // second) that is a 25-second approach. The app does not change the
@@ -211,21 +211,6 @@ pub const SCENARIOS: &[Scenario] = &[
             ..ScenarioSettings::DEFAULT
         },
         build: build_moon_impact,
-    },
-    Scenario {
-        slug: "moon_impact_tilted",
-        name: "Moon-forming impact (tilted)",
-        description: "The same giant impact with Theia's orbit inclined about the Sun–encounter line. The encounter still happens at the tuned point, but the relative velocity gains an out-of-plane component, so the disk plane and Earth's obliquity are derived from the impact's angular momentum instead of the planar fallback. Raise the speed for the long disk phase.",
-        settings: ScenarioSettings {
-            speed: 0.25,
-            focus: Some("Proto-Earth"),
-            focus_pair: Some(("Proto-Earth", "Theia")),
-            disk_drag: true,
-            proto_earth_day_hours: Some(24.0),
-            freeze_aging: true,
-            ..ScenarioSettings::DEFAULT
-        },
-        build: build_moon_impact_tilted,
     },
     Scenario {
         slug: "hot_jupiter_migration",
@@ -1303,18 +1288,16 @@ fn rotate_about_axis(v: [f64; 3], axis: [f64; 3], angle: f64) -> [f64; 3] {
     ]
 }
 
+/// The Moon-forming encounter targets the encounter from the planar **contact**
+/// state: the contact point and impact parameter are kept, only the relative
+/// velocity is tilted about the Sun–Earth axis, and the resulting impactor
+/// state is propagated backward to t = 0 with the universal two-body solver.
+/// This is exact for the Sun–Theia conic; the Earth's gravity perturbs only the
+/// last approach, the same way it focuses the planar encounter. The impact L
+/// (disk plane, Earth's pole, and hence the obliquity) is therefore an outcome
+/// of the encounter, not a hand-placed orbit. The planar builder is the
+/// targeting base and is not itself a scenario.
 fn build_moon_impact(b: &mut Bodies) -> Vec<String> {
-    build_moon_impact_planar(b)
-}
-
-/// The tilted variant targets the encounter from the planar **contact** state:
-/// the contact point and impact parameter are kept, only the relative velocity
-/// is tilted about the Sun–Earth axis, and the resulting impactor state is
-/// propagated backward to t = 0 with the universal two-body solver. This is
-/// exact for the Sun–Theia conic; the Earth's gravity perturbs only the last
-/// approach, the same way it focuses the planar encounter. The impact L (disk
-/// plane, Earth's pole) therefore tilts with the encounter.
-fn build_moon_impact_tilted(b: &mut Bodies) -> Vec<String> {
     build_moon_impact_planar(b);
     // The tilted encounter is targeted from the planar **contact** state: the
     // contact point and impact parameter are kept, only the relative velocity

@@ -1335,14 +1335,14 @@ fn disk_profile_inverse_cdf_is_mass_weighted() {
         (median - expected).abs() < 0.05,
         "mass median {median} vs {expected}"
     );
-    // Mass-weighted mean: ∫r^-0.5 dr / ∫r^-1.5 dr = 5.06 for n = 2.5,
-    // below the flat 5.6 but only mildly (the median is the sharper test).
+    // Mass-weighted mean: ∫r^-0.5 dr / ∫r^-1.5 dr = 4.37 for n = 2.5 between
+    // 3.2 and 6.0 R⊕ (the resolved live-disk range).
     let mean = xs.iter().sum::<f64>() / xs.len() as f64;
     assert!(
-        (mean - 5.06).abs() < 0.1,
-        "sampled mean {mean} should be the mass-weighted 5.06"
+        (mean - 4.37).abs() < 0.1,
+        "sampled mean {mean} should be the mass-weighted 4.37"
     );
-    assert!(mean < 0.95 * 0.5 * (ri + ro));
+    assert!(mean < 0.99 * 0.5 * (ri + ro));
 }
 
 /// The Hermite contact reconstruction must hit both endpoints exactly: at
@@ -1777,7 +1777,7 @@ fn z_collision_matrix_fingerprint() {
     }
     println!("collision matrix hash = {h:016x}");
     assert_eq!(
-        h, 0xca99_2817_825e_8437,
+        h, 0xa60f_23ea_e908_a618,
         "the impact-outcome matrix changed; re-run examples/collision_matrix, \
          review the diff, and update this pin with the new model"
     );

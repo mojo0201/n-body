@@ -3454,14 +3454,14 @@ fn moon_impact_contact_geometry_is_step_convergent() {
     );
 }
 
-/// The tilted variant must still hit at the tuned epoch and derive a real
-/// obliquity from the impact angular momentum (not the planar fallback). The
-/// axis of Theia's orbit is the Sun–encounter line, so the impact point is
+/// The Moon scenario must hit at the tuned epoch and derive a real obliquity
+/// from the impact angular momentum (not a hand-placed pole). The encounter is
+/// targeted from the planar contact state, so the impact point and b are
 /// preserved while the relative velocity acquires an out-of-plane component.
 #[test]
-fn moon_impact_tilted_derives_the_obliquity() {
+fn moon_impact_derives_the_obliquity() {
     let _mode = physical();
-    let sc = find_scenario("moon_impact_tilted").unwrap();
+    let sc = find_scenario("moon_impact").unwrap();
     let mut b = Bodies::with_capacity(0);
     sc.spawn(&mut b);
     let _ = sc.apply(&mut b);
@@ -3646,6 +3646,39 @@ fn moon_impact_natural_pebble_path_smoke() {
     let earth_id = b.id[scenario_body(&b, "Earth")];
     let moon0_idx = scenario_body(&b, "Moon");
     let moon0 = b.m[moon0_idx];
+    // Diagnostic: where the named nucleus starts and how the resolved disk is
+    // distributed, so an unbound or diluted Moon is attributable.
+    let earth0 = b.index_of_id(earth_id).expect("Earth id");
+    let o0 = orbit_info(&b, moon0_idx, earth0);
+    let (mut n_in, mut n_mid, mut n_out, mut n_bound) = (0usize, 0usize, 0usize, 0usize);
+    for i in 0..b.len() {
+        if b.dead[i] || b.origin[i] != BodyOrigin::ImpactDebris || i == moon0_idx {
+            continue;
+        }
+        let r = ((b.x[i] - b.x[earth0]).powi(2)
+            + (b.y[i] - b.y[earth0]).powi(2)
+            + (b.z[i] - b.z[earth0]).powi(2))
+        .sqrt()
+            / R_EARTH_GM;
+        if r < 5.0 {
+            n_in += 1;
+        } else if r < 6.0 {
+            n_mid += 1;
+        } else {
+            n_out += 1;
+        }
+        if orbit_info(&b, i, earth0).bound {
+            n_bound += 1;
+        }
+    }
+    eprintln!(
+        "initial Moon {:.3} lunar, r {:.2} R_E, a {:.2} R_E, e {:.3}, bound {}; disk <5/5-6/6-8 = {n_in}/{n_mid}/{n_out}, bound {n_bound}",
+        moon0 / LUNAR,
+        o0.dist / R_EARTH_GM,
+        o0.semi_major / R_EARTH_GM,
+        o0.ecc,
+        o0.bound
+    );
     let moon0_id = b.id[moon0_idx];
     let moon0_name = b.name[moon0_idx].clone();
     let tracers0: f64 = (0..b.len())
@@ -3669,7 +3702,17 @@ fn moon_impact_natural_pebble_path_smoke() {
         .expect("the Moon was absorbed and not re-designated");
     let moon_id = b.id[moon];
     let o = orbit_info(&b, moon, earth);
-    assert!(o.bound, "the Moon is not bound to Earth");
+    assert!(
+        o.bound,
+        "the Moon is not bound to Earth: m={:.3e} M_E, r={:.2} R_E, a={:.2} R_E, e={:.3}, v={:.2} km/s, parent={:?}, bodies={}",
+        b.m[moon],
+        o.dist / R_EARTH_GM,
+        o.semi_major / R_EARTH_GM,
+        o.ecc,
+        o.speed_rel * LEN_KM / time_unit_s(),
+        b.parent_cache.get(moon).copied().flatten(),
+        b.len()
+    );
     assert_eq!(b.parent_cache[moon], Some(earth), "the Moon left Earth");
     assert!(
         b.m[moon] >= moon0 * 1.005,

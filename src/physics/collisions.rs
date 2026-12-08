@@ -2577,6 +2577,11 @@ fn eject_debris(
         sz: 0.0,
     };
     let mut largest_disk: Option<(usize, f64)> = None;
+    // The Moon nucleus is seeded in the inner, deep disk (≤5 R⊕). A nucleus at
+    // the outer edge is only weakly bound and a close encounter with a
+    // comparable resolved fragment can eject it (measured at 5.7 and 5.1 R⊕);
+    // the live path has no frozen claim to fall back on.
+    let mut largest_inner: Option<(usize, f64)> = None;
     for (k, &mk) in ms.iter().enumerate() {
         let is_disk = rng.next_f64() < disk_share;
         let ang = base
@@ -2629,6 +2634,10 @@ fn eject_debris(
             if largest_disk.is_none_or(|(_, m)| mk > m) {
                 largest_disk = Some((spawns.len(), mk));
             }
+            if dist <= 5.0 * r_rem + planet_true_r(mk) && largest_inner.is_none_or(|(_, m)| mk > m)
+            {
+                largest_inner = Some((spawns.len(), mk));
+            }
         } else {
             dist = (r_rem + planet_true_r(mk)) * (1.0 + DEBRIS_GAP_FRAC);
             // Mass–velocity correlation: the largest fragment comes off
@@ -2675,7 +2684,7 @@ fn eject_debris(
             name: None,
         });
     }
-    if let Some((idx, _)) = largest_disk
+    if let Some((idx, _)) = largest_inner.or(largest_disk)
         && m_disk >= DISK_GAS_MIN_MASS
     {
         spawns[idx].name = Some("Moon");
