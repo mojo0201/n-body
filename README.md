@@ -80,7 +80,8 @@ every later draw.
 **Gravity and integration**
 - Exact O(n²) pair sums up to `BH_THRESHOLD` = 600 bodies (serial below
   `PAR_DIRECT_MIN` = 150, parallel above); a Barnes–Hut octree above that with
-  θ = 0.5 (`BH_THETA`, ≈1 % force error). Softening is 100 km (`SOFT2`).
+  θ = 0.25 (`BH_THETA`, ≈0.03 % force error; the conservative rule the tree has
+  always used). Softening is 100 km (`SOFT2`).
 - Above the threshold the octree evaluates **cold** bodies (rung 0, active once
   per block) and direct sums evaluate the **hot** ones (rung ≥ 1, active every
   sub-tick). The split is by rung, not by the size of the active set, so a body

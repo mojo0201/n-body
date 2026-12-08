@@ -115,10 +115,12 @@ pub const Y_W1: f64 = 1.3512071919596578;
 
 pub const Y_W0: f64 = -1.7024143839193153;
 
-/// Barnes–Hut opening angle. 0.35 is conservative (~0.1 % force error);
-/// 0.5 is the standard default (~1 % error) and roughly 1.5–2× cheaper at
-/// n ≥ 600. For a visual sim the extra error is invisible.
-pub const BH_THETA: f64 = 0.5;
+/// Barnes–Hut opening angle. 0.25 is conservative (~0.03 % force error); 0.5
+/// is the standard default (~1 % error) and roughly 1.5–2× cheaper at n ≥ 600.
+/// The tree has always used the conservative rule (`size/d < BH_THETA`, with
+/// `size` the cell edge); the constant is named for what the code actually
+/// does rather than the looser textbook value.
+pub const BH_THETA: f64 = 0.25;
 
 /// Below this body count the exact O(n²) pair sum is used instead of a tree
 /// (serial below `PAR_DIRECT_MIN`, parallel above it).

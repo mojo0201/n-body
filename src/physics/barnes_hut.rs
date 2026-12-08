@@ -217,8 +217,10 @@ impl Tree {
                 }
                 true
             } else {
-                let s = n.size + n.size;
-                s * s < theta2 * d2
+                // `size` is the cell edge length; `BH_THETA = 0.25` keeps the
+                // opening conservative (~0.03 % force error). The acceptance
+                // rule is exactly the old `2·size < 0.5·d` (bit-identical).
+                n.size * n.size < theta2 * d2
             };
 
             if accept {
