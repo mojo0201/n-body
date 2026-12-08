@@ -429,12 +429,30 @@ pub(super) fn cell_key(cx: i64, cy: i64) -> u64 {
 /// neighbourhood. Pairs come out sorted and deduplicated so the caller's
 /// merge order is deterministic.
 pub(super) fn find_collisions(b: &Bodies, sweep: bool, dt: f64) -> Vec<(usize, usize)> {
+    let mut s = ColdScan::default();
+    let mut out = Vec::new();
+    find_collisions_into(b, sweep, dt, &mut s, &mut out);
+    out
+}
+
+/// `find_collisions` filling a caller-owned buffer from `s`'s scratch, so the
+/// block stepper's per-sub-tick sweep does not allocate the population-sized
+/// radius/key buffers again.
+pub(super) fn find_collisions_into(
+    b: &Bodies,
+    sweep: bool,
+    dt: f64,
+    s: &mut ColdScan,
+    out: &mut Vec<(usize, usize)>,
+) {
     let n = b.len();
     let t_now = b.time;
-    let mut pairs: Vec<(usize, usize)> = Vec::new();
+    out.clear();
+    let radii = &mut s.radii;
 
     if n < HASH_THRESHOLD {
-        let radii: Vec<f64> = (0..n).map(|i| b.contact_r(i)).collect();
+        radii.clear();
+        radii.extend((0..n).map(|i| b.contact_r(i)));
         for i in 0..n {
             if b.dead[i] {
                 continue;
@@ -445,14 +463,15 @@ pub(super) fn find_collisions(b: &Bodies, sweep: bool, dt: f64) -> Vec<(usize, u
                     continue;
                 }
                 if pair_hittable(b, i, j, ri + radii[j], sweep, t_now) {
-                    pairs.push((i, j));
+                    out.push((i, j));
                 }
             }
         }
-        return pairs;
+        return;
     }
 
-    let mut radii = vec![0.0f64; n];
+    radii.clear();
+    radii.resize(n, 0.0);
     let mut max_cr: f64 = 0.0;
     let mut vmax2: f64 = 0.0;
     for i in 0..n {
@@ -481,7 +500,9 @@ pub(super) fn find_collisions(b: &Bodies, sweep: bool, dt: f64) -> Vec<(usize, u
 
     // Immune newborn bodies stay in the key list: `pair_hittable` lets them
     // collide only when they are already overlapping (a real contact).
-    let mut keys: Vec<(u64, u32)> = Vec::with_capacity(n);
+    let keys = &mut s.keys;
+    keys.clear();
+    keys.reserve(n);
     for i in 0..n {
         if b.dead[i] {
             continue;
@@ -516,15 +537,14 @@ pub(super) fn find_collisions(b: &Bodies, sweep: bool, dt: f64) -> Vec<(usize, u
                         continue;
                     }
                     if pair_hittable(b, i, j, ri + radii[j], sweep, t_now) {
-                        pairs.push((i, j));
+                        out.push((i, j));
                     }
                 }
             }
         }
     }
-    pairs.sort_unstable();
-    pairs.dedup();
-    pairs
+    out.sort_unstable();
+    out.dedup();
 }
 
 /// Same contract as `find_collisions`, restricted to bodies in `hot`
@@ -540,32 +560,52 @@ pub(super) fn find_collisions_hot(
     sweep: bool,
     dt: f64,
 ) -> Vec<(usize, usize)> {
+    let mut s = ColdScan::default();
+    let mut out = Vec::new();
+    find_collisions_hot_into(b, hot, sweep, dt, &mut s, &mut out);
+    out
+}
+
+/// `find_collisions_hot` filling a caller-owned buffer from `s`'s scratch.
+pub(super) fn find_collisions_hot_into(
+    b: &Bodies,
+    hot: &[usize],
+    sweep: bool,
+    dt: f64,
+    s: &mut ColdScan,
+    out: &mut Vec<(usize, usize)>,
+) {
     let _ = dt;
     if hot.len().saturating_mul(hot.len()) > HOT_FULL_SCAN_MIN {
-        return find_collisions(b, sweep, dt);
+        return find_collisions_into(b, sweep, dt, s, out);
     }
     let t_now = b.time;
+    out.clear();
     // Immune newborn bodies stay in the candidate set; `pair_hittable` lets
     // them collide only when they are already overlapping.
-    let live: Vec<usize> = hot.iter().copied().filter(|&i| !b.dead[i]).collect();
+    let live = &mut s.live_hot;
+    live.clear();
+    live.extend(hot.iter().copied().filter(|&i| !b.dead[i]));
     let nl = live.len();
-    let mut pairs = Vec::new();
+    let radii = &mut s.radii;
 
     // Too few hot bodies to amortise a hash table.
     if nl < HOT_GRID_MIN {
-        let radii: Vec<f64> = live.iter().map(|&i| b.contact_r(i)).collect();
+        radii.clear();
+        radii.extend(live.iter().map(|&i| b.contact_r(i)));
         for (a, &i) in live.iter().enumerate() {
             let ri = radii[a];
             for (k, &j) in live[a + 1..].iter().enumerate() {
                 if pair_hittable(b, i, j, ri + radii[a + 1 + k], sweep, t_now) {
-                    pairs.push((i, j));
+                    out.push((i, j));
                 }
             }
         }
-        return pairs;
+        return;
     }
 
-    let mut radii = vec![0.0f64; nl];
+    radii.clear();
+    radii.resize(nl, 0.0);
     let mut max_cr = 0.0f64;
     let mut max_disp_sq = 0.0f64;
     for (a, &i) in live.iter().enumerate() {
@@ -596,19 +636,27 @@ pub(super) fn find_collisions_hot(
     let shift = 64 - table.trailing_zeros();
     let bucket = |cx: i64, cy: i64| (cell_key(cx, cy) >> shift) as usize;
 
-    let cells: Vec<(i64, i64)> = live
-        .iter()
-        .map(|&i| ((b.x[i] * inv).floor() as i64, (b.y[i] * inv).floor() as i64))
-        .collect();
-    let mut start = vec![0u32; table + 1];
-    for &(cx, cy) in &cells {
+    let cells = &mut s.cells;
+    cells.clear();
+    cells.extend(
+        live.iter()
+            .map(|&i| ((b.x[i] * inv).floor() as i64, (b.y[i] * inv).floor() as i64)),
+    );
+    let start = &mut s.start;
+    start.clear();
+    start.resize(table + 1, 0);
+    for &(cx, cy) in cells.iter() {
         start[bucket(cx, cy) + 1] += 1;
     }
     for k in 0..table {
         start[k + 1] += start[k];
     }
-    let mut fill: Vec<u32> = start[..table].to_vec();
-    let mut items = vec![0u32; nl];
+    let fill = &mut s.fill;
+    fill.clear();
+    fill.extend_from_slice(&start[..table]);
+    let items = &mut s.items;
+    items.clear();
+    items.resize(nl, 0);
     for (p, &(cx, cy)) in cells.iter().enumerate() {
         let k = bucket(cx, cy);
         items[fill[k] as usize] = p as u32;
@@ -637,14 +685,13 @@ pub(super) fn find_collisions_hot(
                     }
                     let j = live[q];
                     if pair_hittable(b, i, j, ri + radii[q], sweep, t_now) {
-                        pairs.push((i, j));
+                        out.push((i, j));
                     }
                 }
             }
         }
     }
-    pairs.sort_unstable();
-    pairs
+    out.sort_unstable();
 }
 
 /// Hot bodies against cold ones. `find_collisions_hot` only pairs hot with
@@ -677,10 +724,35 @@ pub(super) struct ColdScan {
     start: Vec<u32>,
     fill: Vec<u32>,
     items: Vec<u32>,
+    /// Sort keys for the full-scan hash grid (one per live body).
+    keys: Vec<(u64, u32)>,
+    /// Candidate pair list, reused across sub-ticks.
+    pairs: Vec<(usize, usize)>,
+    /// Pass-level scratch: queued fragments, the `(contact time, i, j)` hit
+    /// list and the touched-body bitmap. Reused across sub-ticks so a dense
+    /// disk does not allocate a population-sized bitmap on every tick.
+    spawns: Vec<Spawn>,
+    hits: Vec<(f64, usize, usize)>,
+    touched: Vec<bool>,
 }
 
 /// See `HOT_SCAN_MAX`. `s` supplies the population-sized scratch buffers.
 pub(super) fn hot_vs_cold(b: &Bodies, hot: &[usize], s: &mut ColdScan) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    hot_vs_cold_into(b, hot, s, &mut out);
+    out
+}
+
+/// `hot_vs_cold` filling a caller-owned buffer from `s`'s scratch.
+///
+/// Appends to `out` (it is the second half of the hot sweep, after
+/// `find_collisions_hot_into`), so the caller's hot-vs-hot pairs survive.
+pub(super) fn hot_vs_cold_into(
+    b: &Bodies,
+    hot: &[usize],
+    s: &mut ColdScan,
+    out: &mut Vec<(usize, usize)>,
+) {
     let t_now = b.time;
     let n = b.len();
     s.in_hot.clear();
@@ -703,7 +775,7 @@ pub(super) fn hot_vs_cold(b: &Bodies, hot: &[usize], s: &mut ColdScan) -> Vec<(u
     }
     let (live_hot, cold) = (&s.live_hot, &s.cold);
     if live_hot.is_empty() || cold.is_empty() {
-        return Vec::new();
+        return;
     }
 
     // Grid cell edge: static overlap (2 x largest contact radius) plus one
@@ -738,7 +810,6 @@ pub(super) fn hot_vs_cold(b: &Bodies, hot: &[usize], s: &mut ColdScan) -> Vec<(u
                 .filter(|&(x, _)| x.is_finite()),
         );
         sorted.sort_unstable_by(|a, c| a.0.total_cmp(&c.0));
-        let mut out = Vec::new();
         for &i in live_hot {
             let (xi, yi, ri) = (b.x[i], b.y[i], b.contact_r(i));
             let lo = sorted.partition_point(|&(x, _)| x < xi - cell);
@@ -754,7 +825,7 @@ pub(super) fn hot_vs_cold(b: &Bodies, hot: &[usize], s: &mut ColdScan) -> Vec<(u
                 }
             }
         }
-        return out;
+        return;
     }
 
     let nc = cold.len();
@@ -795,7 +866,6 @@ pub(super) fn hot_vs_cold(b: &Bodies, hot: &[usize], s: &mut ColdScan) -> Vec<(u
         fill[k] += 1;
     }
 
-    let mut out = Vec::new();
     for &i in live_hot {
         let ri = b.contact_r(i);
         let cx = (b.x[i] * inv).floor() as i64;
@@ -822,7 +892,6 @@ pub(super) fn hot_vs_cold(b: &Bodies, hot: &[usize], s: &mut ColdScan) -> Vec<(u
             }
         }
     }
-    out
 }
 
 /// One detection pass and one resolution pass per call.
@@ -858,8 +927,9 @@ pub(super) fn collision_pass_scratch(
     if b.len() < 2 {
         return;
     }
-    let mut spawns: Vec<Spawn> = Vec::new();
-    let pairs = match hot {
+    let mut pairs = std::mem::take(&mut scratch.pairs);
+    pairs.clear();
+    match hot {
         Some(h) => {
             // `find_collisions_hot` hands the whole population to
             // `find_collisions` once the hot set is dense enough
@@ -873,33 +943,46 @@ pub(super) fn collision_pass_scratch(
             // high enough — a belt impactor tunnelling straight through cold
             // matter.
             if h.len().saturating_mul(h.len()) > HOT_FULL_SCAN_MIN {
-                find_collisions(b, true, dt)
+                find_collisions_into(b, true, dt, scratch, &mut pairs);
             } else {
-                let mut p = find_collisions_hot(b, h, true, dt);
-                p.extend(hot_vs_cold(b, h, scratch));
-                p.sort_unstable();
-                p.dedup();
-                p
+                find_collisions_hot_into(b, h, true, dt, scratch, &mut pairs);
+                hot_vs_cold_into(b, h, scratch, &mut pairs);
+                pairs.sort_unstable();
+                pairs.dedup();
             }
         }
-        None => find_collisions(b, true, dt),
-    };
+        None => find_collisions_into(b, true, dt, scratch, &mut pairs),
+    }
     if pairs.is_empty() {
+        scratch.pairs = pairs;
         return;
     }
+    // Reused scratch: a dense disk reaches this point on every sub-tick, and
+    // a fresh population-sized bitmap (plus the spawn and hit vectors) per
+    // tick was pure allocation churn. The buffers are handed back at the end.
+    let mut spawns = std::mem::take(&mut scratch.spawns);
+    spawns.clear();
+    // One O(n) scan per pass instead of one per rubble contact: `collide` used
+    // to search the whole origin column for a MoonEmbryo on every pair.
+    let has_embryo = b.origin[..b.len()].contains(&BodyOrigin::MoonEmbryo);
     #[cfg(debug_assertions)]
     let before = b.kind[..b.len()]
         .iter()
         .all(|k| is_impact_body(*k))
         .then(|| (total_mass(b), momentum3(b)));
-    let mut hits: Vec<(f64, usize, usize)> = pairs
-        .iter()
-        .map(|&(i, j)| (contact_time(b, i, j, b.contact_r(i) + b.contact_r(j)), i, j))
-        .collect();
+    let mut hits = std::mem::take(&mut scratch.hits);
+    hits.clear();
+    hits.extend(
+        pairs
+            .iter()
+            .map(|&(i, j)| (contact_time(b, i, j, b.contact_r(i) + b.contact_r(j)), i, j)),
+    );
     hits.sort_by(|a, c| a.0.total_cmp(&c.0).then(a.1.cmp(&c.1)).then(a.2.cmp(&c.2)));
-    let mut touched = vec![false; b.len()];
+    let mut touched = std::mem::take(&mut scratch.touched);
+    touched.clear();
+    touched.resize(b.len(), false);
     let mut marked = false;
-    for (mut t, i, j) in hits {
+    for (mut t, i, j) in hits.drain(..) {
         if b.dead[i] || b.dead[j] {
             continue;
         }
@@ -943,7 +1026,7 @@ pub(super) fn collision_pass_scratch(
             marked = true;
         }
         if t >= 1.0 {
-            collide(b, i, j, &mut spawns);
+            collide(b, i, j, &mut spawns, has_embryo);
             continue;
         }
         // Planet-scale pairs are reconstructed from the exact two-body orbit:
@@ -977,7 +1060,7 @@ pub(super) fn collision_pass_scratch(
         b.vy[j] = vj[1];
         b.vz[j] = vj[2];
         let s0 = spawns.len();
-        collide(b, i, j, &mut spawns);
+        collide(b, i, j, &mut spawns, has_embryo);
         // Drift the products over the remainder of the sub-tick.
         let rem = (1.0 - t) * dt;
         for k in [i, j] {
@@ -1001,7 +1084,7 @@ pub(super) fn collision_pass_scratch(
         b.compact();
     }
     let t_imm = b.time + IMMUNITY_TIME;
-    for s in spawns {
+    for s in spawns.drain(..) {
         let k = b.push(s.x, s.y, s.vx, s.vy, s.m, s.kind);
         b.z[k] = s.z;
         b.vz[k] = s.vz;
@@ -1035,6 +1118,12 @@ pub(super) fn collision_pass_scratch(
             );
         }
     }
+    // Hand the pass-level scratch back (capacity is preserved for the next
+    // sub-tick).
+    scratch.spawns = spawns;
+    scratch.hits = hits;
+    scratch.touched = touched;
+    scratch.pairs = pairs;
 }
 
 /// Total live mass. Debug-only helper for the pass-level conservation check.
@@ -1936,13 +2025,19 @@ pub(super) fn merge(b: &mut Bodies, i: usize, j: usize) -> usize {
 ///    rubble-pile pairs coalesce, bounce, or pass through depending on
 ///    relative speed.
 /// 3. Fast, oblique impacts hit-and-run instead of merging.
-/// 4. Slow, near head-on impacts merge.
+/// 4. Slow, near-head-on impacts merge.
 /// 5. Anything faster than the merge threshold falls through to the
 ///    Q*_RD-based disruption model, spawning fragments plus (optionally)
 ///    a circumplanetary disk.
 /// Both bodies orbit the same planet-class parent inside their Roche limit,
 /// where tides tear apart anything that sticks: collisions there bounce rather
 /// than accrete, which is what lets a ring persist.
+///
+/// `has_embryo` is the pass-wide "a `MoonEmbryo` exists" flag. The staged Moon
+/// path must not gas-stick its tracers, so the rubble branch needs it; hoisting
+/// it out of this function turns an O(n) origin scan per pair into one scan per
+/// collision pass.
+///
 /// Relative speed, in pair escape speeds, below which Roche-zone rubble bounces.
 const ROCHE_BOUNCE_VRATIO: f64 = 200.0;
 
@@ -1992,7 +2087,13 @@ fn promote_founder_name(b: &mut Bodies, survivor: usize, impactor_mass: f64) {
     b.name[survivor] = Some("Earth".to_string());
 }
 
-pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn>) {
+pub(super) fn collide(
+    b: &mut Bodies,
+    i: usize,
+    j: usize,
+    spawns: &mut Vec<Spawn>,
+    has_embryo: bool,
+) {
     if !is_impact_body(b.kind[i]) || !is_impact_body(b.kind[j]) {
         merge(b, i, j);
         return;
@@ -2063,7 +2164,7 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
         let gas_disk = b.disk_gas_until.is_finite()
             && b.time < b.disk_gas_until
             && b.moon_seed.is_none()
-            && !b.origin.contains(&BodyOrigin::MoonEmbryo)
+            && !has_embryo
             && shared_host.is_some();
         if ratio < ROCHE_BOUNCE_VRATIO && inside_common_roche(b, i, j) {
             rubble_bounce(b, i, j, rr);

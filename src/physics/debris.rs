@@ -17,7 +17,11 @@ pub(super) fn coalesce_debris(b: &mut Bodies) {
     }
     // Quick pass to decide whether the expensive path is worth taking.
     // Simulations with no rubble, or exactly one fragment, exit here.
-    let n_eligible = (0..n).filter(|&i| can_coalesce(b, i)).count();
+    // The staged Moon path disables gas-phase coalescence while its embryo
+    // exists; hoisting that scan out of `can_coalesce` keeps this pass O(n)
+    // instead of O(n²).
+    let has_embryo = b.origin.contains(&BodyOrigin::MoonEmbryo);
+    let n_eligible = (0..n).filter(|&i| can_coalesce(b, i, has_embryo)).count();
     if n_eligible < 2 {
         // No pair can form, so no counters can advance — but stale
         // counters from a previous step must still be cleared so a
@@ -27,7 +31,7 @@ pub(super) fn coalesce_debris(b: &mut Bodies) {
     }
 
     let hosts = host_list(b);
-    let cands = Candidates::collect(b);
+    let cands = Candidates::collect(b, has_embryo);
 
     // Rubble bodies that were not selected still need their counter
     // cleared, so a fragment that temporarily leaves the size window
@@ -98,7 +102,7 @@ pub(super) fn roche_infall(b: &mut Bodies) {
 }
 
 /// A live rubble fragment small enough and old enough to coalesce.
-fn can_coalesce(b: &Bodies, i: usize) -> bool {
+fn can_coalesce(b: &Bodies, i: usize, has_embryo: bool) -> bool {
     // Gas-phase coalescence is the primary Moon-building path: a gas-rich
     // protolunar disk grows its clumps by mutual accretion while the drag
     // damps their eccentricity. This used to be disabled while the disk gas
@@ -113,7 +117,7 @@ fn can_coalesce(b: &Bodies, i: usize) -> bool {
     // so it must not extra-coalesce while its gas marker is live.
     if b.disk_gas_until.is_finite()
         && b.time < b.disk_gas_until
-        && (b.moon_seed.is_some() || b.origin.contains(&BodyOrigin::MoonEmbryo))
+        && (b.moon_seed.is_some() || has_embryo)
     {
         return false;
     }
@@ -147,10 +151,10 @@ struct Candidates {
 }
 
 impl Candidates {
-    fn collect(b: &Bodies) -> Self {
+    fn collect(b: &Bodies, has_embryo: bool) -> Self {
         let n = b.len();
         debug_assert!(n <= u32::MAX as usize);
-        let eligible: Vec<usize> = (0..n).filter(|&i| can_coalesce(b, i)).collect();
+        let eligible: Vec<usize> = (0..n).filter(|&i| can_coalesce(b, i, has_embryo)).collect();
         let mut body_to_eligible: Vec<u32> = vec![NOT_ELIGIBLE; n];
         for (pos, &i) in eligible.iter().enumerate() {
             body_to_eligible[i] = pos as u32;
