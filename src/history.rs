@@ -7,6 +7,16 @@
 //! without holding any lock. Frames are spaced by simulation time, but never
 //! closer than `MIN_WALL_GAP` of wall-clock time, so a fast-forwarding run
 //! does not spend its time cloning state.
+//!
+//! ## Snapshot cost (measured on the release build, 2026-12)
+//!
+//! One recorded frame is 3.2 ms / 6.6 MB for the Solar preset (1533 bodies,
+//! 84.9k dust grains) and 6.4 ms / 13.2 MB for two systems. **92 % of that is
+//! the dust grains**, which the replay renderer draws: a compact snapshot of
+//! only the body columns would save under 10 % and would need a parallel
+//! replay path through `render`/`ui`/`pick`, so the full clone stays. The
+//! wall gap caps the cost at ~1.6 % of the physics thread's time and the
+//! `spare` pool keeps it allocation-free.
 
 use crate::physics::Bodies;
 use std::collections::VecDeque;
