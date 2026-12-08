@@ -549,6 +549,9 @@ pub(super) fn eval_forces(b: &mut Bodies, active: &[u32]) {
 /// built tree across multiple ticks; if `None`, a tree is built only
 /// when the dispatch actually selects the tree path.
 ///
+/// The caller must have filled `grav_mass` for the current body set
+/// (`compute_accel_opt` and `BlockJob::begin`/rebuild do).
+///
 /// Dispatch priority (first match wins):
 ///   1. **mixed tree/direct**  n >= BH_THRESHOLD
 ///                    — cold bodies (rung 0) walk the tree, hot bodies
@@ -568,7 +571,15 @@ pub(super) fn eval_forces_with(b: &mut Bodies, active: &[u32], tree: Option<&Tre
     if active.is_empty() {
         return;
     }
-    fill_grav_mass(b);
+    // `grav_mass` is the caller's responsibility: `compute_accel_opt` fills it
+    // once per call, and the block stepper fills it in `BlockJob::begin` and
+    // after every rebuild. Filling it here too cost a full O(n) pass on every
+    // sub-tick for a column that only changes when the body set or a mass
+    // does.
+    debug_assert!(
+        b.grav_mass.len() >= n,
+        "eval_forces_with: grav_mass was not filled for this body set"
+    );
     // A body's force must come from the same evaluator at *every* sub-tick. The
     // all-active tick (`tick == 2^kmax`) has `active.len() == n`, while the finer
     // ticks carry only the hot bodies (rung >= 1); routing on `active.len()`
@@ -776,6 +787,12 @@ pub(super) fn remove_momentum_drift(b: &mut Bodies, p0: (f64, f64, f64)) {
 /// integrator error. For one pair the power is `K · |v_rel|²` with
 /// `K = (32/5) G³ m_i² m_j² / (c⁵ r⁴)`. Call it once per step, after the
 /// integration and before `settle_energy`.
+///
+/// The sum runs over the same slab-walked pair set as `add_pn_corrections`
+/// (one host per pair, same `PN_COUPLING_MIN` and `GW_REL_V2_MIN` cutoffs), so
+/// the energy booked here is the energy the drag actually removed. The walk is
+/// ordered (host order, then slab order), so the total is independent of the
+/// thread count.
 pub(super) fn account_gw_loss(b: &mut Bodies, dt: f64) {
     let n = b.len();
     if n < 2 || !needs_pn(b) {
@@ -784,49 +801,28 @@ pub(super) fn account_gw_loss(b: &mut Bodies, dt: f64) {
     let c = c_sim();
     let inv_c2 = 1.0 / (c * c);
     let inv_c5 = inv_c2 * inv_c2 / c;
-    let bb: &Bodies = b;
-    // Power radiated in the pairs of one host. Same pair set and the same
-    // distance cutoff as `pn_pair`, so the energy removed here is the energy
-    // the drag actually removed.
-    let host_power = |i: usize| -> f64 {
-        let mut power = 0.0;
-        for j in 0..n {
-            if j == i || bb.dead[j] || (is_host_kind(bb.kind[j]) && j < i) {
-                continue;
-            }
-            let rvx = bb.vx[i] - bb.vx[j];
-            let rvy = bb.vy[i] - bb.vy[j];
-            let rvz = bb.vz[i] - bb.vz[j];
-            let rel_v_sq = rvx * rvx + rvy * rvy + rvz * rvz;
-            if rel_v_sq * inv_c2 <= GW_REL_V2_MIN {
-                continue;
-            }
-            let dx = bb.x[i] - bb.x[j];
-            let dy = bb.y[i] - bb.y[j];
-            let dz = bb.z[i] - bb.z[j];
-            let r2 = dx * dx + dy * dy + dz * dz + SOFT2;
-            let mi = bb.grav_mass[i];
-            let mj = bb.m[j];
-            let cut = G * (mi + mj) * inv_c2 * (1.0 / PN_COUPLING_MIN);
-            if r2 > cut * cut {
-                continue;
-            }
-            let k = (32.0 / 5.0) * G * G * G * mi * mi * mj * mj * inv_c5 / (r2 * r2);
-            power += k * rel_v_sq;
+    let mut power = 0.0;
+    walk_pn_pairs(b, None, |bb, i, j, _, _| {
+        let rvx = bb.vx[i] - bb.vx[j];
+        let rvy = bb.vy[i] - bb.vy[j];
+        let rvz = bb.vz[i] - bb.vz[j];
+        let rel_v_sq = rvx * rvx + rvy * rvy + rvz * rvz;
+        if rel_v_sq * inv_c2 <= GW_REL_V2_MIN {
+            return;
         }
-        power
-    };
-    let hosts: Vec<usize> = (0..n)
-        .filter(|&i| !bb.dead[i] && is_host_kind(bb.kind[i]))
-        .collect();
-    // One partial per host, summed in host order: the total does not depend
-    // on the thread count.
-    let partials: Vec<f64> = if n >= PAR_DIRECT_MIN && hosts.len() > 1 {
-        hosts.par_iter().map(|&i| host_power(i)).collect()
-    } else {
-        hosts.iter().map(|&i| host_power(i)).collect()
-    };
-    let power: f64 = partials.iter().sum();
+        let dx = bb.x[i] - bb.x[j];
+        let dy = bb.y[i] - bb.y[j];
+        let dz = bb.z[i] - bb.z[j];
+        let r2 = dx * dx + dy * dy + dz * dz + SOFT2;
+        let mi = bb.grav_mass[i];
+        let mj = bb.m[j];
+        let cut = G * (mi + mj) * inv_c2 * (1.0 / PN_COUPLING_MIN);
+        if r2 > cut * cut {
+            return;
+        }
+        let k = (32.0 / 5.0) * G * G * G * mi * mi * mj * mj * inv_c5 / (r2 * r2);
+        power += k * rel_v_sq;
+    });
     b.stats.energy_offset -= power * dt;
 }
 
@@ -1009,14 +1005,29 @@ fn pn_partition_hi(order: &[u32], x0: &[f64], target: f64) -> usize {
     lo
 }
 
-pub(super) fn add_pn_corrections(b: &mut Bodies, active: Option<&[u32]>) {
+/// Visit every pair that receives post-Newtonian terms, once.
+///
+/// The pair set is exactly "pairs containing at least one host body": a
+/// host–host pair is visited once (at the lower host index), a host–planet pair
+/// once, and planet–planet pairs never. `visit` receives `(i, j, on_i, on_j)`
+/// so the caller decides which of the two bodies to update.
+///
+/// The walk reuses the sorted-x slab cache (`pn_order`/`pn_x0`) described
+/// below, so a quiet tick pays no sort and each active host only scans the
+/// neighbourhood within its coupling cutoff. Both `add_pn_corrections` and
+/// `account_gw_loss` go through here, which is what keeps their pair sets in
+/// sync (the rule `physics/AGENTS.md` requires).
+fn walk_pn_pairs(
+    b: &mut Bodies,
+    active: Option<&[u32]>,
+    mut visit: impl FnMut(&mut Bodies, usize, usize, bool, bool),
+) {
     let n = b.len();
     if n < 2 {
         return;
     }
     let c = c_sim();
     let inv_c2 = 1.0 / (c * c);
-    let inv_c5 = inv_c2 * inv_c2 / c;
 
     // When called from the block stepper, only update active bodies so
     // inactive bodies don't get PN added twice. `mask` is a reused scratch
@@ -1122,7 +1133,7 @@ pub(super) fn add_pn_corrections(b: &mut Bodies, active: Option<&[u32]>) {
                 if b.dead[j] || j == i || (is_host_kind(b.kind[j]) && j < i) {
                     continue;
                 }
-                pn_pair(b, i, j, true, on(j), inv_c2, inv_c5);
+                visit(b, i, j, true, on(j));
             }
         } else if let Some(act) = active {
             for &ju in act {
@@ -1130,7 +1141,7 @@ pub(super) fn add_pn_corrections(b: &mut Bodies, active: Option<&[u32]>) {
                 if b.dead[j] || j == i || (is_host_kind(b.kind[j]) && j < i) {
                     continue;
                 }
-                pn_pair(b, i, j, false, true, inv_c2, inv_c5);
+                visit(b, i, j, false, true);
             }
         }
     }
@@ -1140,4 +1151,19 @@ pub(super) fn add_pn_corrections(b: &mut Bodies, active: Option<&[u32]>) {
     b.pn_x0 = x0;
     b.pn_hosts = hosts;
     b.pn_mask = mask;
+}
+
+/// Add the post-Newtonian corrections to `b.ax` / `b.ay`.
+///
+/// 1PN is the leading GR correction (perihelion precession); 2.5PN is the
+/// leading gravitational-wave radiation reaction (orbital decay). Both are
+/// applied pair-by-pair over the slab walk in `walk_pn_pairs`, which is also
+/// what `account_gw_loss` uses to book the energy the drag removes.
+pub(super) fn add_pn_corrections(b: &mut Bodies, active: Option<&[u32]>) {
+    let c = c_sim();
+    let inv_c2 = 1.0 / (c * c);
+    let inv_c5 = inv_c2 * inv_c2 / c;
+    walk_pn_pairs(b, active, |b, i, j, on_i, on_j| {
+        pn_pair(b, i, j, on_i, on_j, inv_c2, inv_c5)
+    });
 }

@@ -556,6 +556,7 @@ fn am_eval_forces_uses_provided_tree() {
         b.x[i] += 1e-3;
     }
     let active: Vec<u32> = (0..n as u32).collect();
+    fill_grav_mass(&mut b);
     eval_forces_with(&mut b, &active, Some(&tree));
     let stale_first = b.ax[0];
     // Must exactly match `accel_for` on the *stale* tree.
@@ -601,6 +602,7 @@ fn am_eval_forces_splits_by_rung_not_by_active_set_size() {
     let (cold_x, cold_y, _, _) = tree.accel_for(&b, 1);
     // The all-active sub-tick: both bodies are in `active`.
     let all: Vec<u32> = (0..n as u32).collect();
+    fill_grav_mass(&mut b);
     eval_forces_with(&mut b, &all, Some(&tree));
     assert_eq!(
         (b.ax[0].to_bits(), b.ay[0].to_bits()),
@@ -634,6 +636,7 @@ fn am_eval_forces_below_threshold_never_uses_a_tree() {
     b.rung.iter_mut().for_each(|r| *r = 0);
     let tree = Tree::build(&b);
     let all: Vec<u32> = (0..n as u32).collect();
+    fill_grav_mass(&mut b);
     eval_forces_with(&mut b, &all, Some(&tree));
     let (ref_x, ref_y, _, _) = force_direct_on(&b, 0);
     assert_eq!(b.ax[0].to_bits(), ref_x.to_bits(), "serial ax");
