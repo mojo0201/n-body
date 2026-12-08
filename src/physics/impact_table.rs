@@ -68,6 +68,52 @@ pub(super) fn disk_mass_fraction(gamma: f64, b: f64, v_ratio: f64) -> Option<f64
     Some((fsum / wsum).clamp(0.0, 0.4))
 }
 
+/// Hit-and-run parameters: `(gamma, v/v_esc, b_crit, strip_fraction,
+/// restitution, x_crit)`.
+///
+/// The grazing-impact suites (Asphaug, Agnor & Williams 2006; Leinhardt &
+/// Stewart 2012; Movshovitz et al. 2016) show that a grazing encounter
+/// survives above a mass-ratio-dependent impact parameter, strips a small
+/// fraction of the impacting mantle and stays close to elastic (e ~ 0.3-0.5).
+/// Comparable-mass pairs have no hit-and-run window; the row at gamma = 1 sets
+/// `b_crit = 1.0` and `x_crit = 0.0`, so the branch is never taken.
+const HIT_RUN_ROWS: &[(f64, f64, f64, f64, f64, f64)] = &[
+    (0.05, 1.2, 0.75, 0.15, 0.45, 0.45),
+    (0.10, 1.2, 0.80, 0.20, 0.45, 0.45),
+    (0.10, 1.6, 0.70, 0.10, 0.30, 0.40),
+    (0.30, 1.2, 0.85, 0.25, 0.45, 0.40),
+    (0.50, 1.2, 0.85, 0.15, 0.45, 0.40),
+    (1.00, 1.2, 1.00, 0.00, 0.45, 0.00),
+];
+
+/// `(b_crit, strip_fraction, restitution, x_crit)` for a hit-and-run
+/// candidate, or `None` outside the calibrated wedge (`gamma` 0.02-1,
+/// `v/v_esc` 1.0-2.0). Inverse-distance weighting in `(log gamma, v)` keeps
+/// the table smooth; the b/x comparison itself is done by `collide`.
+pub(super) fn hit_run_params(gamma: f64, v_ratio: f64) -> Option<(f64, f64, f64, f64)> {
+    if !(0.02..=1.0).contains(&gamma) || !(1.0..=2.0).contains(&v_ratio) {
+        return None;
+    }
+    if gamma >= 0.8 {
+        // A comparable-mass grazing impact is disruptive, not a hit-and-run:
+        // `b_crit = 1` (no physical b exceeds it) and `x_crit = 0`.
+        return Some((1.0, 0.0, 0.45, 0.0));
+    }
+    let lg = gamma.ln();
+    let (mut ws, mut b, mut s, mut r, mut x) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    for &(g, v, bb, ss, rr, xx) in HIT_RUN_ROWS {
+        let dg = (lg - g.ln()) / 1.0;
+        let dv = (v_ratio - v) / 0.4;
+        let w = 1.0 / (dg * dg + dv * dv + 3e-2);
+        ws += w;
+        b += w * bb;
+        s += w * ss;
+        r += w * rr;
+        x += w * xx;
+    }
+    Some((b / ws, s / ws, r / ws, x / ws))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -97,6 +143,24 @@ mod tests {
         // Outside the wedge the analytic fallback owns the outcome.
         assert!(f(0.5, 0.7, 1.0).is_none());
         assert!(f(0.107, 0.5, 0.5).is_none());
+    }
+
+    /// The hit-and-run boundary rises with the mass ratio, the strip fraction
+    /// falls as the impactor approaches the target mass, and a comparable-mass
+    /// pair has no hit-and-run window.
+    #[test]
+    fn hit_run_table_matches_the_grazing_anchors() {
+        let (b_small, s_small, _, x_small) = hit_run_params(0.1, 1.2).expect("small impactor");
+        let (b_mid, s_mid, _, _) = hit_run_params(0.5, 1.2).expect("mid impactor");
+        let (b_equal, s_equal, _, x_equal) = hit_run_params(1.0, 1.2).expect("equal masses");
+        assert!(b_small < b_mid && b_mid <= b_equal);
+        assert!(b_small > 0.7 && b_small < 0.9, "b_crit {b_small}");
+        assert!(s_small >= s_mid && s_mid >= s_equal);
+        assert!(s_equal < 1e-3, "equal-mass strip {s_equal}");
+        assert!(x_small > 0.3 && x_equal < 1e-3);
+        let (fast, _, _, _) = hit_run_params(0.1, 1.6).expect("fast");
+        assert!(fast < b_small, "faster encounter must need a higher b");
+        assert!(hit_run_params(0.5, 0.9).is_none());
     }
 
     /// The disk grows with the impact parameter up to the grazing peak and

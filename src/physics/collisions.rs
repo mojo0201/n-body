@@ -1386,6 +1386,10 @@ pub(super) fn hit_and_run(
     rr: f64,
     bb: f64,
     ratio: f64,
+    // From `impact_table::hit_run_params`; the fixed constants are the
+    // out-of-wedge fallback selected by `collide`.
+    loss_frac: f64,
+    restitution_base: f64,
     spawns: &mut Vec<Spawn>,
 ) {
     mark_energy(b);
@@ -1406,7 +1410,7 @@ pub(super) fn hit_and_run(
     let mtot = mb + ms;
     let v_esc = (2.0 * G * mtot / rr.max(1e-6)).sqrt();
     if vn < 0.0 {
-        let e = restitution(vn, v_esc, HIT_RUN_RESTITUTION);
+        let e = restitution(vn, v_esc, restitution_base);
         let dv = -(1.0 + e) * vn;
         b.vx[small] += mb / mtot * dv * nx;
         b.vy[small] += mb / mtot * dv * ny;
@@ -1416,7 +1420,7 @@ pub(super) fn hit_and_run(
         b.vz[big] -= ms / mtot * dv * nz;
     }
     let alpha = interact_frac(b.contact_r(big), b.contact_r(small), bb);
-    let mut mt = (HIT_RUN_LOSS * alpha * ms).min(0.5 * ms);
+    let mut mt = (loss_frac * alpha * ms).min(0.5 * ms);
     if ms - mt < DEBRIS_MIN_MASS_FLOOR {
         mt = (ms - DEBRIS_MIN_MASS_FLOOR).max(0.0);
     }
@@ -2055,8 +2059,15 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
         finish_record(b, &record, rem);
         return;
     }
-    if bb > HIT_RUN_B && ratio > HIT_RUN_VEL_RATIO && d.x < X_HIT_RUN_MAX {
-        hit_and_run(b, big, small, rr, bb, ratio, spawns);
+    // Grazing-wedge criterion from the published hit-and-run suites; the
+    // fixed constants are the fallback outside the calibrated wedge.
+    let (b_crit, strip_frac, rest_base, x_crit) = impact_table::hit_run_params(
+        b.m[small] / b.m[big],
+        ratio,
+    )
+    .unwrap_or((HIT_RUN_B, HIT_RUN_LOSS, HIT_RUN_RESTITUTION, X_HIT_RUN_MAX));
+    if bb > b_crit && ratio > HIT_RUN_VEL_RATIO && d.x < x_crit {
+        hit_and_run(b, big, small, rr, bb, ratio, strip_frac, rest_base, spawns);
         record.branch = ImpactBranch::HitAndRun;
         record.m_disk = 0.0;
         finish_record(b, &record, big);

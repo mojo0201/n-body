@@ -1701,7 +1701,7 @@ fn z_collision_matrix_fingerprint() {
     }
     println!("collision matrix hash = {h:016x}");
     assert_eq!(
-        h, 0xd50a_03bf_c1cd_7059,
+        h, 0x1832_57f6_5ea8_211d,
         "the impact-outcome matrix changed; re-run examples/collision_matrix, \
          review the diff, and update this pin with the new model"
     );
