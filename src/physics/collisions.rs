@@ -219,7 +219,12 @@ fn stumpff(z: f64) -> (f64, f64) {
 /// Universal-variable two-body propagation: state `(r0, v0)` at `dt` later,
 /// with the relative gravitational parameter `mu`. Handles elliptic,
 /// parabolic and hyperbolic relative orbits and negative `dt`.
-fn kepler_propagate(r0: [f64; 3], v0: [f64; 3], mu: f64, dt: f64) -> ([f64; 3], [f64; 3]) {
+pub(super) fn kepler_propagate(
+    r0: [f64; 3],
+    v0: [f64; 3],
+    mu: f64,
+    dt: f64,
+) -> ([f64; 3], [f64; 3]) {
     let r0n = (r0[0] * r0[0] + r0[1] * r0[1] + r0[2] * r0[2]).sqrt();
     let v02 = v0[0] * v0[0] + v0[1] * v0[1] + v0[2] * v0[2];
     let alpha = 2.0 / r0n - v02 / mu;

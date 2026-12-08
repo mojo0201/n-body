@@ -3454,6 +3454,60 @@ fn moon_impact_contact_geometry_is_step_convergent() {
     );
 }
 
+/// The tilted variant must still hit at the tuned epoch and derive a real
+/// obliquity from the impact angular momentum (not the planar fallback). The
+/// axis of Theia's orbit is the Sun–encounter line, so the impact point is
+/// preserved while the relative velocity acquires an out-of-plane component.
+#[test]
+fn moon_impact_tilted_derives_the_obliquity() {
+    let _mode = physical();
+    let sc = find_scenario("moon_impact_tilted").unwrap();
+    let mut b = Bodies::with_capacity(0);
+    sc.spawn(&mut b);
+    let _ = sc.apply(&mut b);
+    let earth_id = b.id[scenario_body(&b, "Proto-Earth")];
+    let theia_id = b.id[scenario_body(&b, "Theia")];
+    let mut impacted = false;
+    let mut min = f64::INFINITY;
+    let mut min_step = 0;
+    for k in 0..20_000 {
+        advance(&mut b, DT);
+        if b.stats.impacts > 0 {
+            impacted = true;
+            break;
+        }
+        if let (Some(e), Some(t)) = (b.index_of_id(earth_id), b.index_of_id(theia_id))
+            && !b.dead[e]
+            && !b.dead[t]
+        {
+            let d =
+                ((b.x[t] - b.x[e]).powi(2) + (b.y[t] - b.y[e]).powi(2) + (b.z[t] - b.z[e]).powi(2))
+                    .sqrt();
+            if d < min {
+                min = d;
+                min_step = k;
+            }
+        }
+    }
+    eprintln!(
+        "tilted closest approach {:.6} AU ({:.1} R_E) at step {min_step}",
+        min / au_in_gm(),
+        min / R_EARTH_GM
+    );
+    assert!(impacted, "the tilted encounter missed");
+    let earth = scenario_body(&b, "Earth");
+    let pole = b.pole[earth].expect("the impact must set the pole");
+    let obl = pole[2].clamp(-1.0, 1.0).acos().to_degrees();
+    let l = b.last_impact_l_dir;
+    let dot = pole[0] * l[0] + pole[1] * l[1] + pole[2] * l[2];
+    eprintln!("tilted impact obliquity {obl:.1} deg, pole.L {dot:.3}");
+    assert!((5.0..=40.0).contains(&obl), "obliquity {obl:.1} deg");
+    assert!(
+        dot.abs() > 0.99,
+        "the pole is not aligned with the impact L: {dot}"
+    );
+}
+
 /// The Moon scenario declares the founder's pre-impact day, and `apply` puts
 /// it on the body before the first physics step (the lazy tide default must
 /// never be what the impact redistributes).

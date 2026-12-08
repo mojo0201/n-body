@@ -213,6 +213,21 @@ pub const SCENARIOS: &[Scenario] = &[
         build: build_moon_impact,
     },
     Scenario {
+        slug: "moon_impact_tilted",
+        name: "Moon-forming impact (tilted)",
+        description: "The same giant impact with Theia's orbit inclined about the Sun–encounter line. The encounter still happens at the tuned point, but the relative velocity gains an out-of-plane component, so the disk plane and Earth's obliquity are derived from the impact's angular momentum instead of the planar fallback. Raise the speed for the long disk phase.",
+        settings: ScenarioSettings {
+            speed: 0.25,
+            focus: Some("Proto-Earth"),
+            focus_pair: Some(("Proto-Earth", "Theia")),
+            disk_drag: true,
+            proto_earth_day_hours: Some(24.0),
+            freeze_aging: true,
+            ..ScenarioSettings::DEFAULT
+        },
+        build: build_moon_impact_tilted,
+    },
+    Scenario {
         slug: "hot_jupiter_migration",
         name: "Hot-Jupiter migration",
         description: "A giant planet spirals inward through a young star's gas disk.",
@@ -1260,7 +1275,136 @@ fn push_disk_spec(
     i
 }
 
+/// Inclination of Theia's orbit about the Sun–encounter line in the tilted
+/// variant. The impact L (and the disk plane) tilts with it; the Earth's
+/// obliquity is then an outcome, not a constant.
+const MOON_IMPACT_TILT_DEG: f64 = 10.0;
+
+/// Rotate `v` about the unit `axis` by `angle` (Rodrigues).
+fn rotate_about_axis(v: [f64; 3], axis: [f64; 3], angle: f64) -> [f64; 3] {
+    let (s, c) = angle.sin_cos();
+    let dot = v[0] * axis[0] + v[1] * axis[1] + v[2] * axis[2];
+    let cross = [
+        axis[1] * v[2] - axis[2] * v[1],
+        axis[2] * v[0] - axis[0] * v[2],
+        axis[0] * v[1] - axis[1] * v[0],
+    ];
+    [
+        v[0] * c + cross[0] * s + axis[0] * dot * (1.0 - c),
+        v[1] * c + cross[1] * s + axis[1] * dot * (1.0 - c),
+        v[2] * c + cross[2] * s + axis[2] * dot * (1.0 - c),
+    ]
+}
+
 fn build_moon_impact(b: &mut Bodies) -> Vec<String> {
+    build_moon_impact_planar(b)
+}
+
+/// The tilted variant targets the encounter from the planar **contact** state:
+/// the contact point and impact parameter are kept, only the relative velocity
+/// is tilted about the Sun–Earth axis, and the resulting impactor state is
+/// propagated backward to t = 0 with the universal two-body solver. This is
+/// exact for the Sun–Theia conic; the Earth's gravity perturbs only the last
+/// approach, the same way it focuses the planar encounter. The impact L (disk
+/// plane, Earth's pole) therefore tilts with the encounter.
+fn build_moon_impact_tilted(b: &mut Bodies) -> Vec<String> {
+    build_moon_impact_planar(b);
+    // The tilted encounter is targeted from the planar **contact** state: the
+    // contact point and impact parameter are kept, only the relative velocity
+    // is tilted about the Sun–Earth axis, and the resulting impactor state is
+    // propagated backward to t = 0 with the universal two-body solver. This is
+    // exact for the Sun–Theia conic; the Earth's gravity perturbs only the last
+    // approach (the planar encounter itself is focused the same way).
+    let mut prev = b.clone();
+    let mut steps = 0;
+    while prev.stats.impacts == 0 && steps < 20_000 {
+        let before = prev.clone();
+        advance(&mut prev, DT);
+        steps += 1;
+        if prev.stats.impacts > 0 {
+            prev = before;
+            break;
+        }
+    }
+    if prev.stats.impacts > 0 {
+        finish(b);
+        return vec!["tilted Moon scenario: no pre-impact step found".to_string()];
+    }
+    let find = |n: &str| prev.name.iter().position(|x| x.as_deref() == Some(n));
+    let (Some(sun), Some(earth), Some(theia)) = (
+        find("Sun"),
+        find("Earth").or_else(|| find("Proto-Earth")),
+        find("Theia"),
+    ) else {
+        finish(b);
+        return vec!["tilted Moon scenario: missing Sun/founder/impactors".to_string()];
+    };
+    let rr = prev.contact_r(earth) + prev.contact_r(theia);
+    // The next step's sample from the pre-impact state (the chord drift; the
+    // step's kick is negligible over this last approach).
+    let mut probe = prev.clone();
+    for k in 0..probe.len() {
+        probe._px[k] = probe.x[k];
+        probe._py[k] = probe.y[k];
+        probe._pz[k] = probe.z[k];
+        probe._pvx[k] = probe.vx[k];
+        probe._pvy[k] = probe.vy[k];
+        probe._pvz[k] = probe.vz[k];
+        probe.x[k] += probe.vx[k] * DT;
+        probe.y[k] += probe.vy[k] * DT;
+        probe.z[k] += probe.vz[k] * DT;
+    }
+    let (tc, pe, ve, pt, vt) = if let Some(state) =
+        super::collisions::pair_contact_two_body(&probe, earth, theia, rr, DT)
+    {
+        state
+    } else {
+        let tc = super::collisions::contact_time(&probe, earth, theia, rr).clamp(0.05, 0.95);
+        let (pe, ve) = super::collisions::state_at(&probe, earth, tc, true, DT);
+        let (pt, vt) = super::collisions::state_at(&probe, theia, tc, true, DT);
+        (tc, pe, ve, pt, vt)
+    };
+    // The Sun's state at the contact (chord; its barycentric drift is < 0.01 R_E).
+    let sun_c = [
+        prev.x[sun] + prev.vx[sun] * tc * DT,
+        prev.y[sun] + prev.vy[sun] * tc * DT,
+        prev.z[sun] + prev.vz[sun] * tc * DT,
+    ];
+    let sun_v = [prev.vx[sun], prev.vy[sun], prev.vz[sun]];
+    let axis_raw = [pe[0] - sun_c[0], pe[1] - sun_c[1], pe[2] - sun_c[2]];
+    let axis_len = axis_raw[0].hypot(axis_raw[1]).hypot(axis_raw[2]);
+    if !(axis_len > 0.0) {
+        finish(b);
+        return vec!["tilted Moon scenario: degenerate encounter axis".to_string()];
+    }
+    let axis = [
+        axis_raw[0] / axis_len,
+        axis_raw[1] / axis_len,
+        axis_raw[2] / axis_len,
+    ];
+    let vrel = [vt[0] - ve[0], vt[1] - ve[1], vt[2] - ve[2]];
+    let vrel_t = rotate_about_axis(vrel, axis, MOON_IMPACT_TILT_DEG.to_radians());
+    let vt_t = [ve[0] + vrel_t[0], ve[1] + vrel_t[1], ve[2] + vrel_t[2]];
+    let r0 = [pt[0] - sun_c[0], pt[1] - sun_c[1], pt[2] - sun_c[2]];
+    let v0 = [vt_t[0] - sun_v[0], vt_t[1] - sun_v[1], vt_t[2] - sun_v[2]];
+    let t_star = prev.time + tc * DT;
+    let (ri, vi) = super::collisions::kepler_propagate(r0, v0, G * M_SUN_ME, -t_star);
+    let sun0 = [prev.x[sun], prev.y[sun], prev.z[sun]];
+    let sun0_v = [prev.vx[sun], prev.vy[sun], prev.vz[sun]];
+    b.x[theia] = sun0[0] + ri[0];
+    b.y[theia] = sun0[1] + ri[1];
+    b.z[theia] = sun0[2] + ri[2];
+    b.vx[theia] = sun0_v[0] + vi[0];
+    b.vy[theia] = sun0_v[1] + vi[1];
+    b.vz[theia] = sun0_v[2] + vi[2];
+    b._px[theia] = b.x[theia];
+    b._py[theia] = b.y[theia];
+    b._pz[theia] = b.z[theia];
+    finish(b);
+    Vec::new()
+}
+
+fn build_moon_impact_planar(b: &mut Bodies) -> Vec<String> {
     *b = Bodies::with_capacity(8);
     let sun = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
     b.name[sun] = Some("Sun".to_string());
