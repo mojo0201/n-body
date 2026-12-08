@@ -42,7 +42,6 @@ pub struct SurfaceClimate {
     pub frozen: bool,
 }
 
-const R_EARTH_GM: f64 = 0.006371;
 const V_ESC_EARTH_KMS: f64 = 11.19;
 const TAU_EARTH: f64 = 0.84;
 /// Optical depth past the moist-greenhouse limit, calibrated to Venus: 735 K at
@@ -154,6 +153,11 @@ pub fn planet_equilibrium_temp(b: &Bodies, i: usize) -> Option<f64> {
         return None;
     }
     let mut p = b.parent_cache.get(i).copied().flatten()?;
+    // The tide on `i` is raised by its **immediate** parent: the planet for a
+    // moon (Io is heated by Jupiter, not the Sun), the star for a planet. `p`
+    // is then advanced to the luminous host so the flux is measured from the
+    // star that actually lights the body.
+    let tide_host = p;
     if p < b.len() && !is_host_kind(b.kind[p]) {
         p = b.parent_cache.get(p).copied().flatten()?;
     }
@@ -170,8 +174,13 @@ pub fn planet_equilibrium_temp(b: &Bodies, i: usize) -> Option<f64> {
         / au_in_gm())
     .max(1e-4);
     // Tidal heat adds to the stellar flux: a tidally worked moon (Io) is
-    // warmer than sunlight alone makes it.
-    let heat = tidal_heating_w(b, i, p);
+    // warmer than sunlight alone makes it. The heating is raised by the
+    // immediate parent, which is a planet for a moon.
+    let heat = if tide_host < b.len() {
+        tidal_heating_w(b, i, tide_host)
+    } else {
+        0.0
+    };
     let s = l / (d_au * d_au) + heating_flux_s(b.r[i], heat);
     Some(equilibrium_temp(s))
 }

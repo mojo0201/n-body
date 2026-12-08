@@ -147,3 +147,50 @@ fn climate_runaway_starts_at_the_moist_greenhouse_limit() {
         just_below.t_surface
     );
 }
+
+/// A moon's tidal heating is raised by its **planet**, not by the star.
+///
+/// Io is the canonical case: its equilibrium temperature must include the
+/// Jupiter-raised tide, which is orders of magnitude larger than the
+/// Sun-raised one. `planet_equilibrium_temp` used to hop to the star before
+/// calling `tidal_heating_w`, so the tidal term on any moon was effectively
+/// zero while the inspector (which passes the immediate parent) showed the
+/// real value.
+#[test]
+fn planet_equilibrium_temp_includes_the_planet_tide_on_a_moon() {
+    let moon_system = |e: f64| -> Bodies {
+        let mut b = Bodies::with_capacity(3);
+        b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+        let a_planet = 5.2 * au_in_gm();
+        let v_planet = (G * M_SUN_ME / a_planet).sqrt();
+        let planet = b.push(a_planet, 0.0, 0.0, v_planet, 318.0, BodyKind::Planet);
+        let a_moon = 0.0028 * au_in_gm();
+        let m_moon = 0.015;
+        let mu = G * (b.m[planet] + m_moon);
+        let r = a_moon * (1.0 - e);
+        let v = (mu * (1.0 + e) / r).sqrt();
+        b.push(
+            a_planet + r,
+            0.0,
+            0.0,
+            v_planet + v,
+            m_moon,
+            BodyKind::Planet,
+        );
+        b.refresh_parent_cache();
+        b
+    };
+    let cold = moon_system(0.0);
+    let warm = moon_system(0.02);
+    assert_eq!(
+        cold.parent_cache[2],
+        Some(1),
+        "the moon must be parented to the planet"
+    );
+    let t_cold = planet_equilibrium_temp(&cold, 2).expect("lit moon");
+    let t_warm = planet_equilibrium_temp(&warm, 2).expect("lit moon");
+    assert!(
+        t_warm > t_cold + 1.0,
+        "tidal heating missing: e=0 {t_cold:.1} K vs e=0.02 {t_warm:.1} K"
+    );
+}
