@@ -2873,3 +2873,23 @@ fn yarkovsky_radiation_beta_scales_and_blows_out_grains() {
     assert_eq!(radiation_beta(1e-4, 0.0, 1.0, 1.0), 0.0);
     assert_eq!(radiation_beta(1e-4, 3.0, 0.0, 1.0), 0.0);
 }
+
+/// The ejection test is the two-body energy, not "no parent": `find_parent`
+/// always returns the most dominant host, bound or not.
+#[test]
+fn o_is_unbound_from_host_matches_vis_viva() {
+    let au = au_in_gm();
+    let mut b = Bodies::with_capacity(2);
+    b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let vc = (G * M_SUN_ME / au).sqrt();
+    let i = b.push(au, 0.0, 0.0, vc, 1.0, BodyKind::Planet);
+    assert!(!is_unbound_from_host(&b, i, 0), "a circular orbit is bound");
+    // The escape speed is √2·v_c; 1.5× is comfortably above it.
+    b.vx[i] = 1.5 * vc;
+    assert!(is_unbound_from_host(&b, i, 0), "1.5 v_c is unbound");
+    assert!(!is_unbound_from_host(&b, i, i), "a body is bound to itself");
+    assert!(
+        !is_unbound_from_host(&b, 99, 0),
+        "out of range is not an ejection"
+    );
+}

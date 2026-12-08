@@ -718,6 +718,27 @@ pub struct OrbitInfo {
     pub inc: f64,
 }
 
+/// Whether body `i` is on an unbound (hyperbolic) trajectory relative to
+/// `host`: `½v² − μ/r ≥ 0`.
+///
+/// `find_parent` always returns a host with the largest `m/d²`, bound or not,
+/// so "no parent" is not a test for ejection. This is the test the early-
+/// evolution report and the stats panel both need.
+pub fn is_unbound_from_host(b: &Bodies, i: usize, host: usize) -> bool {
+    if i >= b.len() || host >= b.len() || i == host {
+        return false;
+    }
+    let dx = b.x[i] - b.x[host];
+    let dy = b.y[i] - b.y[host];
+    let dz = b.z[i] - b.z[host];
+    let r = (dx * dx + dy * dy + dz * dz).sqrt().max(1e-12);
+    let dvx = b.vx[i] - b.vx[host];
+    let dvy = b.vy[i] - b.vy[host];
+    let dvz = b.vz[i] - b.vz[host];
+    let mu = G * (b.m[host] + b.m[i]);
+    0.5 * (dvx * dvx + dvy * dvy + dvz * dvz) - mu / r >= 0.0
+}
+
 /// Osculating two-body elements of body `i` relative to `par`. Hyperbolic
 /// orbits report `semi_major = period = ∞`, `peri = apo = NaN`, and
 /// `bound = false`.

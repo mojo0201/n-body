@@ -159,8 +159,14 @@ pub(super) fn pebble_accretion(b: &mut Bodies, dt: f64) {
     if !(dm > 0.0) {
         return;
     }
-    mark_energy(b);
+    let ke0 = kinetic_of(b, sat) + members.iter().map(|&i| kinetic_of(b, i)).sum::<f64>();
+    // Momentum and position sums of the accreted material, kept apart: `px` is
+    // Σ take·v and feeds the velocity, while `cx` is Σ take·x and feeds the
+    // position (the satellite moves to the accreted mass's centre of mass).
+    // Using the momentum sum for both displaced the satellite along the
+    // pebbles' velocity direction on every accretion step.
     let (mut px, mut py, mut pz, mut gained) = (0.0, 0.0, 0.0, 0.0);
+    let (mut cx, mut cy, mut cz) = (0.0, 0.0, 0.0);
     for &i in &members {
         let take = dm * (b.m[i] / m_zone);
         if !(take > 0.0) {
@@ -170,6 +176,9 @@ pub(super) fn pebble_accretion(b: &mut Bodies, dt: f64) {
         px += take * b.vx[i];
         py += take * b.vy[i];
         pz += take * b.vz[i];
+        cx += take * b.x[i];
+        cy += take * b.y[i];
+        cz += take * b.z[i];
         let left = b.m[i] - take;
         b.set_mass(i, left);
         if left < PEBBLE_TRACER_FLOOR {
@@ -180,9 +189,9 @@ pub(super) fn pebble_accretion(b: &mut Bodies, dt: f64) {
         return;
     }
     let total = m_sat + gained;
-    b.x[sat] = (m_sat * b.x[sat] + px) / total;
-    b.y[sat] = (m_sat * b.y[sat] + py) / total;
-    b.z[sat] = (m_sat * b.z[sat] + pz) / total;
+    b.x[sat] = (m_sat * b.x[sat] + cx) / total;
+    b.y[sat] = (m_sat * b.y[sat] + cy) / total;
+    b.z[sat] = (m_sat * b.z[sat] + cz) / total;
     b._px[sat] = b.x[sat];
     b._py[sat] = b.y[sat];
     b._pz[sat] = b.z[sat];
@@ -191,6 +200,19 @@ pub(super) fn pebble_accretion(b: &mut Bodies, dt: f64) {
     b.vz[sat] = (m_sat * b.vz[sat] + pz) / total;
     b.set_mass(sat, total);
     b.m_init[sat] = total;
+    // Book the event's kinetic-energy change in the source-mass convention.
+    // The potential-energy change is O(δm·Φ): δm is ~1e-4 of the satellite per
+    // step and Φ is the host's potential, far below the drift diagnostic's
+    // resolution. The old path opened the exact O(n²) ledger every step.
+    if b.e_pre.is_none() {
+        let ke1 = kinetic_of(b, sat)
+            + members
+                .iter()
+                .filter(|&&i| !b.dead[i])
+                .map(|&i| kinetic_of(b, i))
+                .sum::<f64>();
+        b.stats.energy_offset += ke1 - ke0;
+    }
     if b.any_dead() {
         b.compact();
     }

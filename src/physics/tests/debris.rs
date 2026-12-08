@@ -971,3 +971,46 @@ fn classify_small_body_matches_belt_spawn() {
 /// The capture streak has to be longer than one step for the "not merged yet"
 /// half of `h_coalesce_counter_accumulates_and_merges` to mean anything.
 const _: () = assert!(DEBRIS_CAPTURE_STEPS >= 2);
+
+// ===========================================================================
+// m — disruption RNG isolation
+// ===========================================================================
+
+/// A tidal disruption's draws must come from its own pair-keyed stream, not
+/// `b.rng`. Consuming the system stream renumbered every later draw (user
+/// spawns, SN kicks, comet/dust emission) and made the fragment masses depend
+/// on unrelated RNG history.
+#[test]
+fn disrupt_does_not_consume_the_system_rng() {
+    let build = || {
+        let mut b = Bodies::with_capacity(32);
+        let _sun = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+        let j = b.push(1.0, 0.0, 0.3, 0.9, 318.0, BodyKind::Planet);
+        b.imm[j] = 0.0;
+        (b, j)
+    };
+    let (mut a, ja) = build();
+    let (mut c, jc) = build();
+    a.rng = XorShift::new(42);
+    c.rng = XorShift::new(42);
+    // Different system-RNG histories, as a real run would have.
+    for _ in 0..100 {
+        c.rng.next_f64();
+    }
+    let (sa, sc) = (a.rng.s, c.rng.s);
+    assert!(disrupt(&mut a, ja, 0));
+    assert!(disrupt(&mut c, jc, 0));
+    assert_eq!(a.rng.s, sa, "disrupt advanced the system RNG (a)");
+    assert_eq!(c.rng.s, sc, "disrupt advanced the system RNG (c)");
+    // Same ids and time -> the same private stream -> identical fragments.
+    assert_eq!(a.len(), c.len(), "fragment count depends on prior draws");
+    for k in 0..a.len() {
+        assert_eq!(
+            a.m[k].to_bits(),
+            c.m[k].to_bits(),
+            "fragment {k} mass depends on prior draws"
+        );
+        assert_eq!(a.x[k].to_bits(), c.x[k].to_bits(), "fragment {k} x");
+        assert_eq!(a.y[k].to_bits(), c.y[k].to_bits(), "fragment {k} y");
+    }
+}

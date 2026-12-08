@@ -589,6 +589,17 @@ fn capture_stats(s: &Stats) -> StatsSave {
 /// `AppSave` are applied by the caller with `apply_saved_switches`, so a
 /// library restore never mutates global state as a side effect.
 pub fn restore_save(b: &mut Bodies, f: &SaveFile) -> Result<(), String> {
+    *b = restore_save_into(f)?;
+    Ok(())
+}
+
+/// Build a `Bodies` from a save without touching the live one.
+///
+/// `load_game` uses this so validation, restoration and the O(n²) acceleration
+/// pass all run **before** the bodies lock is taken; the old `restore_save`
+/// did the whole job under the lock and stalled the physics thread for a large
+/// file. The live state is replaced only after this returns `Ok`.
+pub fn restore_save_into(f: &SaveFile) -> Result<Bodies, String> {
     check_save_header(f)?;
     let s = &f.sim;
     let mut nb = Bodies::with_capacity(s.bodies.len());
@@ -606,8 +617,7 @@ pub fn restore_save(b: &mut Bodies, f: &SaveFile) -> Result<(), String> {
     if f.version < 13 {
         rebase_energy(&mut nb);
     }
-    *b = nb;
-    Ok(())
+    Ok(nb)
 }
 
 /// Apply the app-level physics switches recorded in a save.
@@ -699,7 +709,7 @@ fn restore_bodies(nb: &mut Bodies, s: &SimSave) -> Result<(), String> {
                 bs.m_init,
             ],
         )?;
-        if bs.m < 0.0 || bs.r < 0.0 {
+        if !(bs.m > 0.0) || !(bs.r > 0.0) {
             return Err(format!("{what} has a mass or radius that is not valid"));
         }
         if !seen.insert(bs.id) {
@@ -1505,5 +1515,45 @@ mod tests {
             d.stats.energy_offset.to_bits(),
             a.stats.energy_offset.to_bits()
         );
+    }
+
+    /// `restore_save_into` builds exactly what `restore_save` installs; the app
+    /// uses it so validation, restoration and `compute_accel` run before the
+    /// bodies lock is taken.
+    #[test]
+    fn restore_save_into_matches_restore_save() {
+        let mut a = Bodies::with_capacity(2);
+        a.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+        a.push(1.0, 0.0, 0.0, (G * M_SUN_ME).sqrt(), 1.0, BodyKind::Planet);
+        let file = capture_save(&a, test_app()).unwrap();
+        let mut via_old = Bodies::with_capacity(0);
+        restore_save(&mut via_old, &file).unwrap();
+        let via_new = restore_save_into(&file).unwrap();
+        assert_eq!(via_old.len(), via_new.len());
+        for i in 0..via_old.len() {
+            assert_eq!(via_old.x[i].to_bits(), via_new.x[i].to_bits());
+            assert_eq!(via_old.vx[i].to_bits(), via_new.vx[i].to_bits());
+            assert_eq!(via_old.m[i].to_bits(), via_new.m[i].to_bits());
+            assert_eq!(via_old.id[i], via_new.id[i]);
+        }
+    }
+
+    /// A zero-mass or zero-radius body has no physical trajectory and several
+    /// collision/drag paths divide by it; it is refused at load.
+    #[test]
+    fn zero_mass_or_radius_is_refused() {
+        let mut a = Bodies::with_capacity(1);
+        a.push(1.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+        let file = capture_save(&a, test_app()).unwrap();
+        let mut bad = file.clone();
+        bad.sim.bodies[0].m = 0.0;
+        let mut out = Bodies::with_capacity(0);
+        let err = restore_save(&mut out, &bad).expect_err("zero mass must be refused");
+        assert!(err.contains("mass or radius"), "{err}");
+        let mut bad_r = file.clone();
+        bad_r.sim.bodies[0].r = 0.0;
+        assert!(restore_save(&mut out, &bad_r).is_err());
+        // A finite, positive body still loads.
+        assert!(restore_save(&mut out, &file).is_ok());
     }
 }

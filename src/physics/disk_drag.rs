@@ -151,7 +151,10 @@ pub(super) fn disk_satellite_torque(b: &mut Bodies, dt: f64) {
     if !(dl > 0.0) {
         return;
     }
-    mark_energy(b);
+    // The torque only edits velocities, so its dissipation can be booked
+    // directly in the source-mass convention instead of opening the O(n²)
+    // ledger for a handful of members.
+    let ke0 = kinetic_of(b, sat) + members.iter().map(|&i| kinetic_of(b, i)).sum::<f64>();
     let keep = 1.0 - dl / l_disk;
     for &i in &members {
         let (dx, dy, dz) = (b.x[i] - b.x[host], b.y[i] - b.y[host], b.z[i] - b.z[host]);
@@ -194,6 +197,10 @@ pub(super) fn disk_satellite_torque(b: &mut Bodies, dt: f64) {
     b.vx[sat] += dvt * cx;
     b.vy[sat] += dvt * cy;
     b.vz[sat] += dvt * cz;
+    if b.e_pre.is_none() {
+        let ke1 = kinetic_of(b, sat) + members.iter().map(|&i| kinetic_of(b, i)).sum::<f64>();
+        b.stats.energy_offset += ke1 - ke0;
+    }
 }
 
 /// Drag every rubble body inside a planet's Hill sphere toward the circular
@@ -295,8 +302,11 @@ pub(super) fn disk_drag(b: &mut Bodies, dt: f64) {
             ky *= s;
             kz *= s;
         }
-        // The energy this removes is dissipation, not integrator drift.
-        mark_energy(b);
+        // The energy this removes is dissipation, not integrator drift. Book
+        // the pair's kinetic-energy change directly (source masses, the same
+        // convention as `total_energy`) instead of opening the O(n²) ledger
+        // that `mark_energy`/`settle_energy` would compute twice per step.
+        let ke0 = kinetic_of(b, i) + kinetic_of(b, h);
         b.vx[i] += kx;
         b.vy[i] += ky;
         b.vz[i] += kz;
@@ -305,6 +315,9 @@ pub(super) fn disk_drag(b: &mut Bodies, dt: f64) {
         b.vx[h] -= kx * ratio;
         b.vy[h] -= ky * ratio;
         b.vz[h] -= kz * ratio;
+        if b.e_pre.is_none() {
+            b.stats.energy_offset += kinetic_of(b, i) + kinetic_of(b, h) - ke0;
+        }
     }
 }
 

@@ -395,15 +395,10 @@ pub(super) fn pair_contact_two_body(
 /// keeps an event's outcome reproducible on its own, independent of how many
 /// unrelated draws happened before it.
 pub(super) fn collision_rng(id_a: u64, id_b: u64, t: f64) -> XorShift {
-    fn mix64(mut z: u64) -> u64 {
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
     let key = id_a.wrapping_mul(0x9E37_79B9_7F4A_7C15)
         ^ id_b.wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
         ^ t.to_bits();
-    let mut rng = XorShift::new(mix64(key) as u128);
+    let mut rng = XorShift::new(super::rng::mix64(key) as u128);
     rng.next_u32();
     rng
 }
@@ -1544,6 +1539,12 @@ pub(super) fn hit_and_run(
     // out-of-wedge fallback selected by `collide`.
     loss_frac: f64,
     restitution_base: f64,
+    // Bulk density of the material a hit-and-run strips. This is the
+    // impactor's *surface* density: mantle for a rocky body, its own bulk for
+    // an icy one. Using a fixed mantle density for every impactor drove an icy
+    // remnant's density negative (clamped to 1e-6 g/cc, which inflated it to
+    // tens of planet radii).
+    small_surface: f64,
     spawns: &mut Vec<Spawn>,
 ) {
     mark_energy(b);
@@ -1603,18 +1604,21 @@ pub(super) fn hit_and_run(
         b.vz[big] = (mb * b.vz[big] + mt * b.vz[small]) / nb;
         b.set_mass(big, nb);
         b.set_mass(small, ms - mt);
-        // The stripped material is the impactor's mantle: the big body is
-        // diluted by it, the remnant is enriched in its remaining core.
+        // The stripped material is the impactor's surface layer. The big body
+        // is diluted by it, the remnant is enriched in its remaining core.
         if b.kind[big] == BodyKind::Planet {
             b.core_frac[big] = (mb * fc_b / nb).clamp(0.0, 1.0);
-            let rho = (mb * b.bulk_density[big] + mt * MANTLE_DENSITY_GCC) / nb;
+            let rho = (mb * b.bulk_density[big] + mt * small_surface) / nb;
             b.bulk_density[big] = rho.max(1e-6);
             b.r[big] = b.radius_now(big);
         }
         if b.kind[small] == BodyKind::Planet && ms - mt > 0.0 {
             b.core_frac[small] = (ms * fc_s / (ms - mt)).clamp(0.0, 1.0);
-            let rho = (ms * b.bulk_density[small] - mt * MANTLE_DENSITY_GCC) / (ms - mt);
-            b.bulk_density[small] = rho.max(1e-6);
+            // Removing the body's own surface material leaves the remainder
+            // denser (rock) or unchanged (ice); it can never be negative.
+            let old = b.bulk_density[small].max(1e-3);
+            let rho = (ms * old - mt * small_surface) / (ms - mt);
+            b.bulk_density[small] = rho.clamp(1e-3, 2.0 * old);
             b.r[small] = b.radius_now(small);
         }
     }
@@ -1718,6 +1722,19 @@ pub(super) fn rubble_bounce(b: &mut Bodies, i: usize, j: usize, rr: f64) {
 /// not resolve the Pluto-Charon hierarchy well enough to hold a 20-day lunar
 /// orbit for long (measured: `a` and `e` drift ~2 % per step in both the old
 /// and the new spawner) — and losing Pluto to Styx is the wrong outcome.
+/// Parent of body `k` from the parent cache when it is usable, otherwise the
+/// uncached scan. `inside_common_roche` already reads the cache, so this keeps
+/// one rule for the collision model; the cache is refreshed at most every 100
+/// steps and a moon's parent only changes when it crosses a Hill sphere.
+#[inline]
+fn parent_of(b: &Bodies, k: usize) -> Option<usize> {
+    if b.parent_cache_valid && b.parent_cache.len() == b.len() {
+        b.parent_cache[k]
+    } else {
+        find_parent(b, k)
+    }
+}
+
 pub(super) fn pick_survivor(b: &Bodies, i: usize, j: usize) -> (usize, usize) {
     // The protolunar embryo is the coalescence nucleus of the Moon-forming
     // disk. It is deliberately released small and grows by absorbing tracers
@@ -1736,10 +1753,10 @@ pub(super) fn pick_survivor(b: &Bodies, i: usize, j: usize) -> (usize, usize) {
             return (emb, other);
         }
     }
-    if find_parent(b, i) == Some(j) {
+    if parent_of(b, i) == Some(j) {
         return (j, i);
     }
-    if find_parent(b, j) == Some(i) {
+    if parent_of(b, j) == Some(i) {
         return (i, j);
     }
     let rank = |k: usize| match b.kind[k] {
@@ -1758,10 +1775,25 @@ pub(super) fn pick_survivor(b: &Bodies, i: usize, j: usize) -> (usize, usize) {
     if b.m[i] >= b.m[j] { (i, j) } else { (j, i) }
 }
 
-/// Remaining spawn capacity, accounting for `pending` spawns already
-/// queued but not yet pushed onto `b`.
+/// Spawn capacity left under `cap`, counting pending spawns but not bodies
+/// already marked dead in this pass.
+///
+/// `b.len()` still includes the dead until `compact`, so a full scene would
+/// under-report its free slots by exactly the number of bodies merged earlier
+/// in the same pass. The live-count scan is only paid when the scene is close
+/// enough to the cap for it to matter.
+pub(super) fn room_with_cap(b: &Bodies, pending: usize, cap: usize) -> usize {
+    let len = b.len();
+    if len + pending < cap {
+        return cap - len - pending;
+    }
+    let live = len - b.dead.iter().take(len).filter(|&&d| d).count();
+    cap.saturating_sub(live + pending)
+}
+
+/// Remaining spawn capacity under the hard body cap.
 pub(super) fn room(b: &Bodies, pending: usize) -> usize {
-    MAX_BODIES.saturating_sub(b.len() + pending)
+    room_with_cap(b, pending, MAX_BODIES)
 }
 
 /// A body below this mass (M⊕) is disk rubble, not a planet: the protolunar
@@ -2270,7 +2302,18 @@ pub(super) fn collide(
     )
     .unwrap_or((HIT_RUN_B, HIT_RUN_LOSS, HIT_RUN_RESTITUTION, X_HIT_RUN_MAX));
     if bb > b_crit && ratio > HIT_RUN_VEL_RATIO && d.x < x_crit {
-        hit_and_run(b, big, small, rr, bb, ratio, strip_frac, rest_base, spawns);
+        hit_and_run(
+            b,
+            big,
+            small,
+            rr,
+            bb,
+            ratio,
+            strip_frac,
+            rest_base,
+            small_surface,
+            spawns,
+        );
         record.branch = ImpactBranch::HitAndRun;
         record.m_disk = 0.0;
         finish_record(b, &record, big);
@@ -2376,7 +2419,11 @@ pub(super) fn collide(
         frag_density,
         frag_core,
     );
-    record.branch = ImpactBranch::Disk;
+    record.branch = if d.m_disk > 0.0 {
+        ImpactBranch::Disk
+    } else {
+        ImpactBranch::Erode
+    };
     // Disk share of the pair-relative L, measured about the survivor before
     // the recoil moves it. `cap_spin` may add unrelated fragments later, so
     // this is captured from the ejecta slice only.
@@ -2486,6 +2533,11 @@ pub enum ImpactBranch {
     /// The pair produced a resolved fragment population (the giant-impact
     /// branch, with or without a circumplanetary disk).
     Disk,
+    /// The pair fragmented without forming a disk: the ejecta is erosive
+    /// debris only. Distinguished from `Disk` so `last_impact` consumers can
+    /// tell a Moon-forming hit from an erosive one without re-checking
+    /// `m_disk`.
+    Erode,
     /// A grazing, fast encounter stripped the impactor and left both bodies.
     HitAndRun,
 }
@@ -2632,30 +2684,24 @@ fn impact_outcome(
     // Below the canonical ~0.7 v_esc the disk fraction ramps down, which is what
     // keeps a gentle encounter accreting instead of forming a permanent ring.
     let low_speed = (ratio / 0.7).clamp(0.0, 1.0).powi(2);
-    let m_disk = if b.len() <= DISK_MAX_N {
-        if planet_disk {
-            // Planet-scale disk mass: the published SPH maps are the two-sided
-            // outcome (target erosion and impactor disruption are separate),
-            // and they carry the real dependence on b and v. The analytic
-            // formula below is only the fallback outside the calibrated wedge.
-            table
-                .map(|o| o.mass_fraction * b.m[small])
-                .unwrap_or_else(|| {
-                    let speed = low_speed / (1.0 + 5.0 * (ratio - 1.0).max(0.0).powi(2));
-                    DISK_MASS_FRAC_PLANET
-                        * b.m[small]
-                        * 4.0
-                        * bb
-                        * bb
-                        * (1.0 - bb * bb)
-                        * speed
-                        * blend
-                })
-        } else {
-            DISK_MASS_FRAC * m_int * 4.0 * bb * bb * (1.0 - bb * bb) * low_speed * blend
-        }
+    // The disk mass is a property of the impact, not of the body budget: the
+    // slot budget decides how finely the disk is resolved, never whether it
+    // forms. The old `b.len() <= DISK_MAX_N` gate did the latter, so the same
+    // Earth–Theia impact produced a disk (and a Moon) in a small scene and
+    // nothing once the scene held more than 1500 unrelated bodies.
+    let m_disk = if planet_disk {
+        // Planet-scale disk mass: the published SPH maps are the two-sided
+        // outcome (target erosion and impactor disruption are separate),
+        // and they carry the real dependence on b and v. The analytic
+        // formula below is only the fallback outside the calibrated wedge.
+        table
+            .map(|o| o.mass_fraction * b.m[small])
+            .unwrap_or_else(|| {
+                let speed = low_speed / (1.0 + 5.0 * (ratio - 1.0).max(0.0).powi(2));
+                DISK_MASS_FRAC_PLANET * b.m[small] * 4.0 * bb * bb * (1.0 - bb * bb) * speed * blend
+            })
     } else {
-        0.0
+        DISK_MASS_FRAC * m_int * 4.0 * bb * bb * (1.0 - bb * bb) * low_speed * blend
     };
     let cap = (DEBRIS_MAX_FRAC_HEADON + (DEBRIS_MAX_FRAC - DEBRIS_MAX_FRAC_HEADON) * bb) * mtot;
     let m_ejected = (m_erode + m_disk).min(cap);

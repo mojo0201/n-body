@@ -176,8 +176,7 @@ pub(super) fn apply_disk_torques(
             dvy_k *= s;
             dvz_k *= s;
         }
-        let ke0 = 0.5 * b.m[j] * (b.vx[j] * b.vx[j] + b.vy[j] * b.vy[j] + b.vz[j] * b.vz[j])
-            + 0.5 * b.m[h] * (b.vx[h] * b.vx[h] + b.vy[h] * b.vy[h] + b.vz[h] * b.vz[h]);
+        let ke0 = kinetic_of(b, j) + kinetic_of(b, h);
         let ratio = b.m[j] / b.m[h];
         b.vx[j] += dvx_k;
         b.vy[j] += dvy_k;
@@ -186,8 +185,7 @@ pub(super) fn apply_disk_torques(
         b.vy[h] -= dvy_k * ratio;
         b.vz[h] -= dvz_k * ratio;
         if b.e_pre.is_none() {
-            let ke1 = 0.5 * b.m[j] * (b.vx[j] * b.vx[j] + b.vy[j] * b.vy[j] + b.vz[j] * b.vz[j])
-                + 0.5 * b.m[h] * (b.vx[h] * b.vx[h] + b.vy[h] * b.vy[h] + b.vz[h] * b.vz[h]);
+            let ke1 = kinetic_of(b, j) + kinetic_of(b, h);
             b.stats.energy_offset += ke1 - ke0;
         }
     }

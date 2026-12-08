@@ -29,8 +29,12 @@ pub fn star_luminosity(kind: BodyKind, m: f64) -> f64 {
             }
         }
         BodyKind::BrownDwarf => {
-            let x = m / JUPITER_MASS / 80.0;
-            x * x * x.sqrt() * 1e-4
+            // The same Burrows track `bd_state` renders (L ∝ M^2.64 at the
+            // reference age). The old x^2.5 form disagreed with it, so a
+            // brown-dwarf host's habitable zone did not match its colours or
+            // its temperature.
+            let mj = m / JUPITER_MASS;
+            BD_L_REF * (mj / 80.0).powf(BD_L_MASS_EXP)
         }
         BodyKind::WhiteDwarf => 1e-3,
         BodyKind::NeutronStar => 1e-5,

@@ -462,6 +462,24 @@ impl DustField {
     }
 }
 
+/// Deterministic private stream for one dust emission.
+///
+/// Dust is cosmetic, so the stream is keyed on the field's own state (primary
+/// id, version, grain count) and the emitted mass — never on `b.rng`, whose
+/// draws are the spawn/event contract. `deposit` used to consume the system
+/// stream, so a collision's dust output renumbered every later draw and a full
+/// field (which returns before drawing) changed the stream relative to an
+/// empty one.
+fn dust_rng(primary_id: u64, version: u64, grains: usize, salt: u64) -> XorShift {
+    let key = primary_id.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ version.wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+        ^ (grains as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ salt;
+    let mut rng = XorShift::new(super::rng::mix64(key) as u128);
+    rng.next_u32();
+    rng
+}
+
 pub fn deposit(
     b: &mut Bodies,
     x: f64,
@@ -475,7 +493,6 @@ pub fn deposit(
     kick_scale: f64,
 ) -> usize {
     let mut fields = std::mem::take(&mut b.dust_fields);
-    let mut rng = std::mem::replace(&mut b.rng, XorShift::new(1));
     let mut added = 0usize;
     for f in fields.iter_mut() {
         let p = f.primary;
@@ -486,11 +503,12 @@ pub fn deposit(
         if r < f.extent_gm {
             let vc = (G * b.m[p] / r.max(1e-6)).sqrt();
             let kick = DUST_EJECT_FRAC * vc * kick_scale;
+            // Private, field-keyed stream: `b.rng` is never touched here.
+            let mut rng = dust_rng(b.id[p], f.version, f.grains.len(), mass.to_bits());
             added = f.emit_dir((x, y, z, vx, vy, vz), mass, kick, dir, &mut rng);
             break;
         }
     }
-    b.rng = rng;
     b.dust_fields = fields;
     added
 }
@@ -675,10 +693,13 @@ pub fn evolve_run(
             version: 0,
         };
         let mut f = std::mem::replace(&mut b.dust_fields[i], placeholder);
-        let mut rng = std::mem::replace(&mut b.rng, XorShift::new(1));
         f.step(b, pass.dt_field);
+        // Belt grinding draws from a private, field-keyed stream, so a dust
+        // update cannot renumber the system RNG (and the old take/restore of
+        // `b.rng` could not lose it on a panic).
+        let key_id = b.id.get(f.primary).copied().unwrap_or(f.primary as u64);
+        let mut rng = dust_rng(key_id, f.version, f.grains.len(), 0);
         grind_belts(b, &mut f, pass.dt_field, &mut rng);
-        b.rng = rng;
         b.dust_fields[i] = f;
         pass.next += 1;
         pass.ns += t0.elapsed().as_nanos() as u64;

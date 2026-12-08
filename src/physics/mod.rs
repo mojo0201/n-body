@@ -358,7 +358,12 @@ pub const BELT_DWARF_M_MIN: f64 = 1e-4;
 pub const BH_CAPTURE_HORIZONS: f64 = 3.0;
 
 /// Floor on the black-hole capture radius in Gm, so a tiny PBH still eats.
-pub const BH_MIN_CAPTURE: f64 = 1e-3;
+///
+/// 1 km, not 1 000 km: 3 Schwarzschild radii exceed this only above ~113 M☉,
+/// so the old 1e-3 Gm floor inflated the capture cross-section of every
+/// stellar-mass hole (a 10 M☉ hole captured at 1 000 km instead of ~88 km,
+/// 11× its radius and ~130× its area).
+pub const BH_MIN_CAPTURE: f64 = 1e-6;
 
 // ---- Stellar evolution -----------------------------------------------------
 //
@@ -889,6 +894,10 @@ pub const DISK_PLANET_HOST_MIN: f64 = 0.3;
 /// the disk is resolved finely enough that the largest initial fragment is only
 /// a modest seed rather than most of the Moon.
 pub const DISK_FRAGMENT_MASS: f64 = 5e-5;
+/// Cap on the number of resolved disk fragments per host is
+/// `FRAG_COUNT_MAX_PLANET`; the disk is always resolved from the impact's own
+/// mass and the free slot budget (`collisions::room`), never gated on the
+/// total population.
 pub const DISK_FRAGMENT_MIN_COUNT: usize = 240;
 /// Per-event cap on planet-scale disk fragments. Sized so a canonical 2 M_Moon
 /// disk is resolved into several hundred bodies (still inside the O(n²)
@@ -912,9 +921,6 @@ pub const DISK_GAS_YEARS: f64 = 10.0;
 pub const DISK_GAS_MIN_MASS: f64 = 0.005;
 /// Gravitational-mass scale for pebble-fluid tracers.
 pub const RUBBLE_GRAV_FRAC: f64 = 1e-3;
-
-/// Cap on the number of disk bodies per host.
-pub const DISK_MAX_N: usize = 1500;
 
 /// Innermost and outermost disk orbital radii, in host radii, and the surface
 /// density slope Σ ∝ r^-n. The canonical protolunar disk is strongly
@@ -1960,6 +1966,11 @@ pub struct Bodies {
     pub fx_out: Vec<(f64, f64, f64, f64)>,
     pub fx_s_max: Vec<f64>,
     pub fx_w_max: Vec<f64>,
+    /// Reused allocations for the rung-block stepper (tree, rung lists, hot /
+    /// active sets, collision scratch). Taken by `BlockJob::begin` and returned
+    /// when the block completes; empty while a job is in flight. Pure scratch —
+    /// `copy_from` and `Clone` drop it.
+    pub blk: BlockScratch,
     /// Reused scratch for `yarkovsky`: the per-host luminosity and the host
     /// list, so the per-step pass does not allocate two population-sized
     /// buffers. Pure scratch; cleared by `copy_from` and never saved.
@@ -2065,6 +2076,7 @@ impl Bodies {
             fx_out: Vec::new(),
             fx_s_max: Vec::new(),
             fx_w_max: Vec::new(),
+            blk: BlockScratch::default(),
             yk_lum: Vec::new(),
             yk_hosts: Vec::new(),
             flashes: Vec::new(),
@@ -2190,6 +2202,7 @@ impl Bodies {
         self.fx_out.clear();
         self.fx_s_max.clear();
         self.fx_w_max.clear();
+        self.blk = BlockScratch::default();
         self.yk_lum.clear();
         self.yk_hosts.clear();
         #[cfg(debug_assertions)]

@@ -1280,3 +1280,51 @@ fn al_massive_subgiant_keeps_its_luminosity() {
         );
     }
 }
+
+/// `star_luminosity`'s brown-dwarf branch must be the same Burrows track that
+/// `bd_state` renders (M^2.64 at the reference age). The old x^2.5 form
+/// disagreed, so a brown-dwarf host's habitable zone did not match its colour
+/// or its temperature.
+#[test]
+fn brown_dwarf_luminosity_matches_the_cooling_track() {
+    for k in 0..=10 {
+        let m = (13.0 + (80.0 - 13.0) * k as f64 / 10.0) * JUPITER_MASS;
+        let stat = star_luminosity(BodyKind::BrownDwarf, m);
+        let track = bd_state(m, BD_DEFAULT_AGE_GYR).luminosity;
+        assert!(
+            (stat - track).abs() <= 1e-12 * track.abs().max(1e-30),
+            "M = {:.1} Mj: star_luminosity {stat} vs bd_state {track}",
+            m / JUPITER_MASS
+        );
+    }
+}
+
+/// An early-evolution merge must not re-anchor a host star's birth mass (which
+/// sets its lifetime); a planet survivor's `m_init` is the merged mass, as in
+/// `merge_impl`.
+#[test]
+fn early_merge_keeps_a_host_birth_mass() {
+    let mut b = Bodies::with_capacity(2);
+    let h = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    b.m_init[h] = M_SUN_ME;
+    let p = b.push(b.r[h], 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+    let m0 = b.m_init[h];
+    crate::physics::early::merge_touching(&mut b);
+    assert!(b.dead[p], "the touching planet must be swallowed");
+    assert_eq!(
+        b.m_init[h].to_bits(),
+        m0.to_bits(),
+        "the host's birth mass was re-anchored by accretion"
+    );
+    assert!(b.m[h] > M_SUN_ME, "the host did not gain the planet's mass");
+
+    let mut c = Bodies::with_capacity(2);
+    let a = c.push(0.0, 0.0, 0.0, 0.0, 2.0, BodyKind::Planet);
+    c.push(c.r[a], 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+    crate::physics::early::merge_touching(&mut c);
+    assert_eq!(
+        c.m_init[a].to_bits(),
+        c.m[a].to_bits(),
+        "a planet survivor keeps its new total as m_init"
+    );
+}

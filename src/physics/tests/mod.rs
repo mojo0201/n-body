@@ -77,6 +77,7 @@ mod kepler;
 mod names;
 mod orbit_lines;
 mod orbits;
+mod pebble;
 mod presets;
 mod save;
 mod shared;

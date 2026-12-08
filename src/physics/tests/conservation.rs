@@ -68,3 +68,48 @@ fn l_stale_tree_close_pair_matches_direct() {
     let err = (tx - dx).hypot(ty - dy) / dx.hypot(dy);
     assert!(err < 1e-9, "stale-tree error {err:e} on the Moon");
 }
+
+/// The block stepper's allocations are pooled on `Bodies`: after a completed
+/// step the tree and index lists come back, and the next step reuses their
+/// capacity instead of allocating a tree and three population-sized buffers.
+#[test]
+fn block_scratch_is_returned_and_reused() {
+    let mut b = Bodies::with_capacity(420);
+    // 420 bodies is below YOSHIDA_MAX_N but n²·3 > YOSHIDA_WORK_MAX, so the
+    // block stepper is selected. They are far apart and at rest, keeping the
+    // step quiet (kmax = 0) and inside CULL_DIST.
+    for k in 0..420 {
+        b.push(100.0 * k as f64, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+    }
+    assert!(
+        b.blk.by_rung.is_empty(),
+        "a fresh Bodies must not carry block scratch"
+    );
+    advance(&mut b, DT);
+    assert!(
+        !b.blk.by_rung.is_empty() && !b.blk.rung_dt.is_empty(),
+        "the block scratch was not returned to the bodies"
+    );
+    assert!(b.blk.bucket_pos.capacity() >= b.len());
+    let (by_rung_cap, active_cap, bucket_cap) = (
+        b.blk.by_rung.capacity(),
+        b.blk.active.capacity(),
+        b.blk.bucket_pos.capacity(),
+    );
+    advance(&mut b, DT);
+    assert_eq!(
+        b.blk.by_rung.capacity(),
+        by_rung_cap,
+        "the rung-list buffer was reallocated"
+    );
+    assert_eq!(
+        b.blk.active.capacity(),
+        active_cap,
+        "the active buffer was reallocated"
+    );
+    assert_eq!(
+        b.blk.bucket_pos.capacity(),
+        bucket_cap,
+        "the bucket buffer was reallocated"
+    );
+}

@@ -1617,3 +1617,27 @@ fn x_spawned_ages_follow_the_field_distribution() {
     assert!((0.10..=0.25).contains(&old), "thick-disk fraction {old}");
     assert!(*ages.last().unwrap() <= AGE_UNIVERSE_GYR + 1e-9);
 }
+
+/// `contact_r` for a stellar-mass black hole is its 3-Schwarzschild-radius
+/// capture radius, not the tiny-PBH floor. The old 1 000 km floor dominated
+/// below ~113 M☉ and inflated a 10 M☉ hole's capture area ~130×.
+#[test]
+fn z_contact_r_black_hole_horizon_beats_the_floor() {
+    let mut b = Bodies::with_capacity(1);
+    b.push(0.0, 0.0, 0.0, 0.0, 10.0 * M_SUN_ME, BodyKind::BlackHole);
+    let horizon = BH_CAPTURE_HORIZONS * b.r[0];
+    assert!(
+        (b.contact_r(0) - horizon).abs() < 1e-15,
+        "a 10 M☉ hole captured at {} Gm, not its {horizon} Gm horizon",
+        b.contact_r(0)
+    );
+    assert!(
+        horizon > BH_MIN_CAPTURE,
+        "the fixture does not test the floor"
+    );
+
+    // A planet-mass primordial hole is still widened to the 1 km floor.
+    let mut p = Bodies::with_capacity(1);
+    p.push(0.0, 0.0, 0.0, 0.0, 1e-9, BodyKind::BlackHole);
+    assert!((p.contact_r(0) - BH_MIN_CAPTURE).abs() < 1e-15);
+}

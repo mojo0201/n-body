@@ -192,7 +192,7 @@ pub(super) fn yarkovsky(b: &mut Bodies, dt: f64) {
         // aligned or anti-aligned with the orbit, zero at 90°.
         let dv = cos_eps.abs() * a_sim * dt;
         let sign = if cos_eps >= 0.0 { 1.0 } else { -1.0 };
-        let ke0 = 0.5 * b.m[j] * (b.vx[j] * b.vx[j] + b.vy[j] * b.vy[j] + b.vz[j] * b.vz[j]);
+        let ke0 = kinetic_of(b, j);
         b.vx[j] += sign * dv * dvx / v;
         b.vy[j] += sign * dv * dvy / v;
         b.vz[j] += sign * dv * dvz / v;
@@ -252,7 +252,7 @@ pub(super) fn yarkovsky(b: &mut Bodies, dt: f64) {
             }
         }
         if b.e_pre.is_none() {
-            let ke1 = 0.5 * b.m[j] * (b.vx[j] * b.vx[j] + b.vy[j] * b.vy[j] + b.vz[j] * b.vz[j]);
+            let ke1 = kinetic_of(b, j);
             b.stats.energy_offset += ke1 - ke0;
         }
     }

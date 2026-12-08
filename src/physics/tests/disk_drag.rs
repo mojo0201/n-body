@@ -215,3 +215,77 @@ fn d_drag_energy_is_booked_as_an_offset() {
         "the dissipation was not recorded in energy_offset"
     );
 }
+
+/// The drag books its pair's ΔKE directly, in the source-mass convention, and
+/// must not open the O(n²) ledger: `mark_energy` + `settle_energy` computed
+/// `total_energy` twice per step just to record a few dozen flops.
+#[test]
+fn d_drag_books_energy_without_opening_the_ledger() {
+    let _mode = physical();
+    let _drag = DiskDragMode::set(true);
+    let mut b = disk_system(0.2, BodyOrigin::ImpactDebris);
+    let (i, h) = (2, 1);
+    let ke0 = crate::physics::energy::kinetic_of(&b, i) + crate::physics::energy::kinetic_of(&b, h);
+    disk_drag(&mut b, DT);
+    assert!(
+        b.e_pre.is_none(),
+        "disk_drag opened the O(n^2) energy ledger"
+    );
+    let ke1 = crate::physics::energy::kinetic_of(&b, i) + crate::physics::energy::kinetic_of(&b, h);
+    assert!(
+        (b.stats.energy_offset - (ke1 - ke0)).abs() <= 1e-15 * (1.0 + ke1.abs()),
+        "booked {} but the pair KE changed by {}",
+        b.stats.energy_offset,
+        ke1 - ke0
+    );
+}
+
+/// The satellite torque only scales the disk members' tangential velocities and
+/// kicks the Moon, so it books its ΔKE directly too; no O(n²) ledger.
+#[test]
+fn d_satellite_torque_books_energy_without_opening_the_ledger() {
+    let _mode = physical();
+    let _drag = DiskDragMode::set(true);
+    let mut b = Bodies::with_capacity(4);
+    b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let au = au_in_gm();
+    let v_earth = (G * b.m[0] / au).sqrt();
+    let p = b.push(au, 0.0, 0.0, v_earth, 1.0, BodyKind::Planet);
+    b.name[p] = Some("Planet".to_string());
+    let moonlet = |b: &mut Bodies, p: usize, a_re: f64| {
+        let a = a_re * R_EARTH_GM;
+        let vc = (G * b.m[p] / a).sqrt();
+        let i = b.push(au + a, 0.0, 0.0, v_earth + vc, 1e-5, BodyKind::Planet);
+        b.origin[i] = BodyOrigin::ImpactDebris;
+        b.bulk_density[i] = 3.3;
+        b.r[i] = radius_from_density(b.m[i], 3.3);
+        i
+    };
+    let moon = moonlet(&mut b, p, 3.0);
+    b.name[moon] = Some("Moon".to_string());
+    let tr = moonlet(&mut b, p, 4.0);
+    b.disk_gas_until = 1e9;
+    b.refresh_parent_cache();
+    assert_eq!(b.parent_cache.get(moon).copied().flatten(), Some(p));
+    assert_eq!(b.parent_cache.get(tr).copied().flatten(), Some(p));
+    let (vx0, vy0) = (b.vx[moon], b.vy[moon]);
+    let ke0 =
+        crate::physics::energy::kinetic_of(&b, moon) + crate::physics::energy::kinetic_of(&b, tr);
+    disk_satellite_torque(&mut b, DT);
+    assert!(
+        b.vx[moon] != vx0 || b.vy[moon] != vy0,
+        "the torque did not run, so this test proves nothing"
+    );
+    assert!(
+        b.e_pre.is_none(),
+        "the torque opened the O(n^2) energy ledger"
+    );
+    let ke1 =
+        crate::physics::energy::kinetic_of(&b, moon) + crate::physics::energy::kinetic_of(&b, tr);
+    assert!(
+        (b.stats.energy_offset - (ke1 - ke0)).abs() <= 1e-15 * (1.0 + ke1.abs()),
+        "booked {} but the disk KE changed by {}",
+        b.stats.energy_offset,
+        ke1 - ke0
+    );
+}

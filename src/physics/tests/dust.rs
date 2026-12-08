@@ -852,3 +852,75 @@ fn copy_from_reuses_dust_grain_allocation() {
         src.dust_fields[0].grains.len()
     );
 }
+
+// ===========================================================================
+// RNG isolation
+// ===========================================================================
+
+/// `deposit` used to take `b.rng`, draw 80 grain sizes/kicks/ttls and put it
+/// back. A collision's dust output therefore renumbered every later draw, and a
+/// full field (which returns before drawing) consumed a different amount than
+/// an empty one.
+#[test]
+fn deposit_leaves_the_system_rng_untouched() {
+    let mut b = deposit_rig(500.0);
+    b.rng = XorShift::new(7);
+    let before = b.rng.s;
+    deposit(&mut b, 100.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, None, 0.0);
+    assert_eq!(b.dust_fields[0].grains.len(), DUST_EMIT_GRAINS);
+    assert_eq!(b.rng.s, before, "deposit consumed the system RNG");
+}
+
+/// The emission's private stream is keyed on the field state, so the system
+/// RNG's history cannot change a single grain.
+#[test]
+fn deposit_is_independent_of_prior_system_draws() {
+    let emit = |draws: usize| {
+        let mut b = deposit_rig(500.0);
+        b.rng = XorShift::new(99);
+        for _ in 0..draws {
+            b.rng.next_f64();
+        }
+        deposit(
+            &mut b,
+            100.0,
+            0.0,
+            0.0,
+            0.0,
+            10.0,
+            0.0,
+            1.0,
+            Some((1.0, 0.0, 0.0)),
+            0.0,
+        );
+        b.dust_fields[0].grains.clone()
+    };
+    let a = emit(0);
+    let c = emit(50);
+    assert_eq!(a.len(), c.len());
+    for (k, (g, h)) in a.iter().zip(&c).enumerate() {
+        assert_eq!(g.x.to_bits(), h.x.to_bits(), "grain {k} x");
+        assert_eq!(g.y.to_bits(), h.y.to_bits(), "grain {k} y");
+        assert_eq!(g.vx.to_bits(), h.vx.to_bits(), "grain {k} vx");
+        assert_eq!(g.mass.to_bits(), h.mass.to_bits(), "grain {k} mass");
+        assert_eq!(g.ttl.to_bits(), h.ttl.to_bits(), "grain {k} ttl");
+    }
+}
+
+/// A dust update also draws for belt grinding; it must leave the system stream
+/// alone too (and the old take/restore of `b.rng` could not lose it on a
+/// panic).
+#[test]
+fn dust_update_leaves_the_system_rng_untouched() {
+    let _mode = accelerated();
+    let mut b = deposit_rig(500.0);
+    let v = (G * M_SUN_ME / 100.0).sqrt();
+    let i = b.push(100.0, 0.0, 0.0, v, 1e-3, BodyKind::Planet);
+    b.origin[i] = BodyOrigin::AsteroidBelt;
+    b.rng = XorShift::new(3);
+    let before = b.rng.s;
+    b.stats.steps = 0;
+    let mut pass = evolve_begin(&b, DT).expect("a dust update is due at step 0");
+    assert!(evolve_run(&mut b, &mut pass, || true));
+    assert_eq!(b.rng.s, before, "a dust update consumed the system RNG");
+}

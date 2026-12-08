@@ -346,11 +346,23 @@ unsafe fn force_direct_range_avx2(
 pub(super) fn force_direct_on_parallel(b: &Bodies, i: usize) -> (f64, f64, f64, f64) {
     let n = b.len();
 
-    let bounds: Vec<(usize, usize)> = direct_bounds(i, n).collect();
-
-    let chunks: Vec<(f64, f64, f64, f64, f64)> = bounds
-        .par_iter()
-        .map(|&(lo, hi)| force_direct_range(b, i, lo..hi))
+    // Enumerate the same chunk bounds `direct_bounds` yields, but from the
+    // chunk index (`0..count`) so the parallel iterator owns no bounds Vec.
+    // The order is index-derived, so the fold below is still bit-identical to
+    // the serial path.
+    let head = i.div_ceil(DIRECT_CHUNK);
+    let tail = (n - (i + 1)).div_ceil(DIRECT_CHUNK);
+    let chunks: Vec<(f64, f64, f64, f64, f64)> = (0..head + tail)
+        .into_par_iter()
+        .map(|k| {
+            let (lo, hi) = if k < head {
+                (k * DIRECT_CHUNK, (k * DIRECT_CHUNK + DIRECT_CHUNK).min(i))
+            } else {
+                let lo = i + 1 + (k - head) * DIRECT_CHUNK;
+                (lo, (lo + DIRECT_CHUNK).min(n))
+            };
+            force_direct_range(b, i, lo..hi)
+        })
         .collect();
 
     // Fold in emission order. rayon::reduce would give a different
@@ -614,17 +626,31 @@ pub(super) fn eval_forces_with(b: &mut Bodies, active: &[u32], tree: Option<&Tre
             &owned
         };
         let bb: &Bodies = b;
-        active
-            .par_iter()
-            .map(|&i| {
+        if active.len().saturating_mul(n) < PAR_WORK_MIN {
+            // Few active bodies: each tree walk is only tens of node visits, so
+            // a rayon dispatch costs more than the work. The block stepper can
+            // reach this on up to 256 sub-ticks per base step.
+            out.extend(active.iter().map(|&i| {
                 let i = i as usize;
                 if b.rung[i] > 0 {
                     force_direct_on(bb, i)
                 } else {
                     tree_ref.accel_for(bb, i)
                 }
-            })
-            .collect_into_vec(&mut out);
+            }));
+        } else {
+            active
+                .par_iter()
+                .map(|&i| {
+                    let i = i as usize;
+                    if b.rung[i] > 0 {
+                        force_direct_on(bb, i)
+                    } else {
+                        tree_ref.accel_for(bb, i)
+                    }
+                })
+                .collect_into_vec(&mut out);
+        }
     } else if active.len() * n < PAR_WORK_MIN {
         // Tiny: dispatch would cost more than the work.
         out.extend(active.iter().map(|&i| force_direct_on(b, i as usize)));

@@ -65,6 +65,16 @@ pub fn seed_from_base62(s: &str) -> Option<u128> {
     Some(v)
 }
 
+/// 64-bit avalanche mixer used by the private event streams (collisions,
+/// tidal disruption, dust). Not an output contract by itself — only the
+/// seeded `XorShift` stream is.
+#[inline]
+pub(super) fn mix64(mut z: u64) -> u64 {
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
 /// 32-bit mulberry32 generator.
 ///
 /// The state is a single word. All RNG output is derived from it via the

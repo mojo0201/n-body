@@ -521,16 +521,21 @@ pub(super) fn disrupt(b: &mut Bodies, i: usize, p: usize) -> bool {
     let ring_frac = if n_ring > 0 { ring_frac } else { 0.0 };
 
     let axes = tidal_axes(b, i, p);
+    // Every draw this event makes comes from a private, pair-keyed stream.
+    // `b.rng` is the system/spawn stream; consuming it here renumbered every
+    // later draw (user spawns, SN kicks, comet/dust emission) and made the
+    // disruption's masses depend on unrelated RNG history.
+    let mut rng = super::collisions::collision_rng(b.id[i], b.id[p], b.time);
     // Draw fragment mass weights first so the geometry (fragment
     // spacing, radii) can be sized to the largest fragment.
-    let (ms, rmax) = fragment_masses(b, mi * (1.0 - ring_frac), n);
+    let (ms, rmax) = fragment_masses(mi * (1.0 - ring_frac), n, &mut rng);
     let origin = (b.x[i], b.y[i], b.z[i]);
     let bvel = (b.vx[i], b.vy[i], b.vz[i]);
     let prim_r = b.contact_r(p);
 
-    let pieces = build_fragments(b, i, p, &axes, &ms, rmax);
+    let pieces = build_fragments(b, i, p, &axes, &ms, rmax, &mut rng);
     let ring = if n_ring > 0 {
-        Some(plan_ring(b, i, p, mi * ring_frac, n_ring))
+        Some(plan_ring(b, i, p, mi * ring_frac, n_ring, &mut rng))
     } else {
         None
     };
@@ -554,7 +559,7 @@ pub(super) fn disrupt(b: &mut Bodies, i: usize, p: usize) -> bool {
         ],
     );
     if let Some(ring) = ring {
-        add_ring_particles(b, p, ring, bvel);
+        add_ring_particles(b, p, ring, bvel, &mut rng);
         let t = format!("ring formed around {}", tag(b, p));
         b.log(EventKind::Tidal, t, origin.0, origin.1);
     }
@@ -574,7 +579,14 @@ const RING_PARTICLES: usize = 24;
 /// about `p`, in the plane of the body's orbit about `p`, at 70–100 % of the
 /// distance at which it broke up (about the Roche limit). Draws 3 numbers per
 /// particle.
-fn plan_ring(b: &mut Bodies, i: usize, p: usize, m_ring: f64, n: usize) -> Vec<Spawn> {
+fn plan_ring(
+    b: &mut Bodies,
+    i: usize,
+    p: usize,
+    m_ring: f64,
+    n: usize,
+    rng: &mut XorShift,
+) -> Vec<Spawn> {
     let rel = [b.x[i] - b.x[p], b.y[i] - b.y[p], b.z[i] - b.z[p]];
     let v = [b.vx[i] - b.vx[p], b.vy[i] - b.vy[p], b.vz[i] - b.vz[p]];
     let d = (rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2]).sqrt();
@@ -593,9 +605,9 @@ fn plan_ring(b: &mut Bodies, i: usize, p: usize, m_ring: f64, n: usize) -> Vec<S
     let class = b.class[i];
     let mut out = Vec::with_capacity(n);
     for _ in 0..n {
-        let a = (d * (0.7 + 0.3 * b.rng.next_f64())).max(r_min);
-        let phi = b.rng.next_f64() * std::f64::consts::TAU;
-        let jitter = 0.5 + b.rng.next_f64();
+        let a = (d * (0.7 + 0.3 * rng.next_f64())).max(r_min);
+        let phi = rng.next_f64() * std::f64::consts::TAU;
+        let jitter = 0.5 + rng.next_f64();
         let vc = (G * b.m[p] / a).sqrt();
         let (o, w) = circular_state(nrm, (0.0, 0.0), a, vc, phi);
         out.push(Spawn {
@@ -625,7 +637,13 @@ fn plan_ring(b: &mut Bodies, i: usize, p: usize, m_ring: f64, n: usize) -> Vec<S
 
 /// Add ring particles, and give the planet the opposite momentum so the
 /// disruption conserves it (the fragments already move with the parent, `bvel`).
-fn add_ring_particles(b: &mut Bodies, p: usize, ring: Vec<Spawn>, bvel: (f64, f64, f64)) {
+fn add_ring_particles(
+    b: &mut Bodies,
+    p: usize,
+    ring: Vec<Spawn>,
+    bvel: (f64, f64, f64),
+    rng: &mut XorShift,
+) {
     let t_imm = b.time + IMMUNITY_TIME;
     let (mut dpx, mut dpy, mut dpz) = (0.0, 0.0, 0.0);
     for s in ring {
@@ -639,7 +657,7 @@ fn add_ring_particles(b: &mut Bodies, p: usize, ring: Vec<Spawn>, bvel: (f64, f6
         b.imm[k] = t_imm;
         b.origin[k] = BodyOrigin::TidalDebris;
         b.class[k] = s.class;
-        let rho = draw_density(&mut b.rng, s.class);
+        let rho = draw_density(rng, s.class);
         b.bulk_density[k] = rho;
         b.r[k] = b.radius_now(k);
     }
@@ -685,10 +703,9 @@ fn tidal_axes(b: &Bodies, i: usize, p: usize) -> TidalAxes {
 }
 
 /// Random fragment masses summing to `mi`, and the largest fragment radius.
-fn fragment_masses(b: &mut Bodies, mi: f64, n: usize) -> (Vec<f64>, f64) {
-    let mut ms: Vec<f64> = (0..n)
-        .map(|_| DEBRIS_WEIGHT_MIN + b.rng.next_f64())
-        .collect();
+/// Uses the disruption's private stream, never `b.rng`.
+fn fragment_masses(mi: f64, n: usize, rng: &mut XorShift) -> (Vec<f64>, f64) {
+    let mut ms: Vec<f64> = (0..n).map(|_| DEBRIS_WEIGHT_MIN + rng.next_f64()).collect();
     let wsum: f64 = ms.iter().sum();
     let mut rmax: f64 = 0.0;
     for m in ms.iter_mut() {
@@ -707,6 +724,7 @@ fn build_fragments(
     axes: &TidalAxes,
     ms: &[f64],
     rmax: f64,
+    rng: &mut XorShift,
 ) -> Vec<Spawn> {
     let n = ms.len();
     let (ux, uy, uz) = axes.u;
@@ -724,8 +742,8 @@ fn build_fragments(
         let kick = vk * s / half;
 
         // Start position: offset along the tidal axis plus a small perpendicular jitter.
-        let jx = b.rng.next_f64() - DISRUPT_JITTER;
-        let jy = b.rng.next_f64() - DISRUPT_JITTER;
+        let jx = rng.next_f64() - DISRUPT_JITTER;
+        let jy = rng.next_f64() - DISRUPT_JITTER;
         let pos = (
             bx + ux * s + tx * jx * rmax,
             by + uy * s + ty * jy * rmax,

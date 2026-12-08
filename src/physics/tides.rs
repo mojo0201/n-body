@@ -622,12 +622,7 @@ fn share_relative_kick(b: &mut Bodies, j: usize, host: usize, ddv: (f64, f64, f6
     let m_pair = m_host + b.m[j];
     let share_planet = m_host / m_pair;
     let share_host = b.m[j] / m_pair;
-    let ke = |b: &Bodies| {
-        0.5 * b.m[j] * (b.vx[j] * b.vx[j] + b.vy[j] * b.vy[j] + b.vz[j] * b.vz[j])
-            + 0.5
-                * m_host
-                * (b.vx[host] * b.vx[host] + b.vy[host] * b.vy[host] + b.vz[host] * b.vz[host])
-    };
+    let ke = |b: &Bodies| kinetic_of(b, j) + kinetic_of(b, host);
     let ke0 = ke(b);
     b.vx[j] += share_planet * ddv.0;
     b.vy[j] += share_planet * ddv.1;

@@ -290,6 +290,32 @@ fn track_hot(hot: &mut Vec<usize>, body: usize, old_rung: usize, new_rung: usize
 /// Using different half-kicks across a rung change is what keeps the
 /// symplectic structure across the transition — both halves correspond to the
 /// same kick-drift-kick interval, just at different resolutions.
+/// Reusable allocations for the rung-block stepper.
+///
+/// The app takes one base step after another, so allocating the rung lists, the
+/// collision scratch and the tree on every step was pure churn (tens of MB/s at
+/// large n). The scratch travels with `Bodies`: `BlockJob::begin` takes it,
+/// `run` returns it on completion, and a paused job keeps it. `Clone` and
+/// `copy_from` drop it, because those are the snapshot paths.
+#[derive(Default)]
+pub struct BlockScratch {
+    pub(super) tree: Option<Tree>,
+    pub(super) cold: ColdScan,
+    pub(super) by_rung: Vec<Vec<u32>>,
+    pub(super) bucket_pos: Vec<u32>,
+    pub(super) hot: Vec<usize>,
+    pub(super) active: Vec<u32>,
+    pub(super) rung_dt: Vec<f64>,
+}
+
+impl Clone for BlockScratch {
+    fn clone(&self) -> Self {
+        // Scratch is never carried by a clone (a snapshot needs none of it),
+        // and the contained types are not themselves `Clone`.
+        Self::default()
+    }
+}
+
 /// A rung block in progress. `begin` does the block prelude, `run` executes
 /// sub-ticks (optionally pausing between them so the physics thread can
 /// release the shared lock), and the last `run` does the block epilogue.
@@ -339,11 +365,12 @@ impl BlockJob {
         // net acceleration (see `compute_accel`). A block updates only some
         // bodies per sub-tick, so the same fix is done once at the block end.
         let (p0x, p0y, p0z, _) = total_momentum(&*b);
-        // Precomputed sub-tick sizes: rung_dt[r] = dt / 2^r. One division per
-        // rung per block, replacing two per active body per tick.
-        let rung_dt: Vec<f64> = (0..=(kmax as usize))
-            .map(|r| dt / (1u64 << r) as f64)
-            .collect();
+        // Reuse the previous block's allocations. Precomputed sub-tick sizes:
+        // rung_dt[r] = dt / 2^r.
+        let mut scratch = std::mem::take(&mut b.blk);
+        let mut rung_dt = std::mem::take(&mut scratch.rung_dt);
+        rung_dt.clear();
+        rung_dt.extend((0..=(kmax as usize)).map(|r| dt / (1u64 << r) as f64));
 
         // First half-kick of the block, at each body's assigned rung size.
         let n0 = b.len();
@@ -359,21 +386,30 @@ impl BlockJob {
         // gravitational source masses, so the column must be current before the
         // build (the first block after a load only has the `push` defaults).
         fill_grav_mass(b);
-        let mut tree = None;
+        let mut tree = scratch.tree.take();
         build_tree(&mut tree, b);
         let tree_len = b.len();
 
         // Per-rung index lists and the sorted `hot` set (rung >= 1). Both are
         // rebuilt whenever the body set changes.
-        let mut by_rung: Vec<Vec<u32>> = (0..=(kmax as usize)).map(|_| Vec::new()).collect();
-        let mut bucket_pos: Vec<u32> = Vec::with_capacity(b.len());
-        let mut hot: Vec<usize> = Vec::new();
+        let mut by_rung = std::mem::take(&mut scratch.by_rung);
+        by_rung.truncate(kmax as usize + 1);
+        while by_rung.len() < kmax as usize + 1 {
+            by_rung.push(Vec::new());
+        }
+        let mut bucket_pos = std::mem::take(&mut scratch.bucket_pos);
+        bucket_pos.clear();
+        bucket_pos.reserve(b.len().saturating_sub(bucket_pos.capacity()));
+        let mut hot = std::mem::take(&mut scratch.hot);
+        hot.clear();
         rebuild_rung_lists(&*b, kmax, &mut by_rung, &mut bucket_pos, &mut hot);
 
         // Sized for the worst case: every body active, plus up to
         // FRAG_COUNT_MAX spawned during this block. Reallocs if a bigger
         // disruption lands, but a quiet block never grows.
-        let active: Vec<u32> = Vec::with_capacity(b.len() + FRAG_COUNT_MAX);
+        let mut active = std::mem::take(&mut scratch.active);
+        active.clear();
+        active.reserve((b.len() + FRAG_COUNT_MAX).saturating_sub(active.capacity()));
         // Set when the final sub-tick's collision pass changed the body set: the
         // accelerations from that tick's force evaluation are then stale.
 
@@ -391,7 +427,7 @@ impl BlockJob {
             bucket_pos,
             hot,
             active,
-            cold_scan: ColdScan::default(),
+            cold_scan: std::mem::take(&mut scratch.cold),
             stale_accel: false,
         }
     }
@@ -541,6 +577,19 @@ impl BlockJob {
         // survivor set as per-sub-tick aging would, because age is linear in
         // time and nothing in the block reads flashes.
         age_flashes(b);
+
+        // Hand the pooled allocations back to the bodies; the next base step
+        // reuses them instead of allocating a tree, three index lists and the
+        // collision scratch again.
+        b.blk = BlockScratch {
+            tree,
+            cold: cold_scan,
+            by_rung,
+            bucket_pos,
+            hot,
+            active,
+            rung_dt,
+        };
         true
     }
 }

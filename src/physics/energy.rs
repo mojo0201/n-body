@@ -13,20 +13,30 @@ use super::*;
 /// around 128 bodies the parallel path reliably wins on 4+ cores.
 const PE_PAR_THRESHOLD: usize = 128;
 
-/// Gravitational source mass of every body, exactly as `fill_grav_mass` builds
-/// the force kernel's column: rubble tracers are scaled by `RUBBLE_GRAV_FRAC`
-/// (the Moon embryo is a real satellite nucleus and keeps its mass).
-fn source_masses(b: &Bodies) -> Vec<f64> {
-    (0..b.len())
-        .map(|i| {
-            let o = b.origin[i];
-            if o.is_rubble() && o != BodyOrigin::MoonEmbryo {
-                b.m[i] * RUBBLE_GRAV_FRAC
-            } else {
-                b.m[i]
-            }
-        })
-        .collect()
+/// Gravitational source mass of body `k`: rubble tracers are scaled by
+/// `RUBBLE_GRAV_FRAC` (the Moon embryo is a real satellite nucleus and keeps
+/// its mass). Every conservation quantity uses this convention; the force
+/// kernels build the same column in `fill_grav_mass`.
+#[inline]
+pub(super) fn source_mass_of(b: &Bodies, k: usize) -> f64 {
+    let o = b.origin[k];
+    if o.is_rubble() && o != BodyOrigin::MoonEmbryo {
+        b.m[k] * RUBBLE_GRAV_FRAC
+    } else {
+        b.m[k]
+    }
+}
+
+/// Kinetic energy of body `k` under the source-mass convention.
+///
+/// The dissipative passes book their ΔKE with this, not the inertial mass:
+/// `total_energy` (and therefore `energy_drift_pct`) sees rubble tracers at
+/// `RUBBLE_GRAV_FRAC`, so a pass that booked the inertial value reported 1000×
+/// its real dissipation for a disk body.
+#[inline]
+pub(super) fn kinetic_of(b: &Bodies, k: usize) -> f64 {
+    let (vx, vy, vz) = (b.vx[k], b.vy[k], b.vz[k]);
+    0.5 * source_mass_of(b, k) * (vx * vx + vy * vy + vz * vz)
 }
 
 /// Total mechanical energy `KE + PE`.
@@ -55,7 +65,6 @@ pub fn total_energy(b: &Bodies) -> Option<f64> {
     if n > ENERGY_MAX_N {
         return None;
     }
-    let src = source_masses(b);
 
     // Kinetic energy: independent per-body, so sum in index order for a
     // deterministic result.  Loading velocity into locals lets the
@@ -68,11 +77,11 @@ pub fn total_energy(b: &Bodies) -> Option<f64> {
             let vx = b.vx[i];
             let vy = b.vy[i];
             let vz = b.vz[i];
-            0.5 * src[i] * (vx * vx + vy * vy + vz * vz)
+            0.5 * source_mass_of(b, i) * (vx * vx + vy * vy + vz * vz)
         })
         .sum();
 
-    Some(ke + potential_energy(b, n, &src))
+    Some(ke + potential_energy(b, n))
 }
 
 /// Contribution of every pair `(i, m)` with `m > i` — i.e. the upper
@@ -84,7 +93,7 @@ pub fn total_energy(b: &Bodies) -> Option<f64> {
 /// `(-G*src[i]) * src[m]` and `-(G*src[i]*src[m])` differ only by sign-bit
 /// placement, and `-x + y == y - x` in IEEE 754.
 #[inline]
-fn row_pe(b: &Bodies, i: usize, n: usize, src: &[f64]) -> f64 {
+fn row_pe(b: &Bodies, i: usize, n: usize) -> f64 {
     // A dead body is not part of the system any more (see `total_energy`).
     if b.dead[i] {
         return 0.0;
@@ -92,7 +101,7 @@ fn row_pe(b: &Bodies, i: usize, n: usize, src: &[f64]) -> f64 {
     let xi = b.x[i];
     let yi = b.y[i];
     let zi = b.z[i];
-    let gmi = -G * src[i];
+    let gmi = -G * source_mass_of(b, i);
     let mut s = 0.0;
     for m in (i + 1)..n {
         if b.dead[m] {
@@ -106,7 +115,7 @@ fn row_pe(b: &Bodies, i: usize, n: usize, src: &[f64]) -> f64 {
         // source masses the force kernels use. `SOFT2` matches the softened
         // force, so this PE is the conserved quantity of the simulated
         // system, not the idealized point-mass one.
-        s += gmi * src[m] / r2.sqrt();
+        s += gmi * source_mass_of(b, m) / r2.sqrt();
     }
     s
 }
@@ -120,7 +129,7 @@ fn row_pe(b: &Bodies, i: usize, n: usize, src: &[f64]) -> f64 {
 /// `n-1-k` so **every** task evaluates exactly `n-1` pairs, giving
 /// near-perfect load balance regardless of thread count.  For odd `n`
 /// the middle row has no partner and is added serially.
-fn potential_energy(b: &Bodies, n: usize, src: &[f64]) -> f64 {
+fn potential_energy(b: &Bodies, n: usize) -> f64 {
     if n < 2 {
         return 0.0;
     }
@@ -132,11 +141,11 @@ fn potential_energy(b: &Bodies, n: usize, src: &[f64]) -> f64 {
             .map(|k| {
                 let i = k;
                 let j = n - 1 - k;
-                let mut s = row_pe(b, i, n, src);
+                let mut s = row_pe(b, i, n);
                 // `j == i` only when n is odd *and* k == mid, which cannot
                 // happen inside 0..mid — but keep the guard for clarity.
                 if j != i {
-                    s += row_pe(b, j, n, src);
+                    s += row_pe(b, j, n);
                 }
                 s
             })
@@ -148,9 +157,9 @@ fn potential_energy(b: &Bodies, n: usize, src: &[f64]) -> f64 {
         for k in 0..mid {
             let i = k;
             let j = n - 1 - k;
-            s += row_pe(b, i, n, src);
+            s += row_pe(b, i, n);
             if j != i {
-                s += row_pe(b, j, n, src);
+                s += row_pe(b, j, n);
             }
         }
         s
@@ -158,7 +167,7 @@ fn potential_energy(b: &Bodies, n: usize, src: &[f64]) -> f64 {
 
     // Odd n leaves the middle row unmatched by the loop above.
     if n % 2 == 1 {
-        pe += row_pe(b, mid, n, src);
+        pe += row_pe(b, mid, n);
     }
     pe
 }

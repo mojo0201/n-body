@@ -896,10 +896,31 @@ fn t_brown_dwarf_ignites_to_star() {
 // ===========================================================================
 // u — pick_survivor
 // ===========================================================================
-/// `pick_survivor` has three tie-break levels: kind rank (higher survives),
-/// mass within the same rank (heavier survives), and argument order on
-/// exact ties (first argument wins). Each is asserted in both orderings
-/// so the function cannot pass by accident.
+/// The parent rule keeps a lower-ranked body when the other is its satellite:
+/// a DwarfPlanet survives a lighter Planet moon, and the cached parent must
+/// give the same answer as the uncached scan.
+#[test]
+fn u_pick_survivor_uses_the_parent_cache() {
+    let mut b = Bodies::with_capacity(3);
+    b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let pluto = b.push(1.0, 0.0, 0.0, 0.0, 0.002, BodyKind::DwarfPlanet);
+    let moon = b.push(1.0001, 0.0, 0.0, 0.0, 1e-4, BodyKind::Planet);
+    b.refresh_parent_cache();
+    assert_eq!(
+        b.parent_cache[moon],
+        Some(pluto),
+        "the fixture's moon is not parented to the dwarf planet"
+    );
+    assert_eq!(pick_survivor(&b, pluto, moon), (pluto, moon));
+    assert_eq!(pick_survivor(&b, moon, pluto), (pluto, moon));
+    // An unusable cache falls back to the uncached scan.
+    b.parent_cache.clear();
+    b.parent_cache_valid = false;
+    assert_eq!(pick_survivor(&b, moon, pluto), (pluto, moon));
+}
+
+/// Different kind ranks: higher-ranked body survives, regardless of
+/// argument order.
 #[test]
 fn u_pick_survivor_rank_and_mass() {
     // Different kind ranks: higher-ranked body survives, regardless of
@@ -1758,6 +1779,24 @@ fn ak_collision_matrix_conserves() {
                 let (px0, py0) = momentum(&b);
                 let l0 = total_angular_momentum_vec(&b);
                 collision_pass(&mut b, DT, None);
+                // The branch label must agree with the disk mass: a resolved
+                // disk is `Disk`; fragmentation without one is `Erode`, not a
+                // second `Disk` (the old label hid erosive hits).
+                let rec = b
+                    .last_impact
+                    .expect("a colliding matrix pair must record an impact");
+                if rec.branch == ImpactBranch::Disk {
+                    assert!(rec.m_disk > 0.0, "Disk branch with m_disk = {}", rec.m_disk);
+                }
+                if rec.m_disk == 0.0
+                    && !matches!(rec.branch, ImpactBranch::Merge | ImpactBranch::HitAndRun)
+                {
+                    assert_eq!(
+                        rec.branch,
+                        ImpactBranch::Erode,
+                        "fragmentation without a disk is not labelled Erode"
+                    );
+                }
                 let m1: f64 = b.m.iter().take(b.len()).sum();
                 let (px1, py1) = momentum(&b);
                 let l1 = total_angular_momentum_vec(&b);
@@ -1929,4 +1968,99 @@ fn m_collision_scratch_reuse_is_bit_identical() {
     }
     assert_eq!(reused.stats.merges, fresh.stats.merges);
     assert_eq!(reused.stats.impacts, fresh.stats.impacts);
+}
+
+// ===========================================================================
+// slot accounting and material bookkeeping
+// ===========================================================================
+
+/// `room` must count live bodies, not vector slots: a body merged earlier in
+/// the same pass is still in the arrays until `compact`, and counting it would
+/// under-report the free slots by exactly the number already killed.
+#[test]
+fn room_counts_live_bodies_only() {
+    let mut b = Bodies::with_capacity(10);
+    for k in 0..10 {
+        b.push(k as f64, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+    }
+    assert_eq!(room_with_cap(&b, 0, 10), 0);
+    b.dead[3] = true;
+    assert_eq!(
+        room_with_cap(&b, 0, 10),
+        1,
+        "a dead body still occupied a slot"
+    );
+    assert_eq!(room_with_cap(&b, 1, 10), 0, "pending spawns are counted");
+    b.dead[7] = true;
+    assert_eq!(room_with_cap(&b, 0, 10), 2);
+    // A scene far from the cap takes the O(1) path: it may under-report by the
+    // dead count (conservative), so 90 is the expected value, not 92.
+    assert_eq!(room_with_cap(&b, 0, 100), 90);
+}
+
+/// A hit-and-run strips the impactor's *surface* material. For an icy body
+/// that surface is its own bulk (1 g/cc), not a fixed 3.34 g/cc mantle:
+/// subtracting mantle density from ice drove the remnant's density negative,
+/// clamped it to 1e-6 g/cc and inflated a 0.25 M⊕ remnant to ~0.7 Gm
+/// (~110 planet radii).
+#[test]
+fn hit_and_run_icy_remnant_keeps_its_density() {
+    let mut b = pair(1.0, 0.5, 1.5, 0.9);
+    b.class[1] = BodyClass::Icy;
+    b.bulk_density[1] = 1.0;
+    b.r[1] = radius_from_density(b.m[1], 1.0);
+    // Re-place the pair at the same impact geometry for the new contact radius.
+    let rr = b.contact_r(0) + b.contact_r(1);
+    let d = 0.9 * rr;
+    let s = (rr * rr - d * d).sqrt();
+    b.x[1] = -s * 0.999;
+    b.y[1] = d * 0.999;
+    b._px[1] = b.x[1];
+    b._py[1] = b.y[1];
+    let v_esc = (2.0 * G * (b.m[0] + b.m[1]) / rr).sqrt();
+    b.vx[1] = 1.5 * v_esc;
+    b._pvx[1] = b.vx[1];
+    let rho0 = b.bulk_density[1];
+    collision_pass(&mut b, DT, None);
+    assert_eq!(
+        b.stats.hit_runs, 1,
+        "the fixture must resolve as a hit-and-run"
+    );
+    let rho = b.bulk_density[1];
+    assert!(
+        (rho - rho0).abs() < 1e-9,
+        "icy remnant density {rho0} -> {rho}: the strip used mantle material"
+    );
+    assert!(
+        b.r[1] < 0.01,
+        "icy remnant radius {} inflated by an unphysical density",
+        b.r[1]
+    );
+}
+
+/// The disk is sized by the impact and the slot budget, never by the total
+/// population. The old `b.len() <= DISK_MAX_N` (1500) gate silently turned the
+/// same Moon-forming impact into an erosion-only hit once the scene held 1501
+/// unrelated bodies.
+#[test]
+fn giant_impact_forms_a_disk_above_the_old_body_gate() {
+    let mut b = pair(1.0, 0.107, 0.9, 0.7);
+    // 1600 distant bodies: enough to cross the old 1500-body gate without
+    // touching the colliding pair.
+    for k in 0..1600 {
+        b.push(1.0e4 + k as f64, 0.0, 0.0, 0.0, 1e-9, BodyKind::DwarfPlanet);
+    }
+    let n0 = b.len();
+    collision_pass(&mut b, DT, None);
+    assert!(
+        b.stats.disk_mass > 0.0,
+        "the giant impact produced no disk in a >1500-body scene"
+    );
+    assert!(b.len() > n0, "no resolved disk fragments were spawned");
+    let rec = b.last_impact.expect("the impact must be recorded");
+    assert!(
+        rec.branch == ImpactBranch::Disk,
+        "branch {:?} instead of Disk",
+        rec.branch
+    );
 }

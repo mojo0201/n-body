@@ -258,9 +258,17 @@ pub fn evolve_early_scaled(b: &mut Bodies, relax_frac: f64) -> EarlyReport {
     for &p in &planets {
         if let (Some(_), false) = (shift[p], lost[p])
             && let Some(j) = sb.index_of_id(b.id[p])
-            && find_parent(&sb, j).is_none()
         {
-            rep.ejected += 1;
+            // `find_parent` returns the nearest dominant host even for an
+            // escaping body; the energy test is what makes this an ejection
+            // count (`is_unbound_from_host`) rather than a tautology.
+            let ejected = match find_parent(&sb, j) {
+                Some(h) => is_unbound_from_host(&sb, j, h),
+                None => true,
+            };
+            if ejected {
+                rep.ejected += 1;
+            }
         }
     }
     rep.merged = planets.iter().filter(|&&p| lost[p]).count();
@@ -365,9 +373,9 @@ fn yoshida(sb: &mut Bodies, h: f64) {
     drift(sb, 0.5 * w1 * h);
 }
 
-/// Perfectly inelastic merger of any two bodies whose surfaces touch (a planet
+/// Fully inelastic merger of any two bodies whose surfaces touch (a planet
 /// touching a host is swallowed). Momentum is conserved.
-fn merge_touching(sb: &mut Bodies) {
+pub(super) fn merge_touching(sb: &mut Bodies) {
     let n = sb.len();
     for i in 0..n {
         if sb.dead[i] {
@@ -403,7 +411,12 @@ fn merge_touching(sb: &mut Bodies) {
             sb.vx[k] = vx;
             sb.vy[k] = vy;
             sb.vz[k] = vz;
-            sb.m_init[k] = sb.m_init[k].max(mt);
+            // A host keeps its birth mass: accretion does not re-anchor the
+            // initial mass its lifetime is measured from. A planet survivor's
+            // `m_init` becomes the merged mass, matching `merge_impl`.
+            if !is_host_kind(sb.kind[k]) {
+                sb.m_init[k] = mt;
+            }
             if i == o {
                 break;
             }
