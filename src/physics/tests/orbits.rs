@@ -1684,6 +1684,7 @@ fn q_fast_contact_books_the_reconstruction_energy() {
     b._px[c] = r0;
     b.x[c] = r0 - travel;
     b.vx[c] = -0.2 * v_esc;
+    b._pvx[c] = b.vx[c];
     rebase_energy(&mut b);
     mark_energy(&mut b);
     collision_pass(&mut b, DT, None);

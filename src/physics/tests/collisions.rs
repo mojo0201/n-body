@@ -395,6 +395,10 @@ fn ab_hot_vs_cold_swept_catches_fast_impactor() {
     b.r[p] = 0.5;
     b._pz[p] = 20.0;
     b.z[p] = -20.0;
+    // The swept segment is a real motion: the velocity must match it, or the
+    // Hermite reconstruction sees an inconsistent position/velocity pair.
+    b.vz[p] = -40.0 / DT;
+    b._pvz[p] = b.vz[p];
     assert!(!pair_hit(&b, p, target, false), "no endpoint overlap");
     collision_pass(&mut b, DT, Some(&[p]));
     assert_eq!(
@@ -1265,6 +1269,88 @@ fn c_giant_impact_disk_mass_matches_the_published_range() {
     );
 }
 
+/// The Hermite contact reconstruction must hit both endpoints exactly: at
+/// `t = 0` it returns the `_p` state and its stored velocity, at `t = 1` the
+/// sample state and the current velocity.
+#[test]
+fn ar_state_at_hermite_hits_both_ends() {
+    let mut b = Bodies::with_capacity(1);
+    let i = b.push(1.0, 2.0, 0.1, 0.2, 1.0, BodyKind::Planet);
+    b._px[i] = 0.5;
+    b._py[i] = 0.25;
+    b._pz[i] = -0.125;
+    b._pvx[i] = 0.3;
+    b._pvy[i] = -0.4;
+    b._pvz[i] = 0.2;
+    b.vx[i] = 0.6;
+    b.vy[i] = 0.1;
+    b.vz[i] = -0.3;
+    let (p0, v0) = state_at(&b, i, 0.0, false, DT);
+    assert_eq!((p0[0], p0[1], p0[2]), (0.5, 0.25, -0.125));
+    assert_eq!((v0[0], v0[1], v0[2]), (0.3, -0.4, 0.2));
+    let (p1, v1) = state_at(&b, i, 1.0, false, DT);
+    assert_eq!((p1[0], p1[1], p1[2]), (1.0, 2.0, 0.0));
+    assert_eq!((v1[0], v1[1], v1[2]), (0.6, 0.1, -0.3));
+}
+
+/// The two-body contact solve must return the exact sphere crossing and
+/// preserve the relative two-body invariants. A hyperbolic pass is advanced
+/// one step with the small body immune (so no collision is resolved), then the
+/// solver recovers the contact epoch inside that step.
+#[test]
+fn ar_two_body_contact_solution_is_consistent() {
+    let mut b = Bodies::with_capacity(2);
+    let big = b.push(0.0, 0.0, 0.0, 0.0, 0.95, BodyKind::Planet);
+    let small = b.push(0.0, 0.0, 0.0, 0.0, 0.1, BodyKind::Planet);
+    let rr = b.contact_r(big) + b.contact_r(small);
+    let mtot = 0.95 + 0.1;
+    let v = 1.1 * (2.0 * G * mtot / rr).sqrt();
+    b.x[small] = -3.0 * rr;
+    b.y[small] = 0.6 * rr;
+    b._px[small] = b.x[small];
+    b._py[small] = b.y[small];
+    b.vx[small] = v;
+    b._pvx[small] = v;
+    b.imm[small] = 10.0;
+    advance(&mut b, DT);
+    let sample = (
+        b.x[small] - b.x[big],
+        b.y[small] - b.y[big],
+        b.vx[small] - b.vx[big],
+        b.vy[small] - b.vy[big],
+    );
+    let rs = sample.0.hypot(sample.1);
+    assert!(rs > rr, "the sample must be past the contact: {rs} vs {rr}");
+    let (t, pi, vi, pj, vj) =
+        super::super::collisions::pair_contact_two_body(&b, big, small, rr, DT)
+            .expect("the solver must recover the contact");
+    assert!((0.0..1.0).contains(&t), "contact fraction {t}");
+    let dx = pj[0] - pi[0];
+    let dy = pj[1] - pi[1];
+    let dz = pj[2] - pi[2];
+    assert!(
+        (dx.hypot(dy).hypot(dz) / rr - 1.0).abs() < 1e-9,
+        "contact separation {}",
+        dx.hypot(dy).hypot(dz)
+    );
+    // Relative angular momentum and specific energy are the two-body
+    // invariants; both must match the sample's values.
+    let l_contact = dx * (vj[1] - vi[1]) - dy * (vj[0] - vi[0]);
+    let l_sample = sample.0 * sample.3 - sample.1 * sample.2;
+    assert!(
+        (l_contact - l_sample).abs() <= 1e-8 * (1.0 + l_sample.abs()),
+        "L {l_sample} -> {l_contact}"
+    );
+    let mu = G * mtot;
+    let e = |vx: f64, vy: f64, r: f64| 0.5 * (vx * vx + vy * vy) - mu / r;
+    let e_contact = e(vj[0] - vi[0], vj[1] - vi[1], rr);
+    let e_sample = e(sample.2, sample.3, rs);
+    assert!(
+        (e_contact - e_sample).abs() <= 1e-9 * (1.0 + e_sample.abs()),
+        "energy {e_sample} -> {e_contact}"
+    );
+}
+
 /// The impact record must expose the encounter geometry the published maps
 /// use: the contact impact parameter and the asymptotic one, with `None` for
 /// a bound (non-hyperbolic) encounter.
@@ -1379,6 +1465,7 @@ fn n_fast_pair_flashes_at_the_contact_point() {
     b._px[c] = r0;
     b.x[c] = r0 - travel;
     b.vx[c] = -0.2 * v_esc;
+    b._pvx[c] = b.vx[c];
     let t = contact_time(&b, a, c, rr);
     assert!(
         (t - 0.5).abs() < 1e-9,

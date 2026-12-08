@@ -148,26 +148,238 @@ pub(super) fn contact_time(b: &Bodies, i: usize, j: usize, rr: f64) -> f64 {
 
 /// Position and velocity of body `k` at fraction `t` of the `_p -> x` drift.
 ///
-/// Positions are the exact segment interpolation. Velocities are the drift
-/// velocity `(x - _p) / dt` when `chord` is set — the block stepper drifts a
-/// single sub-tick, so this is exact and is the velocity the body actually had
-/// at contact. The Yoshida path takes three sub-steps per `_p` snapshot, so its
-/// chord is only an average; there the current (post-step) velocity is used
-/// instead, which is the same quantity the pre-fix code read.
+/// `chord` marks a single block drift: the linear interpolation and its drift
+/// velocity are exact. The Yoshida path takes three sub-steps per `_p`
+/// snapshot, so it uses a cubic Hermite over position and velocity at both
+/// ends (`_pv` is the snapshot velocity; the end velocity is the current one).
+/// Planet-scale pairs are additionally solved with `pair_contact_two_body` in
+/// `collision_pass_scratch`; this function is the fallback for rubble and for
+/// a degenerate solve.
 pub(super) fn state_at(b: &Bodies, k: usize, t: f64, chord: bool, dt: f64) -> ([f64; 3], [f64; 3]) {
-    let px = b._px[k] + t * (b.x[k] - b._px[k]);
-    let py = b._py[k] + t * (b.y[k] - b._py[k]);
-    let pz = b._pz[k] + t * (b.z[k] - b._pz[k]);
-    let v = if chord && dt > 0.0 {
-        [
-            (b.x[k] - b._px[k]) / dt,
-            (b.y[k] - b._py[k]) / dt,
-            (b.z[k] - b._pz[k]) / dt,
-        ]
+    if chord || !(dt > 0.0) {
+        // The `_p -> x` segment is one drift: the linear interpolation is
+        // exact and its velocity is the drift velocity.
+        let px = b._px[k] + t * (b.x[k] - b._px[k]);
+        let py = b._py[k] + t * (b.y[k] - b._py[k]);
+        let pz = b._pz[k] + t * (b.z[k] - b._pz[k]);
+        let v = if dt > 0.0 {
+            [
+                (b.x[k] - b._px[k]) / dt,
+                (b.y[k] - b._py[k]) / dt,
+                (b.z[k] - b._pz[k]) / dt,
+            ]
+        } else {
+            [b.vx[k], b.vy[k], b.vz[k]]
+        };
+        return ([px, py, pz], v);
+    }
+    // The Yoshida segment spans three drift–kick sub-steps. A cubic Hermite
+    // over position and velocity at both ends is the best reconstruction from
+    // the stored state (the old code used the post-step velocity alone).
+    let t2 = t * t;
+    let t3 = t2 * t;
+    let h00 = 2.0 * t3 - 3.0 * t2 + 1.0;
+    let h10 = t3 - 2.0 * t2 + t;
+    let h01 = -2.0 * t3 + 3.0 * t2;
+    let h11 = t3 - t2;
+    let d00 = 6.0 * t2 - 6.0 * t;
+    let d10 = 3.0 * t2 - 4.0 * t + 1.0;
+    let d01 = -6.0 * t2 + 6.0 * t;
+    let d11 = 3.0 * t2 - 2.0 * t;
+    let (px, py, pz) = (
+        h00 * b._px[k] + h10 * dt * b._pvx[k] + h01 * b.x[k] + h11 * dt * b.vx[k],
+        h00 * b._py[k] + h10 * dt * b._pvy[k] + h01 * b.y[k] + h11 * dt * b.vy[k],
+        h00 * b._pz[k] + h10 * dt * b._pvz[k] + h01 * b.z[k] + h11 * dt * b.vz[k],
+    );
+    let (vx, vy, vz) = (
+        (d00 * b._px[k] + d01 * b.x[k]) / dt + d10 * b._pvx[k] + d11 * b.vx[k],
+        (d00 * b._py[k] + d01 * b.y[k]) / dt + d10 * b._pvy[k] + d11 * b.vy[k],
+        (d00 * b._pz[k] + d01 * b.z[k]) / dt + d10 * b._pvz[k] + d11 * b.vz[k],
+    );
+    ([px, py, pz], [vx, vy, vz])
+}
+
+/// Stumpff functions `C(z)` and `S(z)` for universal-variable propagation.
+#[inline]
+fn stumpff(z: f64) -> (f64, f64) {
+    if z > 1e-8 {
+        let s = z.sqrt();
+        ((1.0 - s.cos()) / z, (s - s.sin()) / (s * s * s))
+    } else if z < -1e-8 {
+        let s = (-z).sqrt();
+        ((s.cosh() - 1.0) / (-z), (s.sinh() - s) / (s * s * s))
     } else {
-        [b.vx[k], b.vy[k], b.vz[k]]
+        (
+            1.0 / 2.0 - z / 24.0 + z * z / 720.0,
+            1.0 / 6.0 - z / 120.0 + z * z / 5040.0,
+        )
+    }
+}
+
+/// Universal-variable two-body propagation: state `(r0, v0)` at `dt` later,
+/// with the relative gravitational parameter `mu`. Handles elliptic,
+/// parabolic and hyperbolic relative orbits and negative `dt`.
+fn kepler_propagate(r0: [f64; 3], v0: [f64; 3], mu: f64, dt: f64) -> ([f64; 3], [f64; 3]) {
+    let r0n = (r0[0] * r0[0] + r0[1] * r0[1] + r0[2] * r0[2]).sqrt();
+    let v02 = v0[0] * v0[0] + v0[1] * v0[1] + v0[2] * v0[2];
+    let alpha = 2.0 / r0n - v02 / mu;
+    let sqrt_mu = mu.sqrt();
+    let rv = (r0[0] * v0[0] + r0[1] * v0[1] + r0[2] * v0[2]) / sqrt_mu;
+    let mut chi = if alpha.abs() > 1e-12 {
+        sqrt_mu * dt * alpha.abs().sqrt()
+    } else {
+        sqrt_mu * dt / r0n
     };
-    ([px, py, pz], v)
+    for _ in 0..48 {
+        let z = alpha * chi * chi;
+        let (c, s) = stumpff(z);
+        let chi2 = chi * chi;
+        let f = rv * chi2 * c + (1.0 - alpha * r0n) * chi2 * chi * s + r0n * chi - sqrt_mu * dt;
+        let df = rv * chi * (1.0 - z * s) + (1.0 - alpha * r0n) * chi2 * c + r0n;
+        if !df.is_finite() || df.abs() < 1e-30 {
+            break;
+        }
+        let step = f / df;
+        chi -= step;
+        if !chi.is_finite() || step.abs() < 1e-13 * (1.0 + chi.abs()) {
+            break;
+        }
+    }
+    let z = alpha * chi * chi;
+    let (c, s) = stumpff(z);
+    let chi2 = chi * chi;
+    let f = 1.0 - chi2 / r0n * c;
+    let g = dt - chi2 * chi / sqrt_mu * s;
+    let r = [
+        f * r0[0] + g * v0[0],
+        f * r0[1] + g * v0[1],
+        f * r0[2] + g * v0[2],
+    ];
+    let rn = (r[0] * r[0] + r[1] * r[1] + r[2] * r[2]).sqrt().max(1e-30);
+    let fdot = sqrt_mu / (rn * r0n) * chi * (z * s - 1.0);
+    let gdot = 1.0 - chi2 / rn * c;
+    let v = [
+        fdot * r0[0] + gdot * v0[0],
+        fdot * r0[1] + gdot * v0[1],
+        fdot * r0[2] + gdot * v0[2],
+    ];
+    (r, v)
+}
+
+/// Exact contact state of a planet-scale pair from its two-body relative
+/// solution, propagated backward from the sample to `|r| = rr`.
+///
+/// Returns `(t, pos_i, vel_i, pos_j, vel_j)` where `t` is the contact epoch
+/// as a fraction of the sub-tick, or `None` when the pair is already
+/// overlapping at the sample, the solver cannot bracket the crossing, or the
+/// relative state is degenerate. The barycentre is drifted linearly over the
+/// back-step; the external tidal acceleration is negligible at a planetary
+/// contact (the Sun's differential field over one contact radius is ~1e-3 of
+/// the pair's mutual field).
+pub(super) fn pair_contact_two_body(
+    b: &Bodies,
+    i: usize,
+    j: usize,
+    rr: f64,
+    dt: f64,
+) -> Option<(f64, [f64; 3], [f64; 3], [f64; 3], [f64; 3])> {
+    if !(dt > 0.0) || !(rr > 0.0) {
+        return None;
+    }
+    let mu = G * (b.m[i] + b.m[j]);
+    if !(mu > 0.0) {
+        return None;
+    }
+    let r1 = [b.x[j] - b.x[i], b.y[j] - b.y[i], b.z[j] - b.z[i]];
+    let v1 = [b.vx[j] - b.vx[i], b.vy[j] - b.vy[i], b.vz[j] - b.vz[i]];
+    let norm = |r: [f64; 3]| (r[0] * r[0] + r[1] * r[1] + r[2] * r[2]).sqrt();
+    let f = |tau: f64| norm(kepler_propagate(r1, v1, mu, -tau).0) - rr;
+    if f(0.0) <= 0.0 || !f(0.0).is_finite() {
+        return None; // the sample overlap is resolved at the sample state
+    }
+    let mut lo = 0.0;
+    let mut hi = dt;
+    let mut fhi = f(hi);
+    if fhi > 0.0 {
+        // The contact lies inside the step but both ends can be outside the
+        // sphere (the pair crossed it and receded). Sample for the first sign
+        // change, which is the most recent contact.
+        let mut found = false;
+        for k in 1..=8 {
+            let t = dt * k as f64 / 8.0;
+            let ft = f(t);
+            if ft <= 0.0 {
+                hi = t;
+                fhi = ft;
+                found = true;
+                break;
+            }
+            lo = t;
+        }
+        if !found {
+            return None;
+        }
+    }
+    for _ in 0..52 {
+        let mid = 0.5 * (lo + hi);
+        let fm = f(mid);
+        if fm > 0.0 {
+            lo = mid;
+        } else {
+            hi = mid;
+            fhi = fm;
+        }
+        if hi - lo <= 1e-13 * dt {
+            break;
+        }
+    }
+    let tau = hi;
+    if !(tau > 0.0) || !(tau < dt) || !fhi.is_finite() {
+        return None;
+    }
+    let (rc, vc) = kepler_propagate(r1, v1, mu, -tau);
+    let t = 1.0 - tau / dt;
+    let mtot = b.m[i] + b.m[j];
+    let cm = [
+        (b.m[i] * b.x[i] + b.m[j] * b.x[j]) / mtot,
+        (b.m[i] * b.y[i] + b.m[j] * b.y[j]) / mtot,
+        (b.m[i] * b.z[i] + b.m[j] * b.z[j]) / mtot,
+    ];
+    let cmv = [
+        (b.m[i] * b.vx[i] + b.m[j] * b.vx[j]) / mtot,
+        (b.m[i] * b.vy[i] + b.m[j] * b.vy[j]) / mtot,
+        (b.m[i] * b.vz[i] + b.m[j] * b.vz[j]) / mtot,
+    ];
+    let cmc = [
+        cm[0] - cmv[0] * tau,
+        cm[1] - cmv[1] * tau,
+        cm[2] - cmv[2] * tau,
+    ];
+    let wi = b.m[j] / mtot;
+    let wj = b.m[i] / mtot;
+    Some((
+        t,
+        [
+            cmc[0] - wi * rc[0],
+            cmc[1] - wi * rc[1],
+            cmc[2] - wi * rc[2],
+        ],
+        [
+            cmv[0] - wi * vc[0],
+            cmv[1] - wi * vc[1],
+            cmv[2] - wi * vc[2],
+        ],
+        [
+            cmc[0] + wj * rc[0],
+            cmc[1] + wj * rc[1],
+            cmc[2] + wj * rc[2],
+        ],
+        [
+            cmv[0] + wj * vc[0],
+            cmv[1] + wj * vc[1],
+            cmv[2] + wj * vc[2],
+        ],
+    ))
 }
 
 /// Private, pair-keyed RNG for a collision's random draws.
@@ -729,8 +941,24 @@ pub(super) fn collision_pass_scratch(
             collide(b, i, j, &mut spawns);
             continue;
         }
-        let (pi, vi) = state_at(b, i, t, chord, dt);
-        let (pj, vj) = state_at(b, j, t, chord, dt);
+        // Planet-scale pairs are reconstructed from the exact two-body orbit:
+        // the swept chord is a straight line, but the last approach is a
+        // strongly curved hyperbolic arc. The Hermite/chord remains the
+        // fallback for rubble and for a degenerate solve.
+        let rr = b.contact_r(i) + b.contact_r(j);
+        let two_body = if t > 0.0 && is_impact_body(b.kind[i]) && is_impact_body(b.kind[j]) {
+            pair_contact_two_body(b, i, j, rr, dt)
+        } else {
+            None
+        };
+        let (t, pi, vi, pj, vj) = match two_body {
+            Some((t2, pi, vi, pj, vj)) => (t2, pi, vi, pj, vj),
+            None => {
+                let (pi, vi) = state_at(b, i, t, chord, dt);
+                let (pj, vj) = state_at(b, j, t, chord, dt);
+                (t, pi, vi, pj, vj)
+            }
+        };
         b.x[i] = pi[0];
         b.y[i] = pi[1];
         b.z[i] = pi[2];

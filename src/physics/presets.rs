@@ -2296,6 +2296,9 @@ pub(super) fn append_system(dst: &mut Bodies, src: &Bodies, cx: f64, cy: f64) ->
         dst.z[idx] = src.z[i];
         dst._pz[idx] = src.z[i];
         dst.vz[idx] = src.vz[i];
+        dst._pvx[idx] = src._pvx[i];
+        dst._pvy[idx] = src._pvy[i];
+        dst._pvz[idx] = src._pvz[i];
         dst.origin[idx] = src.origin[i];
         dst.bulk_density[idx] = src.bulk_density[i];
         dst.core_frac[idx] = src.core_frac[i];

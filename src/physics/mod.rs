@@ -1761,6 +1761,11 @@ pub struct Bodies {
     pub _px: Vec<f64>,
     pub _py: Vec<f64>,
     pub _pz: Vec<f64>,
+    /// Velocity at the `_p` snapshot, for the cubic-Hermite contact
+    /// reconstruction. Scratch (never saved), like `_px`.
+    pub _pvx: Vec<f64>,
+    pub _pvy: Vec<f64>,
+    pub _pvz: Vec<f64>,
     pub m: Vec<f64>,
     pub r: Vec<f64>,
     pub kind: Vec<BodyKind>,
@@ -1894,6 +1899,9 @@ impl Bodies {
             _px: Vec::with_capacity(n),
             _py: Vec::with_capacity(n),
             _pz: Vec::with_capacity(n),
+            _pvx: Vec::with_capacity(n),
+            _pvy: Vec::with_capacity(n),
+            _pvz: Vec::with_capacity(n),
             m: Vec::with_capacity(n),
             grav_mass: Vec::with_capacity(n),
             r: Vec::with_capacity(n),
@@ -1990,6 +1998,9 @@ impl Bodies {
         self._px.clone_from(&src._px);
         self._py.clone_from(&src._py);
         self._pz.clone_from(&src._pz);
+        self._pvx.clone_from(&src._pvx);
+        self._pvy.clone_from(&src._pvy);
+        self._pvz.clone_from(&src._pvz);
         self.m.clone_from(&src.m);
         self.grav_mass.clone_from(&src.grav_mass);
         self.r.clone_from(&src.r);
@@ -2081,7 +2092,7 @@ impl Bodies {
     /// are what `debug_assertions` gates.
     pub fn assert_columns_consistent(&self) {
         let n = self.x.len();
-        let columns: [(&str, usize); 35] = [
+        let columns: [(&str, usize); 38] = [
             ("y", self.y.len()),
             ("vx", self.vx.len()),
             ("vy", self.vy.len()),
@@ -2093,6 +2104,9 @@ impl Bodies {
             ("_px", self._px.len()),
             ("_py", self._py.len()),
             ("_pz", self._pz.len()),
+            ("_pvx", self._pvx.len()),
+            ("_pvy", self._pvy.len()),
+            ("_pvz", self._pvz.len()),
             ("m", self.m.len()),
             ("grav_mass", self.grav_mass.len()),
             ("r", self.r.len()),
@@ -2146,6 +2160,9 @@ impl Bodies {
         self._px.push(x);
         self._py.push(y);
         self._pz.push(0.0);
+        self._pvx.push(vx);
+        self._pvy.push(vy);
+        self._pvz.push(0.0);
         self.m.push(m);
         self.grav_mass.push(m);
         let rho_default = default_bulk_density(kind, m);
@@ -2312,6 +2329,9 @@ impl Bodies {
                 self._px[write] = self._px[read];
                 self._py[write] = self._py[read];
                 self._pz[write] = self._pz[read];
+                self._pvx[write] = self._pvx[read];
+                self._pvy[write] = self._pvy[read];
+                self._pvz[write] = self._pvz[read];
                 self.m[write] = self.m[read];
                 self.grav_mass[write] = self.grav_mass[read];
                 self.r[write] = self.r[read];
@@ -2352,6 +2372,9 @@ impl Bodies {
         self._px.truncate(write);
         self._py.truncate(write);
         self._pz.truncate(write);
+        self._pvx.truncate(write);
+        self._pvy.truncate(write);
+        self._pvz.truncate(write);
         self.m.truncate(write);
         self.grav_mass.truncate(write);
         self.r.truncate(write);

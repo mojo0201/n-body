@@ -17,6 +17,8 @@ pub(super) fn pair(m_big: f64, m_small: f64, ratio: f64, bb: f64) -> Bodies {
     b.vx[small] = ratio * v_esc;
     b._px[small] = b.x[small];
     b._py[small] = b.y[small];
+    b._pvx[small] = b.vx[small];
+    b._pvy[small] = b.vy[small];
     b
 }
 
@@ -28,6 +30,8 @@ pub(super) fn shift(b: &mut Bodies, x: f64, y: f64, vx: f64, vy: f64) {
         b._py[k] = b.y[k];
         b.vx[k] += vx;
         b.vy[k] += vy;
+        b._pvx[k] = b.vx[k];
+        b._pvy[k] = b.vy[k];
     }
 }
 

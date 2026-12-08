@@ -335,11 +335,11 @@ const MOON_IMPACT_OBLIQUITY_DEG: f64 = 23.5;
 const MOON_IMPACT_PROTO_EARTH: f64 = 0.950_0;
 
 /// Earth's orbital phase at t = 0, tuned for the grazing giant impact. The
-/// prograde side is chosen so the pair's angular momentum is prograde; the
-/// original bound-disk solution is b ≈ 0.58 (~36°), within the literature's
-/// 30-60° range. `impact_table` now gives the canonical 45° point (b ≈ 0.7) a
-/// ~2 M_Moon disk, so a future retune can adopt it once the Moon-migration
-/// tests have run.
+/// prograde side is chosen so the pair's angular momentum is prograde. The
+/// exact two-body contact solve measures b ≈ 0.63 (~39°) and ~1.07 v_esc,
+/// within the literature's 30-60° range; `impact_table` gives the canonical
+/// 45° point (b ≈ 0.7) a ~2 M_Moon disk, so a future retune can adopt it once
+/// the Moon-migration tests have run.
 const MOON_IMPACT_EARTH_PHASE: f64 = 2.554_250;
 
 /// Theia's orbit: a Mars-mass impactor on a crossing orbit, tuned for the

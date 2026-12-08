@@ -114,6 +114,9 @@ pub(super) fn snapshot_positions(b: &mut Bodies) {
         b._px[i] = b.x[i];
         b._py[i] = b.y[i];
         b._pz[i] = b.z[i];
+        b._pvx[i] = b.vx[i];
+        b._pvy[i] = b.vy[i];
+        b._pvz[i] = b.vz[i];
     }
 }
 
@@ -397,6 +400,9 @@ impl BlockJob {
                 b._px[i] = b.x[i];
                 b._py[i] = b.y[i];
                 b._pz[i] = b.z[i];
+                b._pvx[i] = b.vx[i];
+                b._pvy[i] = b.vy[i];
+                b._pvz[i] = b.vz[i];
                 b.x[i] += b.vx[i] * dtf;
                 b.y[i] += b.vy[i] * dtf;
                 b.z[i] += b.vz[i] * dtf;

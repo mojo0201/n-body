@@ -54,6 +54,7 @@
 //!   am force dispatch (direct sum, symmetric pair sum, chunked parallel,
 //!      tree integration)
 //!   an orbit line rendering (gating, stride caps, colour, closure)
+//!   ar contact reconstruction (Hermite snapshot velocity, two-body solve)
 //!
 //! Belts and bulk density are tested under `al_*` (they were introduced by
 //! the evolution-then-belts prompt pair) and under `mean_anomaly_*`,

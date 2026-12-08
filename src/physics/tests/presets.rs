@@ -3412,15 +3412,14 @@ fn moon_impact_renames_the_founder_at_the_collision() {
 }
 
 /// The swept contact reconstruction and the rung scheduler must not introduce a
-/// *gross* step dependence: halving the base step may shift the encounter, but
-/// only by the amount the Lyapunov-sensitive 159-day approach amplifies.
+/// *gross* step dependence.
 ///
-/// Measured: b = 0.570 at `DT` vs 0.613 at `DT/2` (7.6 %), ratio 1.156 vs
-/// 1.093, contact speed 46.44 vs 43.88 Gm/TU. That is the physical sensitivity
-/// of a near-parabolic three-body encounter, not a rung-scheduling bug; the
-/// canonical scenario's b is therefore tied to the app's fixed `DT`. The test
-/// catches an order-of-magnitude error (a dropped swept pair, a rung stall),
-/// which is what the reconstruction can control.
+/// Before the two-body contact solve, the chord + post-step velocity spread
+/// this encounter by 7.6 % (b = 0.570 at `DT` vs 0.613 at `DT/2`).
+/// `pair_contact_two_body` now solves the contact from the relative orbit, so
+/// the residual is the approach's physical sensitivity: b = 0.6263 vs 0.6257
+/// (0.1 %), ratio 1.0683 vs 1.0713, contact speed 42.91 vs 43.03 Gm/TU. The
+/// 10 % bound remains a gross-error guard for the Hermite/chord fallback.
 #[test]
 fn moon_impact_contact_geometry_is_step_convergent() {
     let _mode = physical();
@@ -3441,9 +3440,9 @@ fn moon_impact_contact_geometry_is_step_convergent() {
     let (b1, r1, v1) = run(DT);
     let (b2, r2, v2) = run(DT * 0.5);
     eprintln!("convergence: b {b1:.4} vs {b2:.4}, ratio {r1:.4} vs {r2:.4}, v {v1:.4} vs {v2:.4}");
-    // 10 %: twice the measured 7.6 % Lyapunov spread, so a rung/reconstruction
-    // regression that doubles it fails while the physical resolution effect
-    // passes.
+    // 10 %: a gross-error guard for the fallback paths. The solved contact
+    // converges to ~0.1-0.3 % today; a rung/reconstruction regression that
+    // loses the solve fails.
     assert!((b1 - b2).abs() < 0.10, "b did not converge: {b1} vs {b2}");
     assert!(
         (r1 - r2).abs() < 0.10,
