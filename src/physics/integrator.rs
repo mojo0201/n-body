@@ -616,8 +616,18 @@ pub fn advance_run(
     let dt = job.dt;
     if !job.integrated {
         while job.yoshida_left > 0 {
+            let sig_before = collision_signature(b);
             yoshida_step(b, job.yh, job.yoshida_left == 1);
             job.yoshida_left -= 1;
+            // A collision can multiply the population (the Moon-forming impact
+            // turns 3 bodies into hundreds). The remaining sub-steps were sized
+            // for the pre-impact system, and the Yoshida path uses one shared
+            // step for every body, so a newborn circumplanetary disk would be
+            // integrated with a heliocentric step. Stop the step here; the next
+            // advance re-plans the rungs and uses the block stepper.
+            if collision_signature(b) != sig_before {
+                job.yoshida_left = 0;
+            }
             if job.yoshida_left > 0 && !keep_going() {
                 return false;
             }
