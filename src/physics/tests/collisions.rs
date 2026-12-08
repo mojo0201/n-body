@@ -1217,6 +1217,11 @@ fn c_giant_impact_disk_is_mantle_material() {
         .filter(|&i| b.origin[i] == BodyOrigin::ImpactDebris)
         .collect();
     assert!(!fragments.is_empty(), "the giant impact made no ejecta");
+    let disk_iron = b.core_frac[fragments[0]];
+    assert!(
+        (0.0..=0.06).contains(&disk_iron),
+        "fragment iron {disk_iron} is outside the published disk range"
+    );
     for &i in &fragments {
         assert!(
             (b.bulk_density[i] - MANTLE_DENSITY_GCC).abs() < 1e-9,
@@ -1224,8 +1229,8 @@ fn c_giant_impact_disk_is_mantle_material() {
             b.bulk_density[i]
         );
         assert!(
-            (b.core_frac[i] - DISK_IRON_FRAC).abs() < 1e-12,
-            "fragment iron {} is not the disk value",
+            (b.core_frac[i] - disk_iron).abs() < 1e-12,
+            "fragment iron {} differs within one event",
             b.core_frac[i]
         );
     }
@@ -1266,6 +1271,35 @@ fn c_giant_impact_disk_mass_matches_the_published_range() {
         rec.e_heat > 0.0 && rec.e_heat.is_finite(),
         "impact heat {}",
         rec.e_heat
+    );
+}
+
+/// The giant-impact record carries the published disk L share and the measured
+/// share is the same order of magnitude. The share is an output, not a
+/// prescribed value: the builder's circular fragment launch sets it, and this
+/// test is the calibration probe that compares the two.
+#[test]
+fn c_giant_impact_records_the_published_disk_l_share() {
+    let mut b = pair(0.95, 0.1, 1.14, 0.56);
+    collision_pass(&mut b, DT, None);
+    let rec = b.last_impact.expect("impact record");
+    let mag = |v: [f64; 3]| v[0].hypot(v[1]).hypot(v[2]);
+    let frac = mag(rec.l_disk) / mag(rec.l_pair).max(1e-30);
+    let target = rec
+        .l_disk_frac_target
+        .expect("canonical impact must be inside the published wedge");
+    eprintln!("disk L share measured {frac:.3}, published target {target:.3}");
+    assert!(
+        (0.1..=0.95).contains(&target),
+        "published target {target} outside the table range"
+    );
+    assert!(
+        frac.is_finite() && frac > 0.05,
+        "the disk carries no angular momentum: {frac}"
+    );
+    assert!(
+        (frac - target).abs() < 0.5,
+        "measured disk L share {frac} is not the same order as the target {target}"
     );
 }
 

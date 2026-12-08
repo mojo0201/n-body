@@ -4,7 +4,14 @@
 //! calibrated at one point (the Moon-forming impact) and has no memory of the
 //! published dependence on impact parameter and velocity. This table replaces
 //! it for the Moon-forming wedge. A row is
-//! `(gamma, b_contact, v_contact/v_esc, m_disk / m_impactor)`.
+//! `(gamma, b_contact, v_contact/v_esc, m_disk/m_impactor, L_disk/L_pair,
+//! f_iron_disk)`.
+//!
+//! The mass column drives the resolved disk population. The angular-momentum
+//! column is the published partition between the disk and the survivor's
+//! spin and is recorded on `ImpactRecord` for calibration; the live disk's
+//! measured share is an outcome of the fragment launch. The iron column is the
+//! disk's iron mass fraction, used for the ejecta's core reservoir.
 //!
 //! Anchors (rounded from the published suites; the interpolation is a model,
 //! not a fit):
@@ -27,26 +34,36 @@
 //! regularisation (`3e-2`) trades an exact hit at the anchor rows for a smooth
 //! surface between them.
 
-const ROWS: &[(f64, f64, f64, f64)] = &[
-    // (gamma, b_contact, v/v_esc, m_disk/m_impactor)
-    (0.05, 0.50, 1.0, 0.05),
-    (0.05, 0.70, 1.0, 0.10),
-    (0.05, 0.85, 1.0, 0.06),
-    (0.107, 0.20, 1.0, 0.01),
-    (0.107, 0.50, 1.0, 0.12),
-    (0.107, 0.70, 1.0, 0.25),
-    (0.107, 0.70, 1.3, 0.10),
-    (0.107, 0.85, 1.0, 0.16),
-    (0.15, 0.70, 1.0, 0.28),
+const ROWS: &[(f64, f64, f64, f64, f64, f64)] = &[
+    // (gamma, b_contact, v/v_esc, m_disk/m_impactor, L_disk/L_pair, f_iron_disk)
+    (0.05, 0.50, 1.0, 0.05, 0.55, 0.020),
+    (0.05, 0.70, 1.0, 0.10, 0.65, 0.020),
+    (0.05, 0.85, 1.0, 0.06, 0.70, 0.010),
+    (0.107, 0.20, 1.0, 0.01, 0.30, 0.040),
+    (0.107, 0.50, 1.0, 0.12, 0.60, 0.030),
+    (0.107, 0.70, 1.0, 0.25, 0.72, 0.020),
+    (0.107, 0.70, 1.3, 0.10, 0.55, 0.030),
+    (0.107, 0.85, 1.0, 0.16, 0.78, 0.010),
+    (0.15, 0.70, 1.0, 0.28, 0.75, 0.020),
 ];
 
-/// Disk mass as a fraction of the impactor mass for a planet-scale giant
-/// impact, or `None` outside the calibrated wedge.
+/// The interpolated giant-impact outcome inside the Moon-forming wedge.
 ///
-/// `gamma` is the impactor-to-target mass ratio, `b` the dimensionless impact
-/// parameter at contact, and `v_ratio` the contact speed in units of the pair's
-/// escape speed. Both definitions match `collisions::ImpactRecord`.
-pub(super) fn disk_mass_fraction(gamma: f64, b: f64, v_ratio: f64) -> Option<f64> {
+/// `mass_fraction` is the disk mass per unit impactor mass, `l_fraction` the
+/// disk's share of the pair-relative angular momentum, and `iron_fraction` the
+/// disk's iron mass fraction. All three are inverse-distance interpolations of
+/// the same anchor set; the iron column is deliberately coarse (the published
+/// disks are nearly iron-free, 0-4 %).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct DiskOutcome {
+    pub mass_fraction: f64,
+    pub l_fraction: f64,
+    pub iron_fraction: f64,
+}
+
+/// Giant-impact outcome at `(gamma, b, v_ratio)`, or `None` outside the
+/// calibrated Moon-forming wedge.
+pub(super) fn disk_outcome(gamma: f64, b: f64, v_ratio: f64) -> Option<DiskOutcome> {
     if !(0.02..=0.2).contains(&gamma)
         || !(0.05..=0.95).contains(&b)
         || !(0.8..=1.6).contains(&v_ratio)
@@ -55,17 +72,29 @@ pub(super) fn disk_mass_fraction(gamma: f64, b: f64, v_ratio: f64) -> Option<f64
     }
     let lg = gamma.ln();
     let mut wsum = 0.0;
-    let mut fsum = 0.0;
-    for &(g, bb, v, f) in ROWS {
+    let (mut m, mut l, mut fe) = (0.0, 0.0, 0.0);
+    for &(g, bb, v, mm, ll, ff) in ROWS {
         // Scales: a factor ~2 in gamma, 0.2 in b, 0.25 in v.
         let dg = (lg - g.ln()) / 0.7;
         let db = (b - bb) / 0.2;
         let dv = (v_ratio - v) / 0.25;
         let w = 1.0 / (dg * dg + db * db + dv * dv + 3e-2);
         wsum += w;
-        fsum += w * f;
+        m += w * mm;
+        l += w * ll;
+        fe += w * ff;
     }
-    Some((fsum / wsum).clamp(0.0, 0.4))
+    Some(DiskOutcome {
+        mass_fraction: (m / wsum).clamp(0.0, 0.4),
+        l_fraction: (l / wsum).clamp(0.1, 0.95),
+        iron_fraction: (fe / wsum).clamp(0.0, 0.06),
+    })
+}
+
+/// Disk mass as a fraction of the impactor mass. Kept as the mass-only accessor
+/// used by the calibration tests; the live path uses [`disk_outcome`].
+pub(super) fn disk_mass_fraction(gamma: f64, b: f64, v_ratio: f64) -> Option<f64> {
+    disk_outcome(gamma, b, v_ratio).map(|o| o.mass_fraction)
 }
 
 /// Hit-and-run parameters: `(gamma, v/v_esc, b_crit, strip_fraction,
@@ -179,5 +208,36 @@ mod tests {
         let peak = f(0.107, 0.7, 1.0).unwrap();
         let grazing = f(0.107, 0.85, 1.0).unwrap();
         assert!(grazing < peak, "grazing {grazing} vs peak {peak}");
+    }
+
+    /// The canonical point's disk angular-momentum share and iron fraction are
+    /// in the published ranges; a faster or more head-on impact carries away
+    /// less angular momentum in the disk.
+    #[test]
+    fn impact_table_carries_l_and_iron_columns() {
+        let canonical = disk_outcome(0.107, 0.70, 1.0).expect("canonical point");
+        assert!(
+            (0.6..=0.8).contains(&canonical.l_fraction),
+            "canonical L share {}",
+            canonical.l_fraction
+        );
+        assert!(
+            (0.0..=0.04).contains(&canonical.iron_fraction),
+            "canonical iron fraction {}",
+            canonical.iron_fraction
+        );
+        let fast = disk_outcome(0.107, 0.70, 1.3).expect("fast point");
+        assert!(
+            fast.l_fraction < canonical.l_fraction,
+            "faster impact kept more L: {} vs {}",
+            fast.l_fraction,
+            canonical.l_fraction
+        );
+        let head_on = disk_outcome(0.107, 0.20, 1.0).expect("head-on point");
+        assert!(
+            head_on.l_fraction < canonical.l_fraction,
+            "head-on impact kept more L"
+        );
+        assert!(disk_outcome(0.5, 0.7, 1.0).is_none());
     }
 }

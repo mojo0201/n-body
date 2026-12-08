@@ -2090,6 +2090,7 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
         l_pair: pair_rel_l_vec(b, big, small),
         l_disk: [0.0; 3],
         l_spin: [0.0; 3],
+        l_disk_frac_target: d.l_disk_frac,
     };
     fn finish_record(b: &mut Bodies, rec: &ImpactRecord, survivor: usize) {
         let mut out = *rec;
@@ -2161,8 +2162,11 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
     b.set_mass(rem, m_rem);
     b.origin[rem] = BodyOrigin::Spawned;
     promote_founder_name(b, rem, m_impactor);
-    // The ejecta is iron-poor mantle; the cores stay in the survivor.
-    let ejected_iron = (DISK_IRON_FRAC * d.m_ejected).min(total_core);
+    // The ejecta is iron-poor mantle; the cores stay in the survivor. The
+    // fraction comes from the published outcome map inside the Moon-forming
+    // wedge, with the fixed disk value as the fallback.
+    let ejecta_iron = d.iron_frac.unwrap_or(DISK_IRON_FRAC);
+    let ejected_iron = (ejecta_iron * d.m_ejected).min(total_core);
     b.core_frac[rem] = ((total_core - ejected_iron) / m_rem).clamp(0.0, 1.0);
     let planet_ejecta = b.kind[rem] == BodyKind::Planet && b.m[rem] >= DISK_PLANET_HOST_MIN;
     // Fallback for a non-planet impact: the fragments inherit the survivor's
@@ -2324,6 +2328,10 @@ pub struct ImpactRecord {
     pub l_pair: [f64; 3],
     pub l_disk: [f64; 3],
     pub l_spin: [f64; 3],
+    /// Interpolated target for the disk's share of the pair L, when the impact
+    /// is inside the calibrated Moon-forming wedge. `l_disk` is the measured
+    /// share; the two are compared by the calibration tests.
+    pub l_disk_frac_target: Option<f64>,
 }
 
 /// How much mass an impact throws off and into how many fragments.
@@ -2345,6 +2353,11 @@ struct Disruption {
     /// Mass put into a circumplanetary disk.
     m_disk: f64,
     n_fragments: usize,
+    /// Interpolated disk share of the pair-relative angular momentum and the
+    /// disk's iron mass fraction, when the outcome is inside the calibrated
+    /// Moon-forming wedge.
+    l_disk_frac: Option<f64>,
+    iron_frac: Option<f64>,
 }
 
 /// Size the disruption of an impact. `collide` decides whether it is worth
@@ -2400,6 +2413,11 @@ fn impact_outcome(
     // erosion stays in the survivor, only the resolved tail is ejected.
     let m_erode = mtot * (1.0 - lr) * blend;
     let planet_disk = b.kind[big] == BodyKind::Planet && b.m[big] >= DISK_PLANET_HOST_MIN;
+    let table = if planet_disk {
+        impact_table::disk_outcome(b.m[small] / b.m[big], bb, ratio)
+    } else {
+        None
+    };
     // A slow graze cannot loft a disk: the impact energy falls with `ratio²`.
     // Below the canonical ~0.7 v_esc the disk fraction ramps down, which is what
     // keeps a gentle encounter accreting instead of forming a permanent ring.
@@ -2410,12 +2428,19 @@ fn impact_outcome(
             // outcome (target erosion and impactor disruption are separate),
             // and they carry the real dependence on b and v. The analytic
             // formula below is only the fallback outside the calibrated wedge.
-            let gamma = b.m[small] / b.m[big];
-            let table = impact_table::disk_mass_fraction(gamma, bb, ratio).map(|f| f * b.m[small]);
-            table.unwrap_or_else(|| {
-                let speed = low_speed / (1.0 + 5.0 * (ratio - 1.0).max(0.0).powi(2));
-                DISK_MASS_FRAC_PLANET * b.m[small] * 4.0 * bb * bb * (1.0 - bb * bb) * speed * blend
-            })
+            table
+                .map(|o| o.mass_fraction * b.m[small])
+                .unwrap_or_else(|| {
+                    let speed = low_speed / (1.0 + 5.0 * (ratio - 1.0).max(0.0).powi(2));
+                    DISK_MASS_FRAC_PLANET
+                        * b.m[small]
+                        * 4.0
+                        * bb
+                        * bb
+                        * (1.0 - bb * bb)
+                        * speed
+                        * blend
+                })
         } else {
             DISK_MASS_FRAC * m_int * 4.0 * bb * bb * (1.0 - bb * bb) * low_speed * blend
         }
@@ -2462,6 +2487,8 @@ fn impact_outcome(
         m_erode,
         m_disk,
         n_fragments,
+        l_disk_frac: table.map(|o| o.l_fraction),
+        iron_frac: table.map(|o| o.iron_fraction),
     }
 }
 
@@ -2633,7 +2660,7 @@ fn eject_debris(
                 small_surface
             };
             let fc = if class == BodyClass::Rocky {
-                DISK_IRON_FRAC
+                d.iron_frac.unwrap_or(DISK_IRON_FRAC)
             } else {
                 0.0
             };
