@@ -34,7 +34,10 @@ pub fn planet_interior(b: &Bodies, i: usize) -> Option<PlanetInterior> {
         return None;
     }
     let (iron, ice, gas) = if m >= 50.0 {
-        let envelope = (0.45 + 0.10 * (m / 50.0).log10()).clamp(0.45, 0.96);
+        // Jupiter is ~85–90 % H/He by mass, and the envelope fraction keeps
+        // rising slowly with mass; 0.45 (the old value) described a
+        // predominantly heavy-element giant.
+        let envelope = (0.70 + 0.08 * (m / 50.0).log10()).clamp(0.55, 0.97);
         (0.0, if rho < 1.5 { 0.03 } else { 0.0 }, envelope)
     } else if b.class[i] == BodyClass::Icy {
         let ice = if rho < 1.3 { 0.62 } else { 0.42 };
