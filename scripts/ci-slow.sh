@@ -22,7 +22,7 @@
 #
 # The old `moon_impact_forms_the_moon` (the superseded instant staged seeder)
 # was retired. The app's live-impact + pebble-accretion path is covered by
-# `moon_impact_natural_pebble_path_smoke`; the legacy stepwise path by
+# `moon_impact_natural_assembly_smoke`; the legacy stepwise path by
 # `moon_impact_staged_path_reaches_a_lunar_moon`.
 #
 # Each test now runs in its own process and is timed, so a regression shows up
@@ -54,7 +54,7 @@ TESTS=(
     "physics::tests::spawn::g_ic_imf_median_mass:33"
     "physics::tests::presets::moon_stays_bound_and_parented:544"
     "physics::tests::presets::moon_impact_staged_path_reaches_a_lunar_moon:103"
-    "physics::tests::presets::moon_impact_natural_pebble_path_smoke:120"
+    "physics::tests::presets::moon_impact_natural_assembly_smoke:120"
     "physics::tests::presets::every_preset_spawns_and_runs:40"
     "physics::tests::evolution::smoke_evolution_runs_without_panic:282"
     "physics::tests::evolution::al_spawned_ages_within_universe_age:25"
