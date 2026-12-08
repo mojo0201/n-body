@@ -1958,6 +1958,11 @@ pub struct Bodies {
     pub fx_out: Vec<(f64, f64, f64, f64)>,
     pub fx_s_max: Vec<f64>,
     pub fx_w_max: Vec<f64>,
+    /// Reused scratch for `yarkovsky`: the per-host luminosity and the host
+    /// list, so the per-step pass does not allocate two population-sized
+    /// buffers. Pure scratch; cleared by `copy_from` and never saved.
+    pub yk_lum: Vec<Option<f64>>,
+    pub yk_hosts: Vec<usize>,
     pub flashes: Vec<Flash>,
     /// Statistical dust fields, one per system. They are not bodies.
     pub dust_fields: Vec<DustField>,
@@ -2058,6 +2063,8 @@ impl Bodies {
             fx_out: Vec::new(),
             fx_s_max: Vec::new(),
             fx_w_max: Vec::new(),
+            yk_lum: Vec::new(),
+            yk_hosts: Vec::new(),
             flashes: Vec::new(),
             dust_fields: Vec::new(),
             rings: Vec::new(),
@@ -2181,6 +2188,8 @@ impl Bodies {
         self.fx_out.clear();
         self.fx_s_max.clear();
         self.fx_w_max.clear();
+        self.yk_lum.clear();
+        self.yk_hosts.clear();
         #[cfg(debug_assertions)]
         self.assert_columns_consistent();
     }

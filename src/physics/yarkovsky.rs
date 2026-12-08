@@ -107,13 +107,15 @@ pub(super) fn yarkovsky(b: &mut Bodies, dt: f64) {
     let boost = yarkovsky_boost();
     let tu = time_unit_s();
     let len_m = LEN_KM * 1e3;
-    // Luminosity of each host, computed once per call.
-    let mut lum: Vec<Option<f64>> = vec![None; n];
+    // Reused scratch (taken out so the loop below can borrow `b` mutably).
+    let mut lum = std::mem::take(&mut b.yk_lum);
+    lum.clear();
+    lum.resize(n, None);
     // Belt-family bodies are unparented by design (the UI reports them
     // relative to the primary), so they fall back to the nearest host.
-    let hosts: Vec<usize> = (0..n)
-        .filter(|&k| !b.dead[k] && is_host_kind(b.kind[k]))
-        .collect();
+    let mut hosts = std::mem::take(&mut b.yk_hosts);
+    hosts.clear();
+    hosts.extend((0..n).filter(|&k| !b.dead[k] && is_host_kind(b.kind[k])));
 
     for j in 0..n {
         if b.dead[j]
@@ -126,6 +128,8 @@ pub(super) fn yarkovsky(b: &mut Bodies, dt: f64) {
         }
         let h = match b.parent_cache.get(j).copied().flatten() {
             Some(h) => h,
+            // One host is the overwhelmingly common case; skip the scan.
+            None if hosts.len() == 1 => hosts[0],
             None => match nearest_host(b, &hosts, j) {
                 Some(h) => h,
                 None => continue,
@@ -252,6 +256,9 @@ pub(super) fn yarkovsky(b: &mut Bodies, dt: f64) {
             b.stats.energy_offset += ke1 - ke0;
         }
     }
+    // Hand the scratch back so the next step reuses its allocation.
+    b.yk_lum = lum;
+    b.yk_hosts = hosts;
 }
 
 /// Nearest live host to body `j`, used for small bodies that have no cached
