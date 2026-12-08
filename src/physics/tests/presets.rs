@@ -3959,6 +3959,19 @@ fn moon_live_completion_keeps_the_collision_day() {
     assert!(impacted, "Theia never produced a disruptive impact");
     let earth_id = b.id[scenario_body(&b, "Earth")];
     let day_before = spin_period_s(&b, b.index_of_id(earth_id).unwrap()) / 3600.0;
+    // The resolved disk must survive its accretion window instead of being
+    // erased in the impact step by the isolation-mass completion.
+    for _ in 0..2_000 {
+        advance(&mut b, DT);
+    }
+    assert!(
+        b.disk_gas_until > b.time,
+        "the live disk completed before the accretion window"
+    );
+    let disk_n = (0..b.len())
+        .filter(|&i| !b.dead[i] && b.origin[i] == BodyOrigin::ImpactDebris)
+        .count();
+    assert!(disk_n > 0, "the resolved disk vanished during the window");
     // Force the gas end; the one-shot completion consumes the live disk.
     b.disk_gas_until = b.time;
     advance(&mut b, DT);

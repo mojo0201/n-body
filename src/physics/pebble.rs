@@ -117,13 +117,21 @@ pub(super) fn pebble_accretion(b: &mut Bodies, dt: f64) {
     let m_iso = (4.0 * std::f64::consts::PI * sigma * rs * rs).powf(1.5) / (3.0 * m_host).sqrt();
     if m_sat >= m_iso {
         // The resolved oligarch has reached its isolation mass; the rest of
-        // the assembly is sub-grid. Complete **now**, while the bound disk
-        // still exists: waiting for the physical gas end (tens of years) lets
-        // the leftovers drain, leaving only the pebble Moon (measured 0.28
-        // lunar at 20 yr; the completion at 2-3 yr has ~0.7 lunar to add).
-        // `disk_gas_until = 0` is the existing "completion done" marker.
-        b.disk_gas_until = 0.0;
-        super::scenarios::finish_natural_moon(b);
+        // the assembly is sub-grid. Complete after the disk has had its
+        // accretion window (the disk stays visible and evolves), and **while**
+        // the bound disk still exists: waiting for the physical gas end (tens
+        // of years) drains the leftovers, leaving only the pebble Moon
+        // (measured 0.28 lunar at 20 yr; the completion at ~2.3 yr has ~0.7
+        // lunar to add). `disk_gas_until = 0` is the "completion done" marker.
+        let complete_at = b
+            .last_impact
+            .as_ref()
+            .map(|r| r.time + super::DISK_ACCRETION_WINDOW)
+            .unwrap_or(b.time);
+        if b.time >= complete_at {
+            b.disk_gas_until = 0.0;
+            super::scenarios::finish_natural_moon(b);
+        }
         return;
     }
     let dm = (2.0 * r_acc * sigma * v_rel * dt).min(0.5 * m_zone);

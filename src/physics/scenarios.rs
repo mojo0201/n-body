@@ -1095,17 +1095,18 @@ pub(super) fn finish_moon_accretion(b: &mut Bodies, earth_id: u64) {
     // belongs to the Moon before it belongs to Earth. Smallest fragments first,
     // so the top-up lands near the target instead of overshooting by one
     // oligarch (a single leftover can be half a lunar mass).
-    let moon_id = find_moon_body(b).map(|i| b.id[i]);
-    if let Some(moon_id) = moon_id
-        && b.index_of_id(moon_id).is_some()
-    {
+    // `merge` can replace the Moon's body id with a more massive clump (the
+    // name transfers to the survivor), so the Moon must be re-resolved by
+    // identity on every step, not followed by its initial id. The same holds
+    // for the exact-gap transfer at the end.
+    if find_moon_body(b).is_some() {
         // `merge` compacts the arrays, so the leftover list must stay as ids:
         // a stale index would point at a different body (the Moon included).
         let mut by_mass: Vec<(u64, f64)> =
             leftover.iter().map(|&id| (id, mass_of_id(b, id))).collect();
         by_mass.sort_by(|a, c| a.1.total_cmp(&c.1));
         for &(id, _) in &by_mass {
-            let Some(moon) = b.index_of_id(moon_id) else {
+            let Some(moon) = find_moon_body(b) else {
                 break;
             };
             // Skip a fragment that would overshoot the target; it reaccretes
@@ -1120,16 +1121,42 @@ pub(super) fn finish_moon_accretion(b: &mut Bodies, earth_id: u64) {
             if b.dead[i] || b.m[i] <= 0.0 || b.m[i] > gap * 1.5 {
                 continue;
             }
-            // A clump on an orbit inside the disk's inner edge carries too
-            // little angular momentum: feeding it to the Moon would leave the
-            // assembled Moon inside the Roche limit. It falls to Earth instead.
-            if orbit_info(b, i, earth).semi_major / R_EARTH_GM < MOON_DISK_R_MIN_RE {
-                continue;
-            }
+            // The completion restores the Moon's pre-merge disk radius and
+            // circularises it (see below), so the inner clumps' low angular
+            // momentum no longer drags the assembled Moon inside the Roche
+            // limit; they can contribute to the canonical mass instead of
+            // being dropped to Earth.
             if i == moon {
                 continue;
             }
             super::collisions::merge(b, moon, i);
+        }
+        // The whole-fragment rule leaves a gap when the next clump is larger
+        // than what remains (measured: 0.82 lunar before this transfer). The
+        // sub-grid completion transfers exactly the gap's worth from the
+        // smallest clump that exceeds it, so the Moon lands on the canonical
+        // mass; the rest reaccretes onto Earth below.
+        if let Some(moon) = find_moon_body(b) {
+            let gap = MOON_TARGET_MASS - b.m[moon];
+            if gap > 0.0 {
+                for &(id, _) in &by_mass {
+                    let Some(i) = b.index_of_id(id) else {
+                        continue;
+                    };
+                    if b.dead[i] || i == moon || b.m[i] <= gap {
+                        continue;
+                    }
+                    let m0 = b.m[moon];
+                    let m1 = m0 + gap;
+                    let (vx, vy, vz) = (b.vx[i], b.vy[i], b.vz[i]);
+                    b.vx[moon] = (m0 * b.vx[moon] + gap * vx) / m1;
+                    b.vy[moon] = (m0 * b.vy[moon] + gap * vy) / m1;
+                    b.vz[moon] = (m0 * b.vz[moon] + gap * vz) / m1;
+                    b.set_mass(moon, m1);
+                    b.set_mass(i, b.m[i] - gap);
+                    break;
+                }
+            }
         }
     }
     // The rest reaccretes onto Earth.

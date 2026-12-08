@@ -878,6 +878,13 @@ pub const DISK_PLANET_HOST_MIN: f64 = 0.3;
 pub const DISK_FRAGMENT_MASS: f64 = 1e-4;
 pub const DISK_FRAGMENT_MIN_COUNT: usize = 120;
 pub const FRAG_COUNT_MAX_PLANET: usize = 256;
+/// Minimum post-impact disk-accretion window before the live Moon completion:
+/// the staged `MoonDiskTiming::PHYSICAL` accretion budget (8 000 steps ≈ 2.3 yr).
+/// The resolved fragments stay visible and evolve for this window; completing
+/// at the isolation mass alone fires in the impact step and erases the disk
+/// almost instantly.
+pub const DISK_ACCRETION_WINDOW: f64 = 8_000.0 * DT;
+
 /// Base lifetime anchor of a circumplanetary impact-disk gas, in years. The
 /// actual lifetime scales with the disk mass and post-shock vapour fraction
 /// through `disk_gas_years`; this is the ~10 yr protolunar-disk anchor. The gas
