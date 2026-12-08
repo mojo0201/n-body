@@ -53,11 +53,14 @@ pub const SAVE_FORMAT: &str = "nbody-rust-save";
 /// of failing on an unknown origin string. Version 3 added `centaur` and
 /// `near_earth`; version 2 files still load.
 ///
-/// Version 11 added the per-body `core_frac` (iron mass fraction). Older files
-/// load with 0.0, which `Bodies::core_frac_of` reads as "derive from the class
-/// and bulk density". Version 12 added the per-body `temp_k` (post-impact
-/// temperature); older files load 0.0, meaning unknown/ambient.
-pub const SAVE_VERSION: u32 = 12;
+/// Version 13 changed the energy diagnostic to the source-mass convention (no
+/// layout change; v12 and older files carry `energy0`/`energy_offset` in the
+/// old convention and are rebased on load). Version 12 added the per-body
+/// `temp_k` (post-impact temperature); older files load 0.0, meaning
+/// unknown/ambient. Version 11 added the per-body `core_frac` (iron mass
+/// fraction). Older files load with 0.0, which `Bodies::core_frac_of` reads as
+/// "derive from the class and bulk density".
+pub const SAVE_VERSION: u32 = 13;
 /// Folder for save files, relative to the working directory.
 pub const SAVE_DIR: &str = "saves";
 /// End of every save file name.
@@ -596,6 +599,13 @@ pub fn restore_save(b: &mut Bodies, f: &SaveFile) -> Result<(), String> {
     restore_rings(&mut nb, s)?;
     nb.parent_cache_valid = false;
     compute_accel(&mut nb);
+    // Version 13 changed the energy diagnostic to the source-mass convention
+    // (rubble tracers scaled by `RUBBLE_GRAV_FRAC` in both KE and PE). Older
+    // files carry a baseline in the old convention; rebase it so the drift
+    // plot starts from zero instead of showing a convention jump.
+    if f.version < 13 {
+        rebase_energy(&mut nb);
+    }
     *b = nb;
     Ok(())
 }
@@ -1460,5 +1470,40 @@ mod tests {
         assert_eq!(gas_disk(), before.1);
         assert_eq!(early_evolution(), before.2);
         assert_eq!(inclination_scale().to_bits(), before.3.to_bits());
+    }
+
+    /// Version 13 changed the energy diagnostic to the source-mass convention.
+    /// A v12 file's baseline is in the old convention and must be rebased on
+    /// load, not carried over; a v13 file round-trips it bit-exactly.
+    #[test]
+    fn v12_energy_baseline_is_rebased() {
+        // A small system keeps the diagnostic under `ENERGY_MAX_N` (the Solar
+        // System preset exceeds it, so `total_energy` returns `None` there).
+        let mut a = Bodies::with_capacity(2);
+        a.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+        a.push(1.0, 0.0, 0.0, (G * M_SUN_ME).sqrt(), 1.0, BodyKind::Planet);
+        rebase_energy(&mut a);
+        let mut file = capture_save(&a, test_app()).unwrap();
+        file.version = 12;
+        file.sim.stats.energy0 = -12345.0;
+        file.sim.stats.energy_offset = 7.0;
+        let mut c = Bodies::with_capacity(0);
+        restore_save(&mut c, &file).unwrap();
+        let e = total_energy(&c).expect("finite energy");
+        assert!(
+            (c.stats.energy0 - e).abs() <= 1e-12 * e.abs().max(1.0),
+            "v12 baseline {} was not rebased to {e}",
+            c.stats.energy0
+        );
+        assert_eq!(c.stats.energy_offset, 0.0);
+
+        let file = capture_save(&a, test_app()).unwrap();
+        let mut d = Bodies::with_capacity(0);
+        restore_save(&mut d, &file).unwrap();
+        assert_eq!(d.stats.energy0.to_bits(), a.stats.energy0.to_bits());
+        assert_eq!(
+            d.stats.energy_offset.to_bits(),
+            a.stats.energy_offset.to_bits()
+        );
     }
 }

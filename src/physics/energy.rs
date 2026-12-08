@@ -13,6 +13,22 @@ use super::*;
 /// around 128 bodies the parallel path reliably wins on 4+ cores.
 const PE_PAR_THRESHOLD: usize = 128;
 
+/// Gravitational source mass of every body, exactly as `fill_grav_mass` builds
+/// the force kernel's column: rubble tracers are scaled by `RUBBLE_GRAV_FRAC`
+/// (the Moon embryo is a real satellite nucleus and keeps its mass).
+fn source_masses(b: &Bodies) -> Vec<f64> {
+    (0..b.len())
+        .map(|i| {
+            let o = b.origin[i];
+            if o.is_rubble() && o != BodyOrigin::MoonEmbryo {
+                b.m[i] * RUBBLE_GRAV_FRAC
+            } else {
+                b.m[i]
+            }
+        })
+        .collect()
+}
+
 /// Total mechanical energy `KE + PE`.
 ///
 /// Returns `None` for systems above `ENERGY_MAX_N` so a caller can
@@ -26,11 +42,20 @@ const PE_PAR_THRESHOLD: usize = 128;
 /// `collide` measures its shock energy on either side of a merge, so a dead
 /// body in the sum biases `ImpactRecord::e_heat` — and with it the post-shock
 /// temperature and the disk gas lifetime (`disk_gas_years`).
+///
+/// Both terms use the **gravitational source mass** (`source_masses`, the same
+/// rule `fill_grav_mass` applies to the force kernels), not the inertial mass.
+/// The force on a body depends only on the *other* body's source mass, so the
+/// dynamics are exactly a Hamiltonian system with masses `src`; this is the
+/// quantity the integrator conserves. Using the full inertial mass in the
+/// potential (the old behaviour) made `energy_drift_pct` report the
+/// tracer-scaling mismatch as integrator drift in every rubble scene.
 pub fn total_energy(b: &Bodies) -> Option<f64> {
     let n = b.len();
     if n > ENERGY_MAX_N {
         return None;
     }
+    let src = source_masses(b);
 
     // Kinetic energy: independent per-body, so sum in index order for a
     // deterministic result.  Loading velocity into locals lets the
@@ -43,23 +68,23 @@ pub fn total_energy(b: &Bodies) -> Option<f64> {
             let vx = b.vx[i];
             let vy = b.vy[i];
             let vz = b.vz[i];
-            0.5 * b.m[i] * (vx * vx + vy * vy + vz * vz)
+            0.5 * src[i] * (vx * vx + vy * vy + vz * vz)
         })
         .sum();
 
-    Some(ke + potential_energy(b, n))
+    Some(ke + potential_energy(b, n, &src))
 }
 
 /// Contribution of every pair `(i, m)` with `m > i` — i.e. the upper
 /// triangle of the symmetric pair matrix.
 ///
-/// `G*m[i]` is hoisted out of the loop: it's invariant per row and
+/// `G*src[i]` is hoisted out of the loop: it's invariant per row and
 /// turns "one multiply for G, one for m[i], one for m[m]" into a single
 /// multiply of the pre-scaled mass.  Rounding is unchanged because
-/// `(-G*m[i]) * m[m]` and `-(G*m[i]*m[m])` differ only by sign-bit
+/// `(-G*src[i]) * src[m]` and `-(G*src[i]*src[m])` differ only by sign-bit
 /// placement, and `-x + y == y - x` in IEEE 754.
 #[inline]
-fn row_pe(b: &Bodies, i: usize, n: usize) -> f64 {
+fn row_pe(b: &Bodies, i: usize, n: usize, src: &[f64]) -> f64 {
     // A dead body is not part of the system any more (see `total_energy`).
     if b.dead[i] {
         return 0.0;
@@ -67,7 +92,7 @@ fn row_pe(b: &Bodies, i: usize, n: usize) -> f64 {
     let xi = b.x[i];
     let yi = b.y[i];
     let zi = b.z[i];
-    let gmi = -G * b.m[i];
+    let gmi = -G * src[i];
     let mut s = 0.0;
     for m in (i + 1)..n {
         if b.dead[m] {
@@ -77,16 +102,16 @@ fn row_pe(b: &Bodies, i: usize, n: usize) -> f64 {
         let dy = b.y[m] - yi;
         let dz = b.z[m] - zi;
         let r2 = dx * dx + dy * dy + dz * dz + SOFT2;
-        // Softened Newtonian potential: -G m_i m_j / sqrt(r² + ε²).
-        // `SOFT2` matches the softened force used by the integrator, so
-        // this PE is the true conserved quantity of the simulated system,
-        // not the idealized point-mass one.
-        s += gmi * b.m[m] / r2.sqrt();
+        // Softened Newtonian potential: -G m_i m_j / sqrt(r² + ε²), with the
+        // source masses the force kernels use. `SOFT2` matches the softened
+        // force, so this PE is the conserved quantity of the simulated
+        // system, not the idealized point-mass one.
+        s += gmi * src[m] / r2.sqrt();
     }
     s
 }
 
-/// Sum of `row_pe(i, n)` for `i = 0..n`.
+/// Sum of `row_pe(i, n, src)` for `i = 0..n`.
 ///
 /// Naïve parallelization over `(0..n)` makes row 0 do `n-1` pair
 /// evaluations and row `n-1` do zero.  Rayon work-stealing smooths this
@@ -95,7 +120,7 @@ fn row_pe(b: &Bodies, i: usize, n: usize) -> f64 {
 /// `n-1-k` so **every** task evaluates exactly `n-1` pairs, giving
 /// near-perfect load balance regardless of thread count.  For odd `n`
 /// the middle row has no partner and is added serially.
-fn potential_energy(b: &Bodies, n: usize) -> f64 {
+fn potential_energy(b: &Bodies, n: usize, src: &[f64]) -> f64 {
     if n < 2 {
         return 0.0;
     }
@@ -107,11 +132,11 @@ fn potential_energy(b: &Bodies, n: usize) -> f64 {
             .map(|k| {
                 let i = k;
                 let j = n - 1 - k;
-                let mut s = row_pe(b, i, n);
+                let mut s = row_pe(b, i, n, src);
                 // `j == i` only when n is odd *and* k == mid, which cannot
                 // happen inside 0..mid — but keep the guard for clarity.
                 if j != i {
-                    s += row_pe(b, j, n);
+                    s += row_pe(b, j, n, src);
                 }
                 s
             })
@@ -123,9 +148,9 @@ fn potential_energy(b: &Bodies, n: usize) -> f64 {
         for k in 0..mid {
             let i = k;
             let j = n - 1 - k;
-            s += row_pe(b, i, n);
+            s += row_pe(b, i, n, src);
             if j != i {
-                s += row_pe(b, j, n);
+                s += row_pe(b, j, n, src);
             }
         }
         s
@@ -133,7 +158,7 @@ fn potential_energy(b: &Bodies, n: usize) -> f64 {
 
     // Odd n leaves the middle row unmatched by the loop above.
     if n % 2 == 1 {
-        pe += row_pe(b, mid, n);
+        pe += row_pe(b, mid, n, src);
     }
     pe
 }
@@ -159,6 +184,10 @@ pub fn total_angular_momentum(b: &Bodies) -> f64 {
     // Pass 1: mass-weighted sums → CoM position and velocity.
     let (mut mt, mut mx, mut my, mut mvx, mut mvy) = (0.0, 0.0, 0.0, 0.0, 0.0);
     for i in 0..n {
+        // Dead bodies are not part of the system (matching `total_energy`).
+        if b.dead[i] {
+            continue;
+        }
         let mi = b.m[i];
         mt += mi;
         mx += mi * b.x[i];
@@ -182,6 +211,9 @@ pub fn total_angular_momentum(b: &Bodies) -> f64 {
     // LLVM CSE the repeated loads and keep `dx,dy,dvx,dvy` in registers.
     let mut l = 0.0;
     for i in 0..n {
+        if b.dead[i] {
+            continue;
+        }
         let mi = b.m[i];
         let dx = b.x[i] - cx;
         let dy = b.y[i] - cy;
@@ -259,12 +291,15 @@ pub fn energy_dissipated_pct(b: &Bodies) -> Option<f64> {
 /// is the number to watch for conservation when orbits are inclined.
 pub fn total_angular_momentum_vec(b: &Bodies) -> [f64; 3] {
     let n = b.len();
-    let mt: f64 = b.m.iter().take(n).sum();
+    let mt: f64 = (0..n).filter(|&i| !b.dead[i]).map(|i| b.m[i]).sum();
     if n == 0 || mt <= 0.0 {
         return [0.0; 3];
     }
     let (mut mx, mut my, mut mz, mut mvx, mut mvy, mut mvz) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     for i in 0..n {
+        if b.dead[i] {
+            continue;
+        }
         let mi = b.m[i];
         mx += mi * b.x[i];
         my += mi * b.y[i];
@@ -276,6 +311,9 @@ pub fn total_angular_momentum_vec(b: &Bodies) -> [f64; 3] {
     let (cx, cy, cz, vx, vy, vz) = (mx / mt, my / mt, mz / mt, mvx / mt, mvy / mt, mvz / mt);
     let mut l = [0.0f64; 3];
     for i in 0..n {
+        if b.dead[i] {
+            continue;
+        }
         let mi = b.m[i];
         let (dx, dy, dz) = (b.x[i] - cx, b.y[i] - cy, b.z[i] - cz);
         let (dvx, dvy, dvz) = (b.vx[i] - vx, b.vy[i] - vy, b.vz[i] - vz);

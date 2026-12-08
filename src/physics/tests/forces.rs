@@ -1147,3 +1147,44 @@ fn energy_ignores_dead_bodies() {
         "total_energy still counts a dead body: {with_dead}"
     );
 }
+
+/// The energy diagnostic must use the same source masses as the force
+/// kernels: a rubble tracer's gravitational mass is `RUBBLE_GRAV_FRAC` of its
+/// inertial mass, so a physical-mass PE is not the conserved quantity (it made
+/// `energy_drift_pct` report the tracer scaling as integrator drift).
+#[test]
+fn q_energy_uses_source_mass_for_rubble() {
+    let mut b = Bodies::with_capacity(2);
+    b.push(0.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+    let r = b.push(1.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+    b.origin[r] = BodyOrigin::ImpactDebris;
+    let e = total_energy(&b).expect("finite energy");
+    let expected = -G * RUBBLE_GRAV_FRAC / (1.0f64 + SOFT2).sqrt();
+    assert!((e - expected).abs() < 1e-12, "rubble e {e} vs {expected}");
+    // A Moon embryo is a real satellite nucleus and keeps its full mass.
+    b.origin[r] = BodyOrigin::MoonEmbryo;
+    let e = total_energy(&b).expect("finite energy");
+    let expected = -G / (1.0f64 + SOFT2).sqrt();
+    assert!((e - expected).abs() < 1e-12, "embryo e {e} vs {expected}");
+}
+
+/// Angular momentum is a live-body diagnostic, like `total_energy`: a dead
+/// body's mass and spin already live in the survivor, so counting it again
+/// would double-book them.
+#[test]
+fn q_angular_momentum_ignores_dead_bodies() {
+    let mut b = Bodies::with_capacity(2);
+    // Two equal masses on opposite sides moving in opposite directions:
+    // L_z = 1·(1·1 − 0·0) + 1·((−1)·(−1) − 0·0) = 2.
+    b.push(1.0, 0.0, 0.0, 1.0, 1.0, BodyKind::Planet);
+    b.push(-1.0, 0.0, 0.0, -1.0, 1.0, BodyKind::Planet);
+    assert!((total_angular_momentum(&b) - 2.0).abs() < 1e-15);
+    b.dead[1] = true;
+    // With one body left the CoM is that body, so the orbital term vanishes.
+    assert!(total_angular_momentum(&b).abs() < 1e-15);
+    assert!(
+        total_angular_momentum_vec(&b)
+            .iter()
+            .all(|v| v.abs() < 1e-15)
+    );
+}
