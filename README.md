@@ -321,24 +321,21 @@ every later draw.
   the angular momentum is preserved. The stopping time scales with body size, so
   moonlets circularise quickly and the body they build barely feels it; the disk
   rubble also feels a small sub-Keplerian headwind (`DRAG_ETA_RUBBLE = 1e-4`) that
-  drains the outer disk onto the embryo over a few thousand orbits (years, the
-  physical protolunar-disk drainage time), while the assembled Moon is exempt. The
-  headwind stops after 10 years (`Bodies::disk_gas_until`): the gas dissipates,
-  and a headwind that ran forever would keep draining the disk and drag the Moon
-  into Earth. The rate is load-bearing in both directions: a much larger headwind
-  drains the tracers in days and drags the assembled Moon into Earth through
-  dynamical friction; a much smaller one strands them in a dense ring that torques
-  it in. The Moon-forming scenario needs it: without the drag the resolved disk
-  heats itself through elastic bounces, reaches e ≈ 0.9 and rains onto Earth; with
-  it the disk settles into moonlets that coalesce onto a 0.52-lunar-mass seed,
-  growing the Moon over the disk's ~2.3-year accretion window, and a sub-grid
-  completion then tops it up to 1.0 lunar mass from the bound leftovers, merges
-  the rest into Earth and circularises the orbit, so the result is a single Moon.
-  The **live impact path reaches the same end state**: pebble accretion grows a
-  named rubble Moon through the gas phase, and when the gas ends (10 years) the
-  one-shot completion runs the same sub-grid finish (1.0 lunar, 5 h day, no bound
-  leftovers). The staged embryo takes precedence while it exists; the two paths
-  never run on the same Moon.
+  drains the outer disk inward over a few thousand orbits (years, the physical
+  protolunar-disk drainage time), while the assembled Moon is exempt. The
+  headwind stops when the gas lifetime ends (`Bodies::disk_gas_until`, tens of
+  years for the giant-impact disk): a headwind that ran forever would keep
+  draining the disk and drag the Moon into Earth. The Moon-forming scenario uses
+  a gas-rich disk deliberately: without the drag the resolved disk heats itself
+  through elastic bounces, reaches e ≈ 0.9 and rains onto Earth. With it, the
+  disk's clumps circularise and coalesce under their own collisions
+  (`debris::coalesce_debris`, plus gas-assisted sticking in `collide`), assisted
+  by unresolved pebble accretion. There is no seeded embryo and no sub-grid
+  completion on the live path: the Moon's mass, orbit and Earth's day are
+  outcomes. At the canonical encounter the natural disk assembles ~0.9 M_Moon at
+  ~3.7 R⊕ with e ≈ 0.01 and a ~5.5 h day, while small rubble inside the Roche
+  limit rains onto Earth. The staged `MoonEmbryo`/`MoonSeed` API remains available
+  to the tests as a deterministic rig, but the app never uses it.
 
 **Migration and resonances**
 - Young stars (under ~20 Myr) have a gas disk that fades with a 2 Myr e-folding time,
@@ -558,15 +555,14 @@ switches and camera focus that make the process visible, and opens the scenario
 paused. The Moon-forming impact frames Earth and Theia together (the encounter
 happens 1 AU from the camera otherwise) and then leaves the speed, zoom and
 pause entirely to the user. The impact produces the circumplanetary disk
-directly: its ~256 tracers appear on their orbits at the contact step and then
-agglomerate through pebble accretion over the disk's ~10-year gas lifetime,
-after which the gas-end completion tops the Moon up to 1.0 lunar mass, merges
-the rest into Earth and circularises the orbit.
-The result is a single 1.0-lunar Moon at ~4 R⊕ with a 5 h day and a prograde
-disk, stable and slowly receding for the following decades (validated by the
-ignored end-to-end test). At 0.25× the disk phase takes several minutes; raise
-the speed when you want it to move faster. Stellar aging is frozen at 4.5 Gyr
-so the Sun does not evolve during the approach.
+directly: several hundred resolved fragments appear on their orbits at the
+contact step and assemble the Moon through their own gas-phase coagulation, gas
+drag, the disk's satellite torque and pebble accretion over the disk's gas
+lifetime. Nothing tops the Moon up or re-places its orbit; the outcome measured
+on the live path is ~0.9 lunar at ~3.7 R⊕, e ≈ 0.01, on a prograde disk, with
+an emergent ~5.5 h Earth day. At 0.25× the disk phase takes several minutes;
+raise the speed when you want it to move faster. Stellar aging is frozen at
+4.5 Gyr so the Sun does not evolve during the approach.
 
 Any JSON file dropped into `user_presets/` appears in the same library with a
 **user** badge; parse errors appear as red rows instead of stopping the app.
@@ -668,8 +664,8 @@ scripts/ci-slow.sh                         # the 17 slow tests, ~30 min
   ten are long integration/smoke runs — the solar preset with its belts,
   comets and rings over 500 steps (energy drift, fuzz conservation),
   500–1 000-system spawn sweeps, the full preset sweep, the stellar-evolution
-  smoke test, and the two end-to-end Moon paths (staged embryo and natural
-  pebble accretion + gas-end completion). `scripts/ci.sh` skips them so the gate
+  smoke test, and the two Moon paths (the staged test rig and the live natural
+  assembly smoke). `scripts/ci.sh` skips them so the gate
   stays fast, so `scripts/ci-slow.sh` runs them — use it before a release or
   when touching the spawner, the early-evolution integrator, or the moon code.
 - `src/bin/headless.rs` is the throughput/energy harness (`--json`, `--quiet`);
