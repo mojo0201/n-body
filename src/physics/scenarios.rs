@@ -1359,7 +1359,14 @@ fn rotate_about_axis(v: [f64; 3], axis: [f64; 3], angle: f64) -> [f64; 3] {
 /// of the encounter, not a hand-placed orbit. The planar builder is the
 /// targeting base and is not itself a scenario.
 fn build_moon_impact(b: &mut Bodies) -> Vec<String> {
-    build_moon_impact_planar(b);
+    build_moon_impact_with_phase(b, MOON_IMPACT_EARTH_PHASE, MOON_IMPACT_THEIA_E)
+}
+
+/// The tilted Moon-making encounter for an explicit planar Earth phase and
+/// Theia eccentricity. They are the calibration knobs for the contact impact
+/// parameter and speed.
+fn build_moon_impact_with_phase(b: &mut Bodies, earth_phase: f64, theia_e: f64) -> Vec<String> {
+    build_moon_impact_planar_with_phase(b, earth_phase, theia_e);
     // The tilted encounter is targeted from the planar **contact** state: the
     // contact point and impact parameter are kept, only the relative velocity
     // is tilted about the Sun–Earth axis, and the resulting impactor state is
@@ -1456,6 +1463,17 @@ fn build_moon_impact(b: &mut Bodies) -> Vec<String> {
 }
 
 fn build_moon_impact_planar(b: &mut Bodies) -> Vec<String> {
+    build_moon_impact_planar_with_phase(b, MOON_IMPACT_EARTH_PHASE, MOON_IMPACT_THEIA_E)
+}
+
+/// Planar targeting base with an explicit Earth phase and Theia eccentricity,
+/// so the 45° contact can be re-tuned without editing the constants. The tilted
+/// scenario is built from this state's contact geometry.
+fn build_moon_impact_planar_with_phase(
+    b: &mut Bodies,
+    earth_phase: f64,
+    theia_e: f64,
+) -> Vec<String> {
     *b = Bodies::with_capacity(8);
     let sun = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
     b.name[sun] = Some("Sun".to_string());
@@ -1466,14 +1484,7 @@ fn build_moon_impact_planar(b: &mut Bodies) -> Vec<String> {
     // founder meets Theia at the outbound crossing with the canonical 45°
     // geometry (b ≈ 0.707). It keeps the `Proto-Earth` name until the impact
     // resolves, which is when the collision model renames the survivor.
-    let earth = super::presets::push_orbit(
-        b,
-        sun,
-        1.0,
-        0.02,
-        MOON_IMPACT_PROTO_EARTH,
-        MOON_IMPACT_EARTH_PHASE,
-    );
+    let earth = super::presets::push_orbit(b, sun, 1.0, 0.02, MOON_IMPACT_PROTO_EARTH, earth_phase);
     b.name[earth] = Some("Proto-Earth".to_string());
     // Theia: a Mars-mass impactor on a crossing orbit. Starting at aphelion
     // gives ~150 days of approach; the tuned crossing is the canonical
@@ -1482,7 +1493,7 @@ fn build_moon_impact_planar(b: &mut Bodies) -> Vec<String> {
         b,
         sun,
         MOON_IMPACT_THEIA_A_AU,
-        MOON_IMPACT_THEIA_E,
+        theia_e,
         0.1,
         std::f64::consts::PI,
     );
