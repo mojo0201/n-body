@@ -3760,8 +3760,9 @@ fn moon_impact_natural_pebble_path_smoke() {
         b.bulk_density[moon]
     );
     let live_moon_km = b.r[moon] * LEN_KM;
+    // 1600 km corresponds to the 0.8-lunar floor of the mass band below.
     assert!(
-        (1_650.0..1_820.0).contains(&live_moon_km),
+        (1_600.0..1_820.0).contains(&live_moon_km),
         "live Moon radius {live_moon_km:.0} km"
     );
     let lunar = b.m[moon] / LUNAR;

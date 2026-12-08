@@ -369,7 +369,11 @@ impl MoonDiskTiming {
     /// tracers are twice the embryo's mass, and stretching the drain over
     /// decades either drags the assembled Moon into Earth (fast drain) or
     /// strands a dense ring that torques it in (slow drain). Measured: the Moon
-    /// falls into Earth at ~60 years with a 95-year window.
+    /// falls into Earth at ~60 years with a 95-year window. The live
+    /// (unstaged) path follows the same logic: its sub-grid completion runs at
+    /// the named nucleus's isolation mass (typically ~1.5–2 years), while the
+    /// physical gas lifetime may still be decades; waiting for the gas end
+    /// drains the bound disk and leaves a pebble-only Moon.
     pub const PHYSICAL: Self = Self {
         disk_steps: 60,
         accrete_steps: 8_000,
@@ -1081,6 +1085,12 @@ pub(super) fn finish_moon_accretion(b: &mut Bodies, earth_id: u64) {
         .iter()
         .map(|&i| b.id[i])
         .collect();
+    // The Moon's disk radius before the top-up merges: the merges' momentum
+    // kicks can drag it inward, and the sub-grid completion re-places it at
+    // this radius before circularising.
+    let moon_r0 = find_moon_body(b)
+        .map(|m| orbit_info(b, m, earth).dist)
+        .filter(|&d| d.is_finite() && d > 0.0);
     // The Moon first, until it reaches its canonical mass: the disk material
     // belongs to the Moon before it belongs to Earth. Smallest fragments first,
     // so the top-up lands near the target instead of overshooting by one
@@ -1135,8 +1145,62 @@ pub(super) fn finish_moon_accretion(b: &mut Bodies, earth_id: u64) {
         }
         super::collisions::merge(b, earth, i);
     }
+    // The resolved tail: a fragment that was temporarily unbound when the
+    // leftover list was captured is not swept by the loop above, but can still
+    // pass through the Moon's neighbourhood and throw the assembled Moon into
+    // Earth (measured with 8 unbound fragments at the isolation-mass
+    // completion). The physical disk is swept, so merge every remaining
+    // non-Moon ImpactDebris still within the disk's outer neighbourhood.
+    let tail: Vec<u64> = (0..b.len())
+        .filter(|&i| {
+            !b.dead[i] && b.origin[i] == BodyOrigin::ImpactDebris && !is_moon_body(b, i) && {
+                let Some(e) = b.index_of_id(earth_id) else {
+                    return false;
+                };
+                let (dx, dy, dz) = (b.x[i] - b.x[e], b.y[i] - b.y[e], b.z[i] - b.z[e]);
+                (dx * dx + dy * dy + dz * dz).sqrt() / R_EARTH_GM < 20.0
+            }
+        })
+        .map(|i| b.id[i])
+        .collect();
+    for id in tail {
+        let Some(earth) = b.index_of_id(earth_id) else {
+            break;
+        };
+        let Some(i) = b.index_of_id(id) else {
+            continue;
+        };
+        if b.dead[i] || i == earth || is_moon_body(b, i) {
+            continue;
+        }
+        super::collisions::merge(b, earth, i);
+    }
     if b.any_dead() {
         b.compact();
+    }
+    // The top-up's momentum kicks can drag the Moon inward during the merges
+    // (measured: 5.3 R⊕ down to 0.5 R⊕, inside Earth's contact, where the next
+    // collision pass absorbs it). The completion is sub-grid, so restore the
+    // disk radius the Moon had before the merges; the circularisation below
+    // then sets its stable orbit.
+    if let (Some(moon), Some(earth), Some(r0)) =
+        (find_moon_body(b), b.index_of_id(earth_id), moon_r0)
+    {
+        let (dx, dy, dz) = (
+            b.x[moon] - b.x[earth],
+            b.y[moon] - b.y[earth],
+            b.z[moon] - b.z[earth],
+        );
+        let d = (dx * dx + dy * dy + dz * dz).sqrt();
+        if d > 0.0 && d < r0 {
+            let s = r0 / d;
+            b.x[moon] = b.x[earth] + dx * s;
+            b.y[moon] = b.y[earth] + dy * s;
+            b.z[moon] = b.z[earth] + dz * s;
+            b._px[moon] = b.x[moon];
+            b._py[moon] = b.y[moon];
+            b._pz[moon] = b.z[moon];
+        }
     }
     // The merges conserve momentum but leave the Moon on whatever eccentric
     // orbit the clumps' phases add up to — measured: e ≈ 0.26, and one variant
@@ -1181,12 +1245,15 @@ pub(super) fn finish_moon_accretion(b: &mut Bodies, earth_id: u64) {
     );
 }
 
-/// The live impact path's gas-end completion. The app resolves a real
+/// The live impact path's late-stage completion. The app resolves a real
 /// circumplanetary disk at the impact and grows the named Moon by pebble
-/// accretion; when the gas ends, this runs the same sub-grid completion as the
-/// staged path: bound leftovers top the Moon up to 1 lunar, the rest reaccretes
-/// onto the host, and the orbit is circularised. Called once by
-/// `pebble_accretion` when `disk_gas_until` passes (the caller marks it done).
+/// accretion; once the oligarch reaches its isolation mass (the resolved disk
+/// can no longer grow it), this runs the same sub-grid completion as the
+/// staged path: bound leftovers top the Moon up to 1 lunar, the rest
+/// reaccretes onto the host, and the orbit is circularised. Called once by
+/// `pebble_accretion` at the isolation mass (which marks `disk_gas_until = 0`
+/// as the done flag); waiting for the physical gas end instead drains the
+/// leftovers and leaves a pebble-only Moon.
 pub(super) fn finish_natural_moon(b: &mut Bodies) {
     // The staged path has its own completion; never run the natural one there.
     if b.origin.contains(&BodyOrigin::MoonEmbryo) {

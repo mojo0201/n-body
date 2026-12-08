@@ -881,8 +881,10 @@ pub const FRAG_COUNT_MAX_PLANET: usize = 256;
 /// Base lifetime anchor of a circumplanetary impact-disk gas, in years. The
 /// actual lifetime scales with the disk mass and post-shock vapour fraction
 /// through `disk_gas_years`; this is the ~10 yr protolunar-disk anchor. The gas
-/// drives the disk drag and the pebble headwind, and the live path's gas-end
-/// completion runs when `disk_gas_until` expires.
+/// drives the disk drag and the pebble headwind. The live path's Moon
+/// completion now fires when the oligarch reaches its isolation mass (while the
+/// bound disk still exists), not when this gas lifetime expires; the drag's
+/// `disk_gas_until` remains the physical gas model input.
 pub const DISK_GAS_YEARS: f64 = 10.0;
 pub const DISK_GAS_MIN_MASS: f64 = 0.005;
 /// Gravitational-mass scale for pebble-fluid tracers.

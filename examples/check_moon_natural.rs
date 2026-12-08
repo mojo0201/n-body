@@ -1,7 +1,8 @@
 //! Probe the app's natural Moon path: the live Theia impact, then pebble
-//! accretion from the resolved circumplanetary disk. Prints the Moon mass,
-//! parent and tracer count every 10 000 steps so the timeline and the
-//! termination of an end-to-end regression test can be calibrated.
+//! accretion from the resolved circumplanetary disk until the isolation-mass
+//! completion. Prints the Moon mass, parent, tracer count and bound-leftover
+//! mass every 5 000 steps so the timeline and the completion trigger stay
+//! calibrated.
 use nbody_rust::physics::scenarios::find_scenario;
 use nbody_rust::physics::*;
 
@@ -38,7 +39,10 @@ fn main() {
         );
     }
 
-    for k in 0..6 {
+    // Run through the whole gas era (the physical lifetime is now
+    // mass/vapour-scaled, tens of years) and a little past it, so the natural
+    // completion and its leftover budget are visible.
+    for k in 0..40 {
         for _ in 0..5_000 {
             advance(&mut b, DT);
         }
@@ -50,16 +54,36 @@ fn main() {
             .filter(|&i| !b.dead[i] && b.origin[i].is_rubble())
             .count();
         let m = moon.map(|i| b.m[i]).unwrap_or(0.0);
+        let earth = b
+            .name
+            .iter()
+            .position(|n| n.as_deref() == Some("Earth"))
+            .filter(|&i| !b.dead[i]);
+        let bound_left: f64 = earth
+            .map(|e| {
+                (0..b.len())
+                    .filter(|&i| {
+                        !b.dead[i]
+                            && Some(i) != moon
+                            && b.origin[i] == BodyOrigin::ImpactDebris
+                            && orbit_info(&b, i, e).bound
+                    })
+                    .map(|i| b.m[i])
+                    .sum()
+            })
+            .unwrap_or(0.0);
         println!(
-            "+{:>7} steps: t {:>7.1} yr, Moon {:.3} lunar, parent {:?}, tracers {}, n {}",
+            "+{:>7} steps: t {:>7.1} yr (gas {:.1}), Moon {:.3} lunar, parent {:?}, tracers {}, bound left {:.4} lunar, n {}",
             (k + 1) * 5_000,
             years(b.time),
+            years(b.disk_gas_until),
             m / 0.0123,
             parent,
             tracers,
+            bound_left / 0.0123,
             b.len()
         );
-        if b.time >= b.disk_gas_until {
+        if b.disk_gas_until == 0.0 {
             break;
         }
     }
