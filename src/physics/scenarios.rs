@@ -612,7 +612,7 @@ impl Scenario {
         // the sequence the pre-staging seeder used, so the disk layout is
         // unchanged for a given seed.
         let draw = |rng: &mut XorShift, m: f64, r_min: f64, r_span: f64| DiskSpec {
-            a: R_EARTH_GM * (r_min + r_span * rng.next_f64()),
+            a: R_EARTH_GM * super::sample_disk_radius(rng, r_min, r_min + r_span, DISK_SIGMA_SLOPE),
             phi: rng.next_f64() * tau,
             tilt: (0.015 * rng.next_f64(), rng.next_f64() * tau),
             m,

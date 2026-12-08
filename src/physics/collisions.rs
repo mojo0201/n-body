@@ -2586,7 +2586,8 @@ fn eject_debris(
         };
         let (dist, px, py, pz, wx, wy, wz);
         if is_disk {
-            dist = r_rem * (DISK_R_MIN + DISK_R_SPAN * rng.next_f64()) + planet_true_r(mk);
+            dist = r_rem * sample_disk_radius(&mut rng, DISK_R_MIN, DISK_R_MAX, DISK_SIGMA_SLOPE)
+                + planet_true_r(mk);
             let vc = (G * m_rem / dist).sqrt() * (0.97 + 0.06 * rng.next_f64());
             let dz = (rng.next_f64() - 0.5) * 0.035 * dist;
             let (ux, uy, uz) = (

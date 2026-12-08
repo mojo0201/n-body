@@ -1269,6 +1269,35 @@ fn c_giant_impact_disk_mass_matches_the_published_range() {
     );
 }
 
+/// The disk radius sampler must follow the mass-weighted inverse CDF of
+/// Σ ∝ r^-n: the median sits at the mass-median radius and the sampled mean is
+/// the analytic inner-concentrated mean, not the flat mid-span.
+#[test]
+fn disk_profile_inverse_cdf_is_mass_weighted() {
+    let (ri, ro, n) = (DISK_R_MIN, DISK_R_MAX, DISK_SIGMA_SLOPE);
+    let mut rng = XorShift::new(0x5eed_5eed);
+    let mut xs: Vec<f64> = (0..20_000)
+        .map(|_| sample_disk_radius(&mut rng, ri, ro, n))
+        .collect();
+    assert!(xs.iter().all(|&x| x >= ri && x <= ro));
+    xs.sort_by(f64::total_cmp);
+    let median = xs[xs.len() / 2];
+    let a = 2.0 - n;
+    let expected = ((ri.powf(a) + ro.powf(a)) / 2.0).powf(1.0 / a);
+    assert!(
+        (median - expected).abs() < 0.05,
+        "mass median {median} vs {expected}"
+    );
+    // Mass-weighted mean: ∫r^-0.5 dr / ∫r^-1.5 dr = 5.06 for n = 2.5,
+    // below the flat 5.6 but only mildly (the median is the sharper test).
+    let mean = xs.iter().sum::<f64>() / xs.len() as f64;
+    assert!(
+        (mean - 5.06).abs() < 0.1,
+        "sampled mean {mean} should be the mass-weighted 5.06"
+    );
+    assert!(mean < 0.95 * 0.5 * (ri + ro));
+}
+
 /// The Hermite contact reconstruction must hit both endpoints exactly: at
 /// `t = 0` it returns the `_p` state and its stored velocity, at `t = 1` the
 /// sample state and the current velocity.
@@ -1701,7 +1730,7 @@ fn z_collision_matrix_fingerprint() {
     }
     println!("collision matrix hash = {h:016x}");
     assert_eq!(
-        h, 0x1832_57f6_5ea8_211d,
+        h, 0xca99_2817_825e_8437,
         "the impact-outcome matrix changed; re-run examples/collision_matrix, \
          review the diff, and update this pin with the new model"
     );

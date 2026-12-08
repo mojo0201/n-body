@@ -890,10 +890,27 @@ pub const RUBBLE_GRAV_FRAC: f64 = 1e-3;
 /// Cap on the number of disk bodies per host.
 pub const DISK_MAX_N: usize = 1500;
 
-/// Innermost disk orbital radius and radial span, in simulation units.
-pub const DISK_R_MIN: f64 = 3.5;
+/// Innermost and outermost disk orbital radii, in host radii, and the surface
+/// density slope Σ ∝ r^-n. The canonical protolunar disk is strongly
+/// inner-concentrated (n ~ 2-3); the live and staged disks draw mass-weighted
+/// radii from this profile by inverse CDF.
+pub const DISK_R_MIN: f64 = 3.2;
+pub const DISK_R_MAX: f64 = 8.0;
+pub const DISK_SIGMA_SLOPE: f64 = 2.5;
 
-pub const DISK_R_SPAN: f64 = 2.0;
+/// Draw a disk radius from Σ(r) ∝ r^-n between `r_in` and `r_out`, by inverse
+/// CDF of the enclosed mass `M(<r) ∝ r^(2-n)`. Exactly one random draw, so
+/// existing call sites keep their draw ordering.
+pub(super) fn sample_disk_radius(rng: &mut rng::XorShift, r_in: f64, r_out: f64, n: f64) -> f64 {
+    let u = rng.next_f64();
+    let a = 2.0 - n;
+    if a.abs() < 1e-9 {
+        // Σ ∝ r^-2: the enclosed mass is logarithmic.
+        r_in * (r_out / r_in).powf(u)
+    } else {
+        ((1.0 - u) * r_in.powf(a) + u * r_out.powf(a)).powf(1.0 / a)
+    }
+}
 
 /// Threshold below which a body counts as "small" for the mass-radius law.
 pub const SMALL_BODY_M: f64 = 0.1;
