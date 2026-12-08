@@ -1970,6 +1970,66 @@ fn m_collision_scratch_reuse_is_bit_identical() {
     assert_eq!(reused.stats.impacts, fresh.stats.impacts);
 }
 
+/// The block stepper hoists the cold spatial index out of its sub-tick loop:
+/// it is built once and then queried with a drift margin. The cached sweep
+/// must return exactly the pair set a freshly built index returns — a missing
+/// pair is a tunnelling collision that the exact test never gets to veto.
+///
+/// Cold bodies are drifted through a row of hot ones, so the hits only appear
+/// after the cold index's cells have gone stale; the test covers both the
+/// sorted-x scan and the hash grid, and straddles the margin-triggered
+/// rebuild.
+#[test]
+fn m_cached_cold_index_matches_a_fresh_build() {
+    for &(n_hot, n_cold) in &[(3usize, 30usize), (60usize, 900usize)] {
+        let mut b = Bodies::with_capacity(n_hot + n_cold);
+        for k in 0..n_hot + n_cold {
+            b.push(0.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+            b.r[k] = 0.5;
+        }
+        let hot: Vec<usize> = (0..n_hot).collect();
+        for (k, &i) in hot.iter().enumerate() {
+            b.x[i] = 4.0 * k as f64;
+        }
+        for k in 0..n_cold {
+            let i = n_hot + k;
+            b.x[i] = 10.0 + 0.37 * k as f64;
+            b.y[i] = 0.25 * (k as f64 * 0.7).sin();
+            b.vx[i] = -0.25;
+        }
+
+        let mut cached = ColdScan::default();
+        let mut fresh = ColdScan::default();
+        let mut got = Vec::new();
+        let mut want = Vec::new();
+        for tick in 0..40 {
+            for i in 0..b.len() {
+                b._px[i] = b.x[i];
+                b._py[i] = b.y[i];
+                b._pz[i] = b.z[i];
+                b._pvx[i] = b.vx[i];
+                b._pvy[i] = b.vy[i];
+                b._pvz[i] = b.vz[i];
+                b.x[i] += b.vx[i];
+                b.y[i] += b.vy[i];
+                b.z[i] += b.vz[i];
+            }
+            b.time += 1.0;
+
+            got.clear();
+            hot_vs_cold_into(&b, &hot, &mut cached, &mut got);
+            // The reference is a rebuild every sub-tick, i.e. the old path.
+            invalidate_cold_index(&mut fresh);
+            want.clear();
+            hot_vs_cold_into(&b, &hot, &mut fresh, &mut want);
+
+            got.sort_unstable();
+            want.sort_unstable();
+            assert_eq!(got, want, "tick {tick}, {n_hot} hot x {n_cold} cold");
+        }
+    }
+}
+
 // ===========================================================================
 // slot accounting and material bookkeeping
 // ===========================================================================

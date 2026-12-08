@@ -713,7 +713,6 @@ pub(super) struct ColdScan {
     in_hot: Vec<bool>,
     live_hot: Vec<usize>,
     cold: Vec<usize>,
-    sorted: Vec<(f64, usize)>,
     cells: Vec<(i64, i64)>,
     radii: Vec<f64>,
     start: Vec<u32>,
@@ -723,6 +722,31 @@ pub(super) struct ColdScan {
     keys: Vec<(u64, u32)>,
     /// Candidate pair list, reused across sub-ticks.
     pairs: Vec<(usize, usize)>,
+    // ---- hoisted cold index (built once per block) ----
+    //
+    // The cold set is fixed for a block (`hot` changes only when the rung
+    // lists are rebuilt) and a rung-0 body's velocity is constant until the
+    // all-active tick, so the grid is built on the block's first collision
+    // pass and reused. `idx_margin` bounds how far a cold body has drifted
+    // since the build (summed per-tick maxima), and the query widens by that
+    // many cells. Invalidated whenever the block rebuilds its rung lists or
+    // the body set changes. These fields are deliberately separate from the
+    // per-tick `cells`/`start`/`fill`/`items`/`radii` that the hot-vs-hot
+    // pass also uses.
+    idx_valid: bool,
+    idx_small: bool,
+    idx_cells: Vec<(i64, i64)>,
+    idx_radii: Vec<f64>,
+    idx_start: Vec<u32>,
+    idx_fill: Vec<u32>,
+    idx_items: Vec<u32>,
+    idx_sorted: Vec<(f64, usize)>,
+    idx_cell: f64,
+    idx_inv: f64,
+    idx_shift: u32,
+    /// Largest cold contact radius and the accumulated drift bound.
+    idx_max_r: f64,
+    idx_margin: f64,
     /// Pass-level scratch: queued fragments, the `(contact time, i, j)` hit
     /// list and the touched-body bitmap. Reused across sub-ticks so a dense
     /// disk does not allocate a population-sized bitmap on every tick.
@@ -738,6 +762,103 @@ pub(super) fn hot_vs_cold(b: &Bodies, hot: &[usize], s: &mut ColdScan) -> Vec<(u
     out
 }
 
+/// Drop the hoisted cold index. Called when the block's body set or rung
+/// lists change (a new block starts with a fresh scratch anyway).
+pub(super) fn invalidate_cold_index(s: &mut ColdScan) {
+    s.idx_valid = false;
+    s.idx_margin = 0.0;
+}
+
+/// Build the cold index at the current positions.
+///
+/// `s.live_hot` must already be filled. The cell is sized from the largest
+/// contact radius over **all** live bodies: a hot body's radius sets the reach
+/// of every query against its cold neighbours, so a cold-only maximum would
+/// under-size the cells around a star.
+fn build_cold_index(b: &Bodies, s: &mut ColdScan, n: usize) {
+    s.in_hot.clear();
+    s.in_hot.resize(n, false);
+    for &i in &s.live_hot {
+        s.in_hot[i] = true;
+    }
+    s.cold.clear();
+    for j in 0..n {
+        if !s.in_hot[j] && !b.dead[j] {
+            s.cold.push(j);
+        }
+    }
+
+    let mut max_cr = 0.0f64;
+    for i in 0..n {
+        if !b.dead[i] {
+            max_cr = max_cr.max(b.contact_r(i));
+        }
+    }
+    s.idx_cell = (2.0 * max_cr).max(1e-4);
+    s.idx_inv = 1.0 / s.idx_cell;
+    s.idx_margin = 0.0;
+    s.idx_max_r = s
+        .cold
+        .iter()
+        .map(|&j| b.contact_r(j))
+        .fold(0.0f64, f64::max);
+    s.idx_small = s.live_hot.len().saturating_mul(s.cold.len()) <= HOT_SCAN_MAX;
+    s.idx_valid = true;
+    if s.cold.is_empty() {
+        return;
+    }
+
+    if s.idx_small {
+        s.idx_sorted.clear();
+        s.idx_sorted.extend(
+            s.cold
+                .iter()
+                .map(|&j| (b.x[j], j))
+                .filter(|&(x, _)| x.is_finite()),
+        );
+        s.idx_sorted.sort_unstable_by(|a, c| a.0.total_cmp(&c.0));
+        return;
+    }
+
+    let nc = s.cold.len();
+    let table = (2 * nc).next_power_of_two().max(16);
+    s.idx_shift = 64 - table.trailing_zeros();
+    let shift = s.idx_shift;
+    let inv = s.idx_inv;
+    let bucket = |cx: i64, cy: i64| (cell_key(cx, cy) >> shift) as usize;
+
+    let cells = &mut s.idx_cells;
+    cells.clear();
+    cells.extend(
+        s.cold
+            .iter()
+            .map(|&j| ((b.x[j] * inv).floor() as i64, (b.y[j] * inv).floor() as i64)),
+    );
+    let radii = &mut s.idx_radii;
+    radii.clear();
+    radii.extend(s.cold.iter().map(|&j| b.contact_r(j)));
+    let start = &mut s.idx_start;
+    start.clear();
+    start.resize(table + 1, 0);
+    for &(cx, cy) in cells.iter() {
+        start[bucket(cx, cy) + 1] += 1;
+    }
+    for k in 0..table {
+        start[k + 1] += start[k];
+    }
+    let fill = &mut s.idx_fill;
+    fill.clear();
+    fill.extend_from_slice(&start[..table]);
+    let items = &mut s.idx_items;
+    items.clear();
+    items.resize(nc, 0);
+    for (p, &(cx, cy)) in cells.iter().enumerate() {
+        let k = bucket(cx, cy);
+        items[fill[k] as usize] = p as u32;
+        fill[k] += 1;
+    }
+}
+
 /// `hot_vs_cold` filling a caller-owned buffer from `s`'s scratch.
 ///
 /// Appends to `out` (it is the second half of the hot sweep, after
@@ -750,69 +871,62 @@ pub(super) fn hot_vs_cold_into(
 ) {
     let t_now = b.time;
     let n = b.len();
-    s.in_hot.clear();
-    s.in_hot.resize(n, false);
-    for &i in hot {
-        if i < n {
-            s.in_hot[i] = true;
-        }
-    }
-    // Immune newborn bodies stay in both candidate sets; `pair_hittable`
-    // restricts them to current overlaps.
     s.live_hot.clear();
     s.live_hot
         .extend(hot.iter().copied().filter(|&i| i < n && !b.dead[i]));
-    s.cold.clear();
-    for j in 0..n {
-        if !s.in_hot[j] && !b.dead[j] {
-            s.cold.push(j);
-        }
-    }
-    let (live_hot, cold) = (&s.live_hot, &s.cold);
-    if live_hot.is_empty() || cold.is_empty() {
+    if s.live_hot.is_empty() {
         return;
     }
 
-    // Grid cell edge: static overlap (2 x largest contact radius) plus one
-    // sub-step of motion for both bodies, the same sizing rule as
-    // `find_collisions_hot`. Any pair that `pair_hit_rr` can accept lies
-    // within one cell of each other, so a 3x3 probe never misses a hit.
-    let mut max_cr = 0.0f64;
-    let mut max_disp_sq = 0.0f64;
-    for &i in live_hot.iter().chain(cold.iter()) {
-        max_cr = max_cr.max(b.contact_r(i));
-        let ddx = b.x[i] - b._px[i];
-        let ddy = b.y[i] - b._py[i];
-        let ddz = b.z[i] - b._pz[i];
-        max_disp_sq = max_disp_sq.max(ddx * ddx + ddy * ddy + ddz * ddz);
+    if !s.idx_valid {
+        // First collision pass of the block (or the body set changed): the
+        // index is exact at the current positions and the margin starts at 0.
+        build_cold_index(b, s, n);
+    } else if !s.cold.is_empty() {
+        // The index stores build-time positions. Sum this sub-tick's largest
+        // cold drift into the margin: the query must widen by the total
+        // displacement since the build. A rung-0 body's velocity is constant
+        // through the block, so this is exact up to fp.
+        let mut d2 = 0.0f64;
+        for &j in &s.cold {
+            let dx = b.x[j] - b._px[j];
+            let dy = b.y[j] - b._py[j];
+            let dz = b.z[j] - b._pz[j];
+            d2 = d2.max(dx * dx + dy * dy + dz * dz);
+        }
+        s.idx_margin += d2.sqrt();
+        // Past two cells a rebuild is cheaper than probing a wider ring for
+        // every hot body, and it resets the margin to zero.
+        if s.idx_margin > 2.0 * s.idx_cell {
+            build_cold_index(b, s, n);
+        }
     }
-    let cell = ((2.0 * max_cr + 2.0 * max_disp_sq.sqrt()) * 1.0001).max(1e-4);
-    let inv = 1.0 / cell;
+    if s.cold.is_empty() {
+        return;
+    }
 
-    // Few hot bodies: a plain scan with the same reach test as the grid (a pair
-    // farther apart than `cell` in x or y cannot hit) is cheaper than building a
-    // hash table over every cold body each sub-tick. `pair_hit_rr` decides, so
-    // the pairs found are the same.
-    if live_hot.len() * cold.len() <= HOT_SCAN_MAX {
-        // Cold bodies sorted by x: each hot body probes only the x-window
-        // `[xi - cell, xi + cell]`. Output order differs from a plain scan, but
-        // the caller sorts and dedups the pairs. Non-finite x can never hit.
-        let sorted = &mut s.sorted;
-        sorted.clear();
-        sorted.extend(
-            cold.iter()
-                .map(|&j| (b.x[j], j))
-                .filter(|&(x, _)| x.is_finite()),
-        );
-        sorted.sort_unstable_by(|a, c| a.0.total_cmp(&c.0));
-        for &i in live_hot {
-            let (xi, yi, ri) = (b.x[i], b.y[i], b.contact_r(i));
-            let lo = sorted.partition_point(|&(x, _)| x < xi - cell);
+    let cell = s.idx_cell;
+    let margin = s.idx_margin;
+    let inv = s.idx_inv;
+
+    // Few hot × cold: a sorted-by-x scan. The x/y window is the cell (the
+    // largest possible contact sum) plus the cold drift and this body's own
+    // drift; `pair_hit_rr` still decides exactly.
+    if s.idx_small {
+        let sorted = &s.idx_sorted;
+        for &i in &s.live_hot {
+            let (xi, yi) = (b.x[i], b.y[i]);
+            let ri = b.contact_r(i);
+            let dx = xi - b._px[i];
+            let dy = yi - b._py[i];
+            let dz = b.z[i] - b._pz[i];
+            let reach = cell + margin + (dx * dx + dy * dy + dz * dz).sqrt();
+            let lo = sorted.partition_point(|&(x, _)| x < xi - reach);
             for &(x, j) in &sorted[lo..] {
-                if x - xi > cell {
+                if x - xi > reach {
                     break;
                 }
-                if (b.y[j] - yi).abs() > cell {
+                if (b.y[j] - yi).abs() > reach {
                     continue;
                 }
                 if pair_hittable(b, i, j, ri + b.contact_r(j), true, t_now) {
@@ -823,64 +937,48 @@ pub(super) fn hot_vs_cold_into(
         return;
     }
 
-    let nc = cold.len();
-    let table = (2 * nc).next_power_of_two().max(16);
-    let shift = 64 - table.trailing_zeros();
+    let shift = s.idx_shift;
     let bucket = |cx: i64, cy: i64| (cell_key(cx, cy) >> shift) as usize;
-
-    // Counting-sort bucket table over the cold bodies (same scheme as
-    // `find_collisions_hot`): hash collisions only add a few extra distance
-    // checks, they never lose a pair.
-    let cells = &mut s.cells;
-    cells.clear();
-    cells.extend(
-        cold.iter()
-            .map(|&j| ((b.x[j] * inv).floor() as i64, (b.y[j] * inv).floor() as i64)),
-    );
-    let radii = &mut s.radii;
-    radii.clear();
-    radii.extend(cold.iter().map(|&j| b.contact_r(j)));
-    let start = &mut s.start;
-    start.clear();
-    start.resize(table + 1, 0);
-    for &(cx, cy) in cells.iter() {
-        start[bucket(cx, cy) + 1] += 1;
-    }
-    for k in 0..table {
-        start[k + 1] += start[k];
-    }
-    let fill = &mut s.fill;
-    fill.clear();
-    fill.extend_from_slice(&start[..table]);
-    let items = &mut s.items;
-    items.clear();
-    items.resize(nc, 0);
-    for (p, &(cx, cy)) in cells.iter().enumerate() {
-        let k = bucket(cx, cy);
-        items[fill[k] as usize] = p as u32;
-        fill[k] += 1;
-    }
-
-    for &i in live_hot {
+    let start = &s.idx_start;
+    let items = &s.idx_items;
+    let idx_radii = &s.idx_radii;
+    for &i in &s.live_hot {
         let ri = b.contact_r(i);
+        let dx = b.x[i] - b._px[i];
+        let dy = b.y[i] - b._py[i];
+        let dz = b.z[i] - b._pz[i];
+        let reach = ri + s.idx_max_r + margin + (dx * dx + dy * dy + dz * dz).sqrt();
+        // A fresh fragment can cross several cells in one sub-tick; probing
+        // that many rings costs more than the (few thousand) cold linear scan.
+        if reach > 3.5 * cell {
+            for &j in &s.cold {
+                if pair_hittable(b, i, j, ri + b.contact_r(j), true, t_now) {
+                    out.push((i.min(j), i.max(j)));
+                }
+            }
+            continue;
+        }
+        let rings = (reach * inv).ceil() as i64;
         let cx = (b.x[i] * inv).floor() as i64;
         let cy = (b.y[i] * inv).floor() as i64;
-        // Several of the 9 neighbour cells can hash to one bucket: scan
-        // each bucket once per body.
-        let mut seen = [usize::MAX; 9];
-        let mut ns = 0;
-        for ddx in -1..=1i64 {
-            for ddy in -1..=1i64 {
-                let k = bucket(cx + ddx, cy + ddy);
+        // Several of the probed cells can hash to one bucket: scan each bucket
+        // once per body. rings <= 4 here, so at most 9x9 buckets.
+        let mut seen = [usize::MAX; 81];
+        let mut ns = 0usize;
+        for ox in -rings..=rings {
+            for oy in -rings..=rings {
+                let k = bucket(cx + ox, cy + oy);
                 if seen[..ns].contains(&k) {
                     continue;
                 }
-                seen[ns] = k;
-                ns += 1;
+                if ns < seen.len() {
+                    seen[ns] = k;
+                    ns += 1;
+                }
                 for &q in &items[start[k] as usize..start[k + 1] as usize] {
                     let q = q as usize;
-                    let j = cold[q];
-                    if pair_hittable(b, i, j, ri + radii[q], true, t_now) {
+                    let j = s.cold[q];
+                    if pair_hittable(b, i, j, ri + idx_radii[q], true, t_now) {
                         out.push((i.min(j), i.max(j)));
                     }
                 }

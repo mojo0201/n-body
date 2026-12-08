@@ -8,7 +8,7 @@ cases, see `AGENTS.test-authoring.md`.
 
 ## Commands
 
-- `cargo test --lib` — 970 tests; 17 are `#[ignore]`d. Three binary-level regressions (`world_replaced` drops the job in flight; a playing replay keeps the frame loop awake; `pick` resolves the body under the cursor) run under `cargo test --bins`.
+- `cargo test --lib` — 971 tests; 17 are `#[ignore]`d. Three binary-level regressions (`world_replaced` drops the job in flight; a playing replay keeps the frame loop awake; `pick` resolves the body under the cursor) run under `cargo test --bins`.
 - `cargo test --lib physics::tests::<module>::<name>` — one test.
 - `scripts/ci-slow.sh` — the 17 slow tests, each in its own process, timed
   against a recorded table (~30 min). Each saturates the rayon pool, so never

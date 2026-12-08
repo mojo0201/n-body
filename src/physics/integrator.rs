@@ -410,6 +410,10 @@ impl BlockJob {
         let mut active = std::mem::take(&mut scratch.active);
         active.clear();
         active.reserve((b.len() + FRAG_COUNT_MAX).saturating_sub(active.capacity()));
+        // A block rebuilds its rung lists (and so its hot/cold split) here, so
+        // the cold spatial index carried over from the previous block is stale.
+        let mut cold_scan = std::mem::take(&mut scratch.cold);
+        invalidate_cold_index(&mut cold_scan);
         // Set when the final sub-tick's collision pass changed the body set: the
         // accelerations from that tick's force evaluation are then stale.
 
@@ -427,7 +431,7 @@ impl BlockJob {
             bucket_pos,
             hot,
             active,
-            cold_scan: std::mem::take(&mut scratch.cold),
+            cold_scan,
             stale_accel: false,
         }
     }
@@ -472,6 +476,7 @@ impl BlockJob {
                 build_tree(&mut tree, &*b);
                 tree_len = b.len();
                 rebuild_rung_lists(&*b, kmax, &mut by_rung, &mut bucket_pos, &mut hot);
+                super::collisions::invalidate_cold_index(&mut cold_scan);
             }
 
             // Active set for this sub-tick: bodies whose rung r has
@@ -549,6 +554,7 @@ impl BlockJob {
                 build_tree(&mut tree, &*b);
                 tree_len = b.len();
                 rebuild_rung_lists(&*b, kmax, &mut by_rung, &mut bucket_pos, &mut hot);
+                super::collisions::invalidate_cold_index(&mut cold_scan);
             }
 
             b.time += dtf;
