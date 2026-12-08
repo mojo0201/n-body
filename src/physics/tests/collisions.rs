@@ -1857,3 +1857,76 @@ fn z_collision_ejecta_is_monotone_in_impact_energy() {
         prev = ej;
     }
 }
+
+/// At the `MAX_BODIES` cap the survivor must still be clamped to breakup, but
+/// no pair may be appended: the hard body cap wins over shedding. The budget
+/// is exercised directly so the test does not materialise 256 000 bodies.
+#[test]
+fn i_spin_cap_respects_the_body_budget() {
+    let mut b = Bodies::with_capacity(2);
+    let i = b.push(0.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+    b.bulk_density[i] = 5.5;
+    b.r[i] = b.radius_now(i);
+    let cap = breakup_spin(b.m[i], b.r[i], 5.5);
+    let m0 = b.m[i];
+    let mut spawns = Vec::new();
+    b.set_spin_vec(i, [4.0 * cap, 0.0, 0.0]);
+    shed_excess_spin(&mut b, i, &mut spawns, 0);
+    assert!(spawns.is_empty(), "no free slots: the pair must not spawn");
+    assert!(
+        b.spin_mag(i) <= cap * (1.0 + 1e-12),
+        "the spin must still be clamped at the cap"
+    );
+    assert_eq!(b.m[i], m0, "no shedding means no mass change");
+    // The same state with two slots free sheds the pair.
+    b.set_spin_vec(i, [4.0 * cap, 0.0, 0.0]);
+    shed_excess_spin(&mut b, i, &mut spawns, 2);
+    assert_eq!(spawns.len(), 2);
+    assert!(
+        b.spin_mag(i) <= breakup_spin(b.m[i], b.r[i], 5.5) * (1.0 + 1e-12),
+        "the survivor must stay at or below breakup"
+    );
+}
+
+/// `interact_frac` normalises by the *smaller* sphere whatever the radius
+/// order: a head-on impact is a full overlap even when the impactor is larger
+/// than the target (an icy body can be bigger than a denser one).
+#[test]
+fn v_interact_frac_handles_a_larger_impactor() {
+    assert_eq!(interact_frac(1.0, 2.0, 0.0), 1.0);
+    assert_eq!(interact_frac(2.0, 1.0, 0.0), 1.0);
+    assert_eq!(interact_frac(1.0, 2.0, 1.0), 0.0);
+    let a = interact_frac(1.0, 2.0, 0.5);
+    let c = interact_frac(2.0, 1.0, 0.5);
+    assert!((a - c).abs() < 1e-15, "{a} vs {c}");
+}
+
+/// Reusing the collision pass's scratch buffers must not change a single bit
+/// of the outcome.
+#[test]
+fn m_collision_scratch_reuse_is_bit_identical() {
+    let mut reused = pair(1.0, 0.107, 1.5, 0.5);
+    let mut scratch = ColdScan::default();
+    collision_pass_scratch(&mut reused, DT, None, &mut scratch, false);
+    let mut fresh = pair(1.0, 0.107, 1.5, 0.5);
+    collision_pass_scratch(&mut fresh, DT, None, &mut ColdScan::default(), false);
+    assert_eq!(reused.len(), fresh.len());
+    for i in 0..reused.len() {
+        for (a, c, name) in [
+            (reused.x[i], fresh.x[i], "x"),
+            (reused.y[i], fresh.y[i], "y"),
+            (reused.z[i], fresh.z[i], "z"),
+            (reused.vx[i], fresh.vx[i], "vx"),
+            (reused.vy[i], fresh.vy[i], "vy"),
+            (reused.vz[i], fresh.vz[i], "vz"),
+            (reused.m[i], fresh.m[i], "m"),
+            (reused.spin[i], fresh.spin[i], "spin"),
+        ] {
+            assert_eq!(a.to_bits(), c.to_bits(), "body {i} {name}");
+        }
+        assert_eq!(reused.id[i], fresh.id[i], "body {i} id");
+        assert_eq!(reused.origin[i], fresh.origin[i], "body {i} origin");
+    }
+    assert_eq!(reused.stats.merges, fresh.stats.merges);
+    assert_eq!(reused.stats.impacts, fresh.stats.impacts);
+}

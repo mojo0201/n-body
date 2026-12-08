@@ -1164,7 +1164,23 @@ fn align_pole(b: &mut Bodies, i: usize) {
 /// tangential velocities: their relative orbital angular momentum is exactly the
 /// excess and their linear momenta cancel, so mass, momentum and `L` are all
 /// conserved.
+///
+/// The pair is only appended when two body slots are free. At the `MAX_BODIES`
+/// cap the survivor is still clamped to the breakup limit, but the excess is
+/// dropped rather than growing the storage past the documented hard cap.
 pub(super) fn cap_spin(b: &mut Bodies, i: usize, spawns: &mut Vec<Spawn>) {
+    let free = room(b, spawns.len());
+    shed_excess_spin(b, i, spawns, free);
+}
+
+/// Body of `cap_spin` with the slot budget explicit, so the cap behaviour can
+/// be tested without materialising `MAX_BODIES` bodies.
+pub(super) fn shed_excess_spin(
+    b: &mut Bodies,
+    i: usize,
+    spawns: &mut Vec<Spawn>,
+    free_slots: usize,
+) {
     if !is_impact_body(b.kind[i]) || !(b.m[i] > 0.0) || !(b.r[i] > 0.0) {
         return;
     }
@@ -1186,6 +1202,11 @@ pub(super) fn cap_spin(b: &mut Bodies, i: usize, spawns: &mut Vec<Spawn>) {
     }
     let keep = cap / mag;
     b.set_spin_vec(i, [s[0] * keep, s[1] * keep, s[2] * keep]);
+    // The hard body cap wins over shedding: the spin is clamped above, and the
+    // excess is dropped rather than growing the storage past MAX_BODIES.
+    if free_slots < 2 {
+        return;
+    }
     let excess = [
         s[0] * (1.0 - keep),
         s[1] * (1.0 - keep),
@@ -1259,6 +1280,11 @@ pub(super) fn rho1_sim() -> f64 {
 /// overlap; using it (rather than a step) is what makes oblique impacts
 /// erode less than head-on ones.
 pub(super) fn interact_frac(rt: f64, rp: f64, bb: f64) -> f64 {
+    // `rp` must be the *smaller* sphere: the cap formula normalises by its
+    // volume. A more massive body is not always the larger one (an icy
+    // impactor can be bigger than a denser target), so sort by radius instead
+    // of assuming the mass order implies it.
+    let (rt, rp) = if rt >= rp { (rt, rp) } else { (rp, rt) };
     let l = (rt + rp) * (1.0 - bb);
     if l <= 0.0 {
         return 0.0;
@@ -2196,10 +2222,15 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
     let big_class = b.class[big];
     // Perform the merge to get a single survivor, then immediately strip
     // it back to the residual mass. The spurious merge event and its
-    // statistic are popped; this impact will log its own line.
+    // statistic are removed; this impact will log its own line. Truncating to
+    // the pre-merge lengths (rather than popping one event and decrementing by
+    // one) is robust to any promotion or stellar-ladder line `merge_impl` may
+    // add now or later.
+    let events_before = b.events.len();
+    let merges_before = b.stats.merges;
     let rem = merge(b, i, j);
-    b.events.pop_back();
-    b.stats.merges -= 1;
+    b.events.truncate(events_before);
+    b.stats.merges = merges_before;
     let m_rem = mtot - d.m_ejected;
     b.set_mass(rem, m_rem);
     b.origin[rem] = BodyOrigin::Spawned;
@@ -2570,16 +2601,16 @@ fn impact_outcome(
     }
 }
 
-/// Orthonormal frame of the impact plane plus the sense of rotation.
+/// Orthonormal frame of the impact plane.
 struct ImpactPlane {
     e1: (f64, f64, f64),
     e2: (f64, f64, f64),
-    sense: f64,
 }
 
 /// The impact plane is spanned by the relative position and velocity. Planar
-/// pairs use the xy axes and a ±1 sense (as before); otherwise the frame is
-/// right-handed about the orbit normal, so the sense is always +1.
+/// pairs use the xy axes; otherwise the frame is right-handed about the orbit
+/// normal. The ejecta curtain is spread over a full circle, so the sense of
+/// rotation carries no information and is not stored.
 fn impact_plane(rel_pos: (f64, f64, f64), rel_vel: (f64, f64, f64)) -> ImpactPlane {
     let (px0, py0, pz0) = rel_pos;
     let (rvx, rvy, rvz) = rel_vel;
@@ -2592,7 +2623,6 @@ fn impact_plane(rel_pos: (f64, f64, f64), rel_vel: (f64, f64, f64)) -> ImpactPla
         return ImpactPlane {
             e1: (1.0, 0.0, 0.0),
             e2: (0.0, 1.0, 0.0),
-            sense: if hzv >= 0.0 { 1.0 } else { -1.0 },
         };
     }
     let hn = (hxv * hxv + hyv * hyv + hzv * hzv).sqrt();
@@ -2604,7 +2634,7 @@ fn impact_plane(rel_pos: (f64, f64, f64), rel_vel: (f64, f64, f64)) -> ImpactPla
         nhz * e1.0 - nhx * e1.2,
         nhx * e1.1 - nhy * e1.0,
     );
-    ImpactPlane { e1, e2, sense: 1.0 }
+    ImpactPlane { e1, e2 }
 }
 
 /// Total fragment momentum and mass-weighted offset, so the survivor can be
@@ -2645,7 +2675,7 @@ fn eject_debris(
     frag_density: f64,
     frag_core: f64,
 ) -> Recoil {
-    let (e1, e2, _sense) = (plane.e1, plane.e2, plane.sense);
+    let (e1, e2) = (plane.e1, plane.e2);
     let (n, md, m_disk) = (d.n_fragments, d.m_ejected, d.m_disk);
     let mut rng = collision_rng(ids.0, ids.1, b.time);
     let ms = frag_masses(&mut rng, n, md);

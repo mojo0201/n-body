@@ -1041,6 +1041,12 @@ pub(super) fn cull_escaped(b: &mut Bodies) {
     // determines whether a body beyond CULL_DIST is unbound.
     let mut prim_m = 0.0;
     for i in 0..n {
+        // Dead bodies keep their last mass until `compact`; counting one here
+        // would double-book the mass a merge has already moved into the
+        // survivor (the same rule `total_momentum` follows).
+        if b.dead[i] {
+            continue;
+        }
         if !matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet) {
             prim_m += b.m[i];
         }
