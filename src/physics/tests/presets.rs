@@ -3591,6 +3591,18 @@ fn moon_impact_natural_pebble_path_smoke() {
         orbit_info(&b, moon, earth).bound,
         "the Moon is not bound after the completion"
     );
+    // The live disk is mantle material now: the assembled Moon must carry the
+    // Moon's real bulk density and radius, not Earth's.
+    assert!(
+        (b.bulk_density[moon] - MANTLE_DENSITY_GCC).abs() < 0.2,
+        "live Moon density {} g/cm³",
+        b.bulk_density[moon]
+    );
+    let live_moon_km = b.r[moon] * LEN_KM;
+    assert!(
+        (1_650.0..1_820.0).contains(&live_moon_km),
+        "live Moon radius {live_moon_km:.0} km"
+    );
     let lunar = b.m[moon] / LUNAR;
     assert!(
         (0.8..=1.3).contains(&lunar),
@@ -3655,6 +3667,18 @@ fn moon_finish_seed_collapses_the_stage() {
     );
     let moon = scenario_body(&b, "Moon");
     assert_eq!(b.origin[moon], BodyOrigin::MoonEmbryo);
+    // The disk is mantle material: the canonical Moon must come out at ~3.34
+    // g/cm³ and ~1,737 km radius, not at Earth's bulk density.
+    assert!(
+        (b.bulk_density[moon] - MANTLE_DENSITY_GCC).abs() < 0.2,
+        "Moon density {} g/cm³",
+        b.bulk_density[moon]
+    );
+    let moon_km = b.r[moon] * LEN_KM;
+    assert!(
+        (1_650.0..1_820.0).contains(&moon_km),
+        "Moon radius {moon_km:.0} km"
+    );
     let final_total = b.m.iter().sum::<f64>();
     assert!(
         (final_total - total).abs() < 1e-6,

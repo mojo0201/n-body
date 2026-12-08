@@ -1106,6 +1106,81 @@ fn i_q_star_rd_uses_the_earth_radius_reference() {
     );
 }
 
+/// The core-fraction default is a compositional reservoir anchored on the
+/// terrestrial planets; ice and gas have (almost) none.
+#[test]
+fn i_default_core_fraction_matches_the_terrestrial_anchors() {
+    let earth = default_core_frac(BodyKind::Planet, BodyClass::Rocky, 1.0, EARTH_RHO_GCC);
+    assert!((earth - 0.32).abs() < 0.01, "Earth core fraction {earth}");
+    let mars = default_core_frac(BodyKind::Planet, BodyClass::Rocky, 0.107, 3.79);
+    assert!((0.15..0.25).contains(&mars), "Mars core fraction {mars}");
+    assert_eq!(
+        default_core_frac(BodyKind::Planet, BodyClass::Icy, 0.05, 1.0),
+        0.05
+    );
+    assert_eq!(
+        default_core_frac(BodyKind::Planet, BodyClass::Rocky, 318.0, 1.33),
+        0.0
+    );
+}
+
+/// A merge must conserve the iron reservoir (mass-weighted core fraction).
+#[test]
+fn c_merge_conserves_the_iron_reservoir() {
+    let mut b = pair(1.0, 0.1, 0.2, 0.0);
+    let before = b.core_frac_of(0) * b.m[0] + b.core_frac_of(1) * b.m[1];
+    collision_pass(&mut b, DT, None);
+    assert_eq!(b.len(), 1);
+    let after = b.core_frac[0] * b.m[0];
+    assert!(
+        (after - before).abs() < 1e-12,
+        "iron changed across the merge: {before} -> {after}"
+    );
+}
+
+/// A planet-scale giant impact must put mantle material into the disk: the
+/// fragments carry the mantle density and almost no iron, while the cores stay
+/// in the survivor.
+#[test]
+fn c_giant_impact_disk_is_mantle_material() {
+    let mut b = pair(1.0, 0.107, 1.0, 0.6);
+    let pre_core = b.core_frac_of(0) * b.m[0] + b.core_frac_of(1) * b.m[1];
+    collision_pass(&mut b, DT, None);
+    let fragments: Vec<usize> = (0..b.len())
+        .filter(|&i| b.origin[i] == BodyOrigin::ImpactDebris)
+        .collect();
+    assert!(!fragments.is_empty(), "the giant impact made no ejecta");
+    for &i in &fragments {
+        assert!(
+            (b.bulk_density[i] - MANTLE_DENSITY_GCC).abs() < 1e-9,
+            "fragment density {} is not the mantle value",
+            b.bulk_density[i]
+        );
+        assert!(
+            (b.core_frac[i] - DISK_IRON_FRAC).abs() < 1e-12,
+            "fragment iron {} is not the disk value",
+            b.core_frac[i]
+        );
+    }
+    let rem = (0..b.len())
+        .find(|&i| b.origin[i] != BodyOrigin::ImpactDebris)
+        .expect("no survivor");
+    assert!(
+        b.core_frac[rem] > 0.25,
+        "the survivor lost its cores: {}",
+        b.core_frac[rem]
+    );
+    let post_core = b.core_frac[rem] * b.m[rem]
+        + fragments
+            .iter()
+            .map(|&i| b.core_frac[i] * b.m[i])
+            .sum::<f64>();
+    assert!(
+        (post_core / pre_core - 1.0).abs() < 1e-9,
+        "iron not conserved: {pre_core} -> {post_core}"
+    );
+}
+
 /// The impact record must expose the encounter geometry the published maps
 /// use: the contact impact parameter and the asymptotic one, with `None` for
 /// a bound (non-hyperbolic) encounter.
@@ -1327,8 +1402,8 @@ fn ad_fragment_density_inherits_the_parent() {
 }
 
 /// A comparable-mass impact's fragments carry both parents' material: a rocky
-/// target plus an icy impactor yields rocky and icy fragments, while every
-/// fragment keeps the mass-weighted blended density.
+/// target plus an icy impactor yields rocky and icy fragments, and each
+/// fragment keeps the surface density of the parent it came from.
 #[test]
 fn ad_fragments_carry_both_parent_classes() {
     let mut b = pair(1.0, 0.107, 1.5, 0.5);
@@ -1351,12 +1426,16 @@ fn ad_fragments_carry_both_parent_classes() {
         classes.contains(&BodyClass::Icy),
         "the impactor's material is missing: {classes:?}"
     );
-    let blend = (5.5 * 1.0 + 1.0 * 0.107) / 1.107;
     for k in 0..b.len() {
         if b.origin[k] == BodyOrigin::ImpactDebris {
+            let expected = if b.class[k] == BodyClass::Rocky {
+                MANTLE_DENSITY_GCC
+            } else {
+                1.0
+            };
             assert!(
-                (b.bulk_density[k] - blend).abs() < 1e-9,
-                "fragment {k} density {} != blended {blend}",
+                (b.bulk_density[k] - expected).abs() < 1e-9,
+                "fragment {k} density {} != material {expected}",
                 b.bulk_density[k]
             );
         }
@@ -1451,7 +1530,7 @@ fn z_collision_matrix_fingerprint() {
     }
     println!("collision matrix hash = {h:016x}");
     assert_eq!(
-        h, 0x579b_5090_4e91_787a,
+        h, 0xb360_2b8e_fe09_2ec6,
         "the impact-outcome matrix changed; re-run examples/collision_matrix, \
          review the diff, and update this pin with the new model"
     );

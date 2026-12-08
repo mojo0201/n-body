@@ -289,7 +289,7 @@ const MOON_DISK_R_MAX_RE: f64 = 8.0;
 /// 3.34. A *fixed* density is also what keeps the Roche limit small enough for
 /// the disk to coalesce: the planet mass–radius law inflates small bodies
 /// until `inside_common_roche` blocks every merge.
-const MOON_DISK_DENSITY: f64 = 3.34;
+const MOON_DISK_DENSITY: f64 = MANTLE_DENSITY_GCC;
 
 /// Earth's post-impact rotation period. The 5 h day is the canonical outcome
 /// of the Moon-forming impact (Stevenson 1987; Canup 2004).
@@ -1196,6 +1196,7 @@ fn push_disk_spec(
     b.origin[i] = BodyOrigin::ImpactDebris;
     b.class[i] = BodyClass::Rocky;
     b.bulk_density[i] = MOON_DISK_DENSITY;
+    b.core_frac[i] = DISK_IRON_FRAC;
     b.r[i] = radius_from_density(m, MOON_DISK_DENSITY);
     b.imm[i] = 0.0;
     b.coalesce_counter[i] = 0;

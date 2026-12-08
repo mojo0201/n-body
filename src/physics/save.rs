@@ -52,7 +52,11 @@ pub const SAVE_FORMAT: &str = "nbody-rust-save";
 /// exists so a *v3* build rejects a v4 file through the version check instead
 /// of failing on an unknown origin string. Version 3 added `centaur` and
 /// `near_earth`; version 2 files still load.
-pub const SAVE_VERSION: u32 = 10;
+///
+/// Version 11 added the per-body `core_frac` (iron mass fraction). Older files
+/// load with 0.0, which `Bodies::core_frac_of` reads as "derive from the class
+/// and bulk density".
+pub const SAVE_VERSION: u32 = 11;
 /// Folder for save files, relative to the working directory.
 pub const SAVE_DIR: &str = "saves";
 /// End of every save file name.
@@ -150,6 +154,10 @@ pub struct BodySave {
     pub imm: Option<f64>,
     pub dtl: Option<f64>,
     pub bulk_density: f64,
+    /// Iron mass fraction (version 11). Older saves load with 0.0, which the
+    /// collision model reads as "derive from the class and bulk density".
+    #[serde(default)]
+    pub core_frac: f64,
     /// z component of the spin angular momentum. Version 6 adds the x/y
     /// components below; older files load with both at zero.
     pub spin: f64,
@@ -444,6 +452,7 @@ fn capture_body(b: &Bodies, i: usize, pole: Option<[f64; 3]>) -> BodySave {
         imm: b.imm[i].is_finite().then_some(b.imm[i]),
         dtl: b.dtl[i].is_finite().then_some(b.dtl[i]),
         bulk_density: b.bulk_density[i],
+        core_frac: b.core_frac[i],
         spin: b.spin[i],
         spin_x: b.spin_x[i],
         spin_y: b.spin_y[i],
@@ -701,6 +710,7 @@ fn restore_body(nb: &mut Bodies, bs: &BodySave) -> Result<(), String> {
     nb.imm[i] = bs.imm.filter(|v| v.is_finite()).unwrap_or(0.0);
     nb.dtl[i] = bs.dtl.filter(|v| v.is_finite()).unwrap_or(f64::INFINITY);
     nb.bulk_density[i] = bs.bulk_density;
+    nb.core_frac[i] = bs.core_frac.clamp(0.0, 1.0);
     nb.spin[i] = bs.spin;
     nb.spin_x[i] = bs.spin_x;
     nb.spin_y[i] = bs.spin_y;
@@ -1284,6 +1294,31 @@ mod tests {
                 "{name} v4 fallback is {angle:.2}° from its orbit, expected [{lo}, {hi}]"
             );
         }
+    }
+
+    /// The iron reservoir is part of the exact-resume contract; a pre-v11 file
+    /// has no key and must load with 0.0 ("derive from class/density").
+    #[test]
+    fn core_fraction_round_trips_and_old_saves_default_to_zero() {
+        let mut a = Bodies::with_capacity(1);
+        let i = a.push(1.0, 2.0, 0.1, 0.2, 1.0, BodyKind::Planet);
+        a.core_frac[i] = 0.31;
+        let file = capture_save(&a, test_app()).unwrap();
+        assert_eq!(file.sim.bodies[0].core_frac.to_bits(), 0.31f64.to_bits());
+
+        let mut c = Bodies::with_capacity(0);
+        restore_save(&mut c, &file).unwrap();
+        assert_eq!(c.core_frac[0].to_bits(), 0.31f64.to_bits());
+
+        let mut v: serde_json::Value = serde_json::to_value(&file).unwrap();
+        v["sim"]["bodies"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("core_frac");
+        let old: SaveFile = serde_json::from_value(v).unwrap();
+        let mut d = Bodies::with_capacity(0);
+        restore_save(&mut d, &old).unwrap();
+        assert_eq!(d.core_frac[0], 0.0);
     }
 
     #[test]

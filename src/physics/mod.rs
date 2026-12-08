@@ -1039,8 +1039,21 @@ pub const ROCHE_RHO_FLUID: f64 = 1.5;
 
 pub const ROCHE_RHO_RIGID: f64 = 4.0;
 
-/// Earth's bulk density in g/cm³, used as the fallback for non-planets.
+/// Earth's bulk density in g/cm³, used as the fallback for non-planets and as
+/// the ratio reference for `q_star_rd`.
 pub const EARTH_RHO_GCC: f64 = 5.51;
+
+/// Bulk density of a differentiated planet's silicate mantle, in g/cm³.
+///
+/// Giant-impact ejecta is mantle material: the impactor's core merges with the
+/// target's while the disk and the Moon are iron-poor. The resolved disk and
+/// its fragments therefore carry this density instead of the survivor's
+/// mass-weighted bulk value (which includes both cores).
+pub const MANTLE_DENSITY_GCC: f64 = 3.34;
+
+/// Iron mass fraction of giant-impact ejecta. A Moon-like disk is ~2 % iron by
+/// mass; the rest of both cores stays in the survivor. See `MANTLE_DENSITY_GCC`.
+pub const DISK_IRON_FRAC: f64 = 0.02;
 
 /// Moon-forming impacts produce debris inside this fraction of the Hill radius.
 /// This is also the **classification** threshold: `find_parent` only calls a
@@ -1527,6 +1540,31 @@ pub fn default_bulk_density(kind: BodyKind, m: f64) -> f64 {
     }
 }
 
+/// Approximate iron mass fraction of a differentiated planet.
+///
+/// A compositional reservoir for collisions, not a thermodynamic interior
+/// model: it decides how much iron the ejecta may carry and is preserved (mass
+/// weighted) through merges. Anchored on the terrestrial planets: Earth at
+/// 5.51 g/cm³ is 0.32, Mars-like densities fall lower, ice and gas have almost
+/// none. The stored `Bodies::core_frac` column overrides this once a body has
+/// been through a merger.
+pub fn default_core_frac(kind: BodyKind, class: BodyClass, m: f64, rho_gcc: f64) -> f64 {
+    if !matches!(kind, BodyKind::Planet | BodyKind::DwarfPlanet) {
+        return 0.0;
+    }
+    if m >= 50.0 {
+        // Gas/ice giants: the envelope dominates, the core is a small fraction.
+        return 0.0;
+    }
+    if class == BodyClass::Icy {
+        return 0.05;
+    }
+    if !(rho_gcc > 0.0) || !rho_gcc.is_finite() {
+        return 0.0;
+    }
+    (0.09 * (rho_gcc - 1.9)).clamp(0.0, 0.35)
+}
+
 /// Radius in Gm of a body of mass `m` (Earth masses) with uniform bulk density
 /// `rho_gcc` (g/cm³).
 pub fn radius_from_density(m: f64, rho_gcc: f64) -> f64 {
@@ -1668,6 +1706,9 @@ struct Spawn {
     /// parent. `Bodies::push` seeds the generic mass–radius law, which is the
     /// wrong material for an icy or metallic fragment.
     bulk_density: f64,
+    /// Iron mass fraction of the fragment. Giant-impact ejecta is mantle
+    /// material and carries almost no iron (see `DISK_IRON_FRAC`).
+    core_frac: f64,
     name: Option<&'static str>,
 }
 
@@ -1730,6 +1771,10 @@ pub struct Bodies {
     pub origin: Vec<BodyOrigin>,
     /// Bulk density in g/cm³ (planets and dwarf planets only).
     pub bulk_density: Vec<f64>,
+    /// Iron mass fraction (0..1) of a differentiated planet. Zero means "not
+    /// set": `core_frac_of` then derives it from the class and bulk density.
+    /// Merges mass-weight it; giant-impact ejecta is mantle (near zero iron).
+    pub core_frac: Vec<f64>,
     /// Taxonomic class. Drives colour in `render.rs` and the bulk density at
     /// spawn time. Meaningless for stars and remnants.
     pub class: Vec<BodyClass>,
@@ -1854,6 +1899,7 @@ impl Bodies {
             imm: Vec::with_capacity(n),
             origin: Vec::with_capacity(n),
             bulk_density: Vec::with_capacity(n),
+            core_frac: Vec::with_capacity(n),
             class: Vec::with_capacity(n),
             rung: Vec::with_capacity(n),
             dtl: Vec::with_capacity(n),
@@ -1949,6 +1995,7 @@ impl Bodies {
         self.imm.clone_from(&src.imm);
         self.origin.clone_from(&src.origin);
         self.bulk_density.clone_from(&src.bulk_density);
+        self.core_frac.clone_from(&src.core_frac);
         self.class.clone_from(&src.class);
         self.rung.clone_from(&src.rung);
         self.dtl.clone_from(&src.dtl);
@@ -2029,7 +2076,7 @@ impl Bodies {
     /// are what `debug_assertions` gates.
     pub fn assert_columns_consistent(&self) {
         let n = self.x.len();
-        let columns: [(&str, usize); 34] = [
+        let columns: [(&str, usize); 35] = [
             ("y", self.y.len()),
             ("vx", self.vx.len()),
             ("vy", self.vy.len()),
@@ -2051,6 +2098,7 @@ impl Bodies {
             ("imm", self.imm.len()),
             ("origin", self.origin.len()),
             ("bulk_density", self.bulk_density.len()),
+            ("core_frac", self.core_frac.len()),
             ("class", self.class.len()),
             ("rung", self.rung.len()),
             ("dtl", self.dtl.len()),
@@ -2105,6 +2153,7 @@ impl Bodies {
         self.imm.push(0.0);
         self.origin.push(BodyOrigin::Spawned);
         self.bulk_density.push(rho_default);
+        self.core_frac.push(0.0);
         self.class.push(BodyClass::Rocky);
         self.rung.push(MAX_RUNG);
         self.dtl.push(f64::INFINITY);
@@ -2181,6 +2230,22 @@ impl Bodies {
         }
     }
 
+    /// Iron mass fraction of body `i`: the stored value when one has been set,
+    /// otherwise the class/density default. A body that never went through a
+    /// merger keeps the column at 0.0, so spawners do not have to initialise it.
+    pub fn core_frac_of(&self, i: usize) -> f64 {
+        let stored = self.core_frac[i];
+        if stored > 0.0 && stored.is_finite() {
+            return stored.clamp(0.0, 1.0);
+        }
+        let rho = if matches!(self.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet) {
+            self.bulk_density[i]
+        } else {
+            0.0
+        };
+        default_core_frac(self.kind[i], self.class[i], self.m[i], rho)
+    }
+
     /// Radius at which body `i` counts as colliding. Black holes are widened
     /// to `BH_CAPTURE_HORIZONS` Schwarzschild radii (with a `BH_MIN_CAPTURE` Gm
     /// floor) so a near-miss at the true horizon still triggers capture;
@@ -2251,6 +2316,7 @@ impl Bodies {
                 self.imm[write] = self.imm[read];
                 self.origin[write] = self.origin[read];
                 self.bulk_density[write] = self.bulk_density[read];
+                self.core_frac[write] = self.core_frac[read];
                 self.class[write] = self.class[read];
                 self.rung[write] = self.rung[read];
                 self.dtl[write] = self.dtl[read];
@@ -2291,6 +2357,7 @@ impl Bodies {
         self.imm.truncate(write);
         self.origin.truncate(write);
         self.bulk_density.truncate(write);
+        self.core_frac.truncate(write);
         self.class.truncate(write);
         self.rung.truncate(write);
         self.dtl.truncate(write);

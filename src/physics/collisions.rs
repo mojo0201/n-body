@@ -760,6 +760,7 @@ pub(super) fn collision_pass_scratch(
         b.origin[k] = s.origin;
         b.class[k] = s.class;
         b.bulk_density[k] = s.bulk_density.max(1e-6);
+        b.core_frac[k] = s.core_frac.clamp(0.0, 1.0);
         b.r[k] = b.radius_now(k);
         if let Some(name) = s.name
             && !b.name.iter().any(|n| n.as_deref() == Some(name))
@@ -951,6 +952,7 @@ pub(super) fn cap_spin(b: &mut Bodies, i: usize, spawns: &mut Vec<Spawn>) {
             origin: BodyOrigin::ImpactDebris,
             class: b.class[i],
             bulk_density: density,
+            core_frac: b.core_frac_of(i),
             name: None,
         });
     }
@@ -1178,6 +1180,7 @@ pub(super) fn hit_and_run(
         // shifting the pair's centre of mass so the surviving positions
         // stay consistent with the new mass ratio.
         let nb = mb + mt;
+        let (fc_b, fc_s) = (b.core_frac_of(big), b.core_frac_of(small));
         let cx0 = (mb * b.x[big] + ms * b.x[small]) / mtot;
         let cy0 = (mb * b.y[big] + ms * b.y[small]) / mtot;
         let cx1 = (nb * b.x[big] + (ms - mt) * b.x[small]) / mtot;
@@ -1197,6 +1200,20 @@ pub(super) fn hit_and_run(
         b.vz[big] = (mb * b.vz[big] + mt * b.vz[small]) / nb;
         b.set_mass(big, nb);
         b.set_mass(small, ms - mt);
+        // The stripped material is the impactor's mantle: the big body is
+        // diluted by it, the remnant is enriched in its remaining core.
+        if b.kind[big] == BodyKind::Planet {
+            b.core_frac[big] = (mb * fc_b / nb).clamp(0.0, 1.0);
+            let rho = (mb * b.bulk_density[big] + mt * MANTLE_DENSITY_GCC) / nb;
+            b.bulk_density[big] = rho.max(1e-6);
+            b.r[big] = b.radius_now(big);
+        }
+        if b.kind[small] == BodyKind::Planet && ms - mt > 0.0 {
+            b.core_frac[small] = (ms * fc_s / (ms - mt)).clamp(0.0, 1.0);
+            let rho = (ms * b.bulk_density[small] - mt * MANTLE_DENSITY_GCC) / (ms - mt);
+            b.bulk_density[small] = rho.max(1e-6);
+            b.r[small] = b.radius_now(small);
+        }
     }
     let l_after = pair_l_vec(b, big, small);
     b.add_spin_vec(
@@ -1502,8 +1519,14 @@ fn blend_age_and_density(b: &mut Bodies, keep: usize, kill: usize, total: f64) {
     b.m_init[keep] += b.m_init[kill];
     b.age_gyr[keep] = f * star_lifetime_gyr(BodyKind::Star, b.m_init[keep]);
     if matches!(b.kind[keep], BodyKind::Planet | BodyKind::DwarfPlanet) {
+        // Compute the iron reservoir *before* the density blend: an unset
+        // `core_frac` is derived from the body's current density, and blending
+        // the density first would re-derive the survivor's core from the mixed
+        // value (measured: a 4 % iron loss on the first merge).
+        let fc = (b.m[keep] * b.core_frac_of(keep) + b.m[kill] * b.core_frac_of(kill)) / total;
         let rho = (b.m[keep] * b.bulk_density[keep] + b.m[kill] * b.bulk_density[kill]) / total;
         b.bulk_density[keep] = rho;
+        b.core_frac[keep] = fc.clamp(0.0, 1.0);
     }
 }
 
@@ -1674,6 +1697,22 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
     // The rename checks the pre-collision impactor mass (the branch below may
     // strip it). This is the Moon-forming scenario's Proto-Earth → Earth rule.
     let m_impactor = b.m[small];
+    // Iron reservoirs: the survivor keeps both cores minus the small share the
+    // giant-impact ejecta carries. `merge` mass-weights them first.
+    let total_core = b.core_frac_of(big) * b.m[big] + b.core_frac_of(small) * b.m[small];
+    // The ejecta comes from the outer layers, so each parent contributes its
+    // surface material: silicate mantle for a rocky planet, its own bulk for an
+    // icy body.
+    let big_surface = if b.class[big] == BodyClass::Rocky {
+        MANTLE_DENSITY_GCC
+    } else {
+        b.bulk_density[big]
+    };
+    let small_surface = if b.class[small] == BodyClass::Rocky {
+        MANTLE_DENSITY_GCC
+    } else {
+        b.bulk_density[small]
+    };
 
     // A pair already in contact and moving apart was just resolved (a bounce
     // or a hit-and-run leaves it at the contact point). Re-resolving it would
@@ -1821,6 +1860,21 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
     b.set_mass(rem, m_rem);
     b.origin[rem] = BodyOrigin::Spawned;
     promote_founder_name(b, rem, m_impactor);
+    // The ejecta is iron-poor mantle; the cores stay in the survivor.
+    let ejected_iron = (DISK_IRON_FRAC * d.m_ejected).min(total_core);
+    b.core_frac[rem] = ((total_core - ejected_iron) / m_rem).clamp(0.0, 1.0);
+    let planet_ejecta = b.kind[rem] == BodyKind::Planet && b.m[rem] >= DISK_PLANET_HOST_MIN;
+    // Fallback for a non-planet impact: the fragments inherit the survivor's
+    // material. A planet-scale impact uses the per-parent surface densities in
+    // `eject_debris` instead.
+    let (frag_density, frag_core) = (density_gcc(b, rem), b.core_frac_of(rem));
+    if planet_ejecta {
+        // The survivor keeps both cores while the ejecta is mantle, so removing
+        // the ejecta raises its bulk density and shrinks its radius.
+        let rho = ((mtot * b.bulk_density[rem] - d.m_ejected * big_surface) / m_rem).max(1e-6);
+        b.bulk_density[rem] = rho;
+        b.r[rem] = b.radius_now(rem);
+    }
     b.stats.ejected_mass += d.m_ejected;
     b.stats.disk_mass += d.m_disk;
 
@@ -1837,6 +1891,11 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
         small_class,
         big_class,
         small_frac,
+        planet_ejecta,
+        big_surface,
+        small_surface,
+        frag_density,
+        frag_core,
     );
     record.branch = ImpactBranch::Disk;
     // Disk share of the pair-relative L, measured about the survivor before
@@ -2140,6 +2199,14 @@ fn eject_debris(
     small_class: BodyClass,
     big_class: BodyClass,
     small_frac: f64,
+    // A planet-scale impact's ejecta is surface material, not the bulk mixture:
+    // the fragments carry their parent's mantle/surface density.
+    planet_ejecta: bool,
+    big_surface: f64,
+    small_surface: f64,
+    // Fallback density/core fraction for a non-planet impact.
+    frag_density: f64,
+    frag_core: f64,
 ) -> Recoil {
     let (e1, e2, _sense) = (plane.e1, plane.e2, plane.sense);
     let (n, md, m_disk) = (d.n_fragments, d.m_ejected, d.m_disk);
@@ -2217,6 +2284,26 @@ fn eject_debris(
             + (k as f64) * std::f64::consts::TAU / n as f64
             + (rng.next_f64() - 0.5) * DEBRIS_ANGLE_JIT;
         let (cs, sn) = (ang.cos(), ang.sin());
+        let class = if small_frac >= 0.02 && (k as f64) + 0.5 < n as f64 * small_frac {
+            small_class
+        } else {
+            big_class
+        };
+        let (frag_rho, frag_fc) = if planet_ejecta {
+            let rho = if class == big_class {
+                big_surface
+            } else {
+                small_surface
+            };
+            let fc = if class == BodyClass::Rocky {
+                DISK_IRON_FRAC
+            } else {
+                0.0
+            };
+            (rho, fc)
+        } else {
+            (frag_density, frag_core)
+        };
         let (dist, px, py, pz, wx, wy, wz);
         if is_disk {
             dist = r_rem * (DISK_R_MIN + DISK_R_SPAN * rng.next_f64()) + planet_true_r(mk);
@@ -2277,15 +2364,12 @@ fn eject_debris(
             kind: BodyKind::Planet,
             origin: BodyOrigin::ImpactDebris,
             // A deterministic mass-fraction split of the two parents'
-            // materials; the density is the merged body's blend (one physical
-            // mixture either way). A trace impactor (under 2 %) leaves the
-            // fragments wholly of the target.
-            class: if small_frac >= 0.02 && (k as f64) + 0.5 < n as f64 * small_frac {
-                small_class
-            } else {
-                big_class
-            },
-            bulk_density: density_gcc(b, rem),
+            // materials. A trace impactor (under 2 %) leaves the fragments
+            // wholly of the target. The density follows the material, not the
+            // merged body's bulk mix.
+            class,
+            bulk_density: frag_rho,
+            core_frac: frag_fc,
             name: None,
         });
     }

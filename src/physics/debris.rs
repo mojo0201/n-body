@@ -510,6 +510,7 @@ fn plan_ring(b: &mut Bodies, i: usize, p: usize, m_ring: f64, n: usize) -> Vec<S
             origin: BodyOrigin::TidalDebris,
             class,
             bulk_density: density_gcc(b, i),
+            core_frac: b.core_frac_of(i),
             name: None,
         });
     }
@@ -645,6 +646,7 @@ fn build_fragments(
             // Fragments inherit the composition of the body they came from.
             class: b.class[i],
             bulk_density: density_gcc(b, i),
+            core_frac: b.core_frac_of(i),
             name: None,
         });
     }
