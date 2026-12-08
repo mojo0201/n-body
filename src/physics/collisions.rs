@@ -961,12 +961,16 @@ pub(super) fn cap_spin(b: &mut Bodies, i: usize, spawns: &mut Vec<Spawn>) {
     b._pz[i] = b.z[i];
 }
 
-/// Reciprocal of Earth's mass in sim units — the reference density used
-/// by `q_star_rd`. `R_EARTH_GM` is the Earth radius in units where
-/// `G · M_earth = 1`, so `EARTH_RHO_GCC · (4/3)π · R_EARTH_GM³` is the
-/// Earth's mass in sim units.
+/// Density of a sphere with Earth's mass at Earth's radius, in simulation
+/// units (M⊕/Gm³) — the reference used by `q_star_rd`.
+///
+/// `EARTH_RHO_GCC` is a g/cm³ *ratio* reference only: converting it to sim
+/// units needs the MASS_KG/LEN_KM factors, which cancel exactly in
+/// `1 / ((4/3)πR³)` because that sphere is one Earth mass by construction.
+/// Using the raw g/cm³ number here instead evaluates `0.8πρGR²` at a 1 g/cm³
+/// sphere of radius 1.77 R⊕, which understates every `Q*_D` by 1.77×.
 pub(super) fn rho1_sim() -> f64 {
-    1.0 / (EARTH_RHO_GCC * 4.0 / 3.0 * std::f64::consts::PI * R_EARTH_GM.powi(3))
+    1.0 / (4.0 / 3.0 * std::f64::consts::PI * R_EARTH_GM.powi(3))
 }
 
 /// Fraction of the smaller body's volume that overlaps the larger one at
@@ -1726,25 +1730,65 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
     // Impact-energy budget, computed once from the more fragile body: the
     // outcome is a function of `(x, b)`, not of a hard speed threshold.
     let d = impact_outcome(b, big, small, bb, vrel, mtot, ratio, spawns.len(), w);
+    // Encounter telemetry. Both bodies are still alive here; `l_pair` is the
+    // pair-relative angular momentum the scenario's disk plane is derived from.
+    let v_esc = (2.0 * G * mtot / rr).sqrt();
+    let v_inf = (vrel * vrel - v_esc * v_esc).max(0.0).sqrt();
+    let mut record = ImpactRecord {
+        time: b.time,
+        id_a: b.id[i],
+        id_b: b.id[j],
+        m_a: b.m[i],
+        m_b: b.m[j],
+        b_contact: bb,
+        b_inf: (v_inf > 0.0).then(|| bb * vrel / v_inf),
+        v_contact: vrel,
+        v_inf,
+        v_esc,
+        ratio,
+        q: d.q,
+        q_star_big: d.q_big,
+        q_star_small: d.q_small,
+        x_big: d.x_big,
+        x_small: d.x_small,
+        branch: ImpactBranch::Merge,
+        m_disk: d.m_disk,
+        m_eroded: d.m_erode,
+        m_ejected: d.m_ejected,
+        l_pair: pair_rel_l_vec(b, big, small),
+        l_disk: [0.0; 3],
+        l_spin: [0.0; 3],
+    };
+    fn finish_record(b: &mut Bodies, rec: &ImpactRecord, survivor: usize) {
+        let mut out = *rec;
+        out.l_spin = b.spin_vec(survivor);
+        b.last_impact = Some(out);
+    }
     if b.m[small] < 4.0 * DEBRIS_MIN_MASS_FLOOR {
         let rem = merge(b, i, j);
         cap_spin(b, rem, spawns);
+        finish_record(b, &record, rem);
         return;
     }
     if bb > HIT_RUN_B && ratio > HIT_RUN_VEL_RATIO && d.x < X_HIT_RUN_MAX {
         hit_and_run(b, big, small, rr, bb, ratio, spawns);
+        record.branch = ImpactBranch::HitAndRun;
+        record.m_disk = 0.0;
+        finish_record(b, &record, big);
         return;
     }
     if w <= 0.0 {
         let rem = merge(b, i, j);
         cap_spin(b, rem, spawns);
         promote_founder_name(b, rem, m_impactor);
+        finish_record(b, &record, rem);
         return;
     }
     if d.n_fragments < 2 || d.m_ejected < DEBRIS_MIN_MASS_FLOOR {
         let rem = merge(b, i, j);
         cap_spin(b, rem, spawns);
         promote_founder_name(b, rem, m_impactor);
+        finish_record(b, &record, rem);
         return;
     }
 
@@ -1794,6 +1838,17 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
         big_class,
         small_frac,
     );
+    record.branch = ImpactBranch::Disk;
+    // Disk share of the pair-relative L, measured about the survivor before
+    // the recoil moves it. `cap_spin` may add unrelated fragments later, so
+    // this is captured from the ejecta slice only.
+    for s in &spawns[s0..] {
+        let (dx, dy, dz) = (s.x - b.x[rem], s.y - b.y[rem], s.z - b.z[rem]);
+        let (dvx, dvy, dvz) = (s.vx - b.vx[rem], s.vy - b.vy[rem], s.vz - b.vz[rem]);
+        record.l_disk[0] += s.m * (dy * dvz - dz * dvy);
+        record.l_disk[1] += s.m * (dz * dvx - dx * dvz);
+        record.l_disk[2] += s.m * (dx * dvy - dy * dvx);
+    }
     apply_recoil(b, rem, m_rem, &recoil);
     if d.m_disk >= DISK_GAS_MIN_MASS {
         b.disk_gas_until = b.time + DISK_GAS_YEARS * SECONDS_PER_GYR / 1e9 / time_unit_s();
@@ -1816,14 +1871,20 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
     );
     align_pole(b, rem);
     cap_spin(b, rem, spawns);
+    finish_record(b, &record, rem);
 
     b.stats.impacts += 1;
+    let binfo = match record.b_inf {
+        Some(v) => format!(", b_inf = {v:.2}"),
+        None => String::new(),
+    };
     let text = format!(
-        "impact #{} × #{} at {:.1}× escape speed, b = {:.2}: {} fragments, {} ejected{}",
+        "impact #{} × #{} at {:.1}× escape speed, b = {:.2}{}: {} fragments, {} ejected{}",
         idg.0,
         idg.1,
         ratio,
         bb,
+        binfo,
         d.n_fragments,
         mass_str(d.m_ejected),
         if d.m_disk > d.m_erode { " (disk)" } else { "" }
@@ -1831,10 +1892,72 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
     b.log(EventKind::Impact, text, rx, ry);
 }
 
+/// Which branch of the impact model resolved the pair.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImpactBranch {
+    /// The pair merged, either slowly or with too little ejecta to resolve.
+    Merge,
+    /// The pair produced a resolved fragment population (the giant-impact
+    /// branch, with or without a circumplanetary disk).
+    Disk,
+    /// A grazing, fast encounter stripped the impactor and left both bodies.
+    HitAndRun,
+}
+
+/// Encounter geometry and mass/angular-momentum budget of one resolved
+/// impact.
+///
+/// Stored in [`Bodies::last_impact`] for diagnostics and for the Moon-forming
+/// scenario's calibration tests. Transient: it is not part of the save layout.
+/// The published SPH outcome maps quote the asymptotic impact parameter, so
+/// [`b_inf`](Self::b_inf) is recorded alongside the contact value.
+#[derive(Clone, Copy, Debug)]
+pub struct ImpactRecord {
+    pub time: f64,
+    pub id_a: u64,
+    pub id_b: u64,
+    /// Pre-impact masses, in Earth masses.
+    pub m_a: f64,
+    pub m_b: f64,
+    /// Impact parameter measured at contact, normalised by the contact radius.
+    pub b_contact: f64,
+    /// Asymptotic impact parameter `b_contact · v_contact / v_inf` for an
+    /// unbound encounter; `None` when the pair is bound.
+    pub b_inf: Option<f64>,
+    pub v_contact: f64,
+    pub v_inf: f64,
+    pub v_esc: f64,
+    /// `v_contact / v_esc`.
+    pub ratio: f64,
+    /// Specific impact energy per unit colliding mass.
+    pub q: f64,
+    pub q_star_big: f64,
+    pub q_star_small: f64,
+    pub x_big: f64,
+    pub x_small: f64,
+    pub branch: ImpactBranch,
+    pub m_disk: f64,
+    pub m_eroded: f64,
+    pub m_ejected: f64,
+    /// Pair-relative angular momentum at contact, and the shares carried away
+    /// by the resolved disk and retained as the survivor's spin.
+    pub l_pair: [f64; 3],
+    pub l_disk: [f64; 3],
+    pub l_spin: [f64; 3],
+}
+
 /// How much mass an impact throws off and into how many fragments.
 struct Disruption {
     /// Impact energy in units of `Q*_D`, from the more fragile collider.
     x: f64,
+    /// The two one-sided energy ratios (see `impact_outcome`).
+    x_big: f64,
+    x_small: f64,
+    /// The two disruption thresholds the ratios are measured against.
+    q_big: f64,
+    q_small: f64,
+    /// Specific impact energy per unit colliding mass.
+    q: f64,
     /// Mass stripped from the colliders, erosion plus disk material, capped.
     m_ejected: f64,
     /// Part of `m_ejected` due to erosion alone (before the cap).
@@ -1868,7 +1991,12 @@ fn impact_outcome(
     let mu_a = b.m[big] * m_int / (b.m[big] + m_int);
     let q_big = q_star_d(b, big, small);
     let q_small = q_star_d(b, small, big);
-    let energy = 0.5 * mu_a * vrel * vrel / mtot;
+    // Q is a specific energy: the energy of the interacting part divided by
+    // the mass that actually collides (`m_big + m_int`), not by the whole pair
+    // (which would dilute a grazing impact by the un-contacted impactor mass).
+    let colliding = b.m[big] + m_int;
+    let energy = 0.5 * mu_a * vrel * vrel / colliding;
+    let q = energy;
     let x_big = if q_big > 0.0 {
         energy / q_big
     } else {
@@ -1934,6 +2062,11 @@ fn impact_outcome(
     };
     Disruption {
         x,
+        x_big,
+        x_small,
+        q_big,
+        q_small,
+        q,
         m_ejected,
         m_erode,
         m_disk,

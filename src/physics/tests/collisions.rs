@@ -1092,6 +1092,52 @@ fn z_strength_regime_and_material_ordering() {
     );
 }
 
+/// The gravity-only reference must evaluate `Q* = C · 0.6 · GM/R` at Earth's
+/// actual radius. The old `rho1_sim` mixed g/cm³ with simulation units, so it
+/// evaluated `0.8πρGR²` at a 1 g/cm³ sphere of radius 1.77 R⊕ and understated
+/// every `Q*_D` by that factor.
+#[test]
+fn i_q_star_rd_uses_the_earth_radius_reference() {
+    let q = q_star_rd(1.0, 1.0);
+    let expected = LS_C_STAR * 0.6 * G / R_EARTH_GM;
+    assert!(
+        (q / expected - 1.0).abs() < 1e-10,
+        "q_star_rd(1,1) = {q}, expected {expected}"
+    );
+}
+
+/// The impact record must expose the encounter geometry the published maps
+/// use: the contact impact parameter and the asymptotic one, with `None` for
+/// a bound (non-hyperbolic) encounter.
+#[test]
+fn a_impact_record_reports_contact_and_asymptotic_geometry() {
+    let mut b = pair(1.0, 0.107, 1.2, 0.6);
+    assert!(b.last_impact.is_none());
+    collision_pass(&mut b, DT, None);
+    let rec = b.last_impact.expect("no impact record");
+    assert!(
+        (rec.b_contact - 0.6).abs() < 2e-3,
+        "b_contact {}",
+        rec.b_contact
+    );
+    assert!(rec.v_inf > 0.0);
+    let b_inf = rec.b_inf.expect("an unbound encounter must have b_inf");
+    let expected = 0.6 * 1.2 / (1.2f64 * 1.2 - 1.0).sqrt();
+    assert!(
+        (b_inf / expected - 1.0).abs() < 2e-2,
+        "b_inf {b_inf} vs {expected}"
+    );
+    assert!((rec.ratio - 1.2).abs() < 2e-3, "ratio {}", rec.ratio);
+    assert!(rec.q > 0.0 && rec.q_star_big > 0.0 && rec.q_star_small > 0.0);
+    assert!(rec.id_a != rec.id_b);
+
+    // A slow, bound encounter has no asymptotic impact parameter.
+    let mut h = pair(1.0, 0.107, 0.8, 0.3);
+    collision_pass(&mut h, DT, None);
+    let rec = h.last_impact.expect("no impact record for the slow merge");
+    assert!(rec.b_inf.is_none(), "a bound encounter reported b_inf");
+}
+
 /// `Q*_RD` must be positive, scale as `m^(2/3)` (the target's surface gravity
 /// times its radius), and be symmetric in the mass ratio: swapping impactor
 /// and target cannot change the energy needed to disperse half the mass.
@@ -1405,7 +1451,7 @@ fn z_collision_matrix_fingerprint() {
     }
     println!("collision matrix hash = {h:016x}");
     assert_eq!(
-        h, 0x6c8a_0d51_5fb7_6b7c,
+        h, 0x579b_5090_4e91_787a,
         "the impact-outcome matrix changed; re-run examples/collision_matrix, \
          review the diff, and update this pin with the new model"
     );

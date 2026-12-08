@@ -31,6 +31,12 @@ fn main() {
             .filter(|&i| !b.dead[i] && b.origin[i].is_rubble())
             .count()
     );
+    if let Some(r) = b.last_impact {
+        println!(
+            "record: b {:.3}, b_inf {:?}, v/v_esc {:.3}, Q/Q* {:.3}/{:.3}, {:?}, disk {:.4} M_E",
+            r.b_contact, r.b_inf, r.ratio, r.x_big, r.x_small, r.branch, r.m_disk
+        );
+    }
 
     for k in 0..6 {
         for _ in 0..5_000 {
