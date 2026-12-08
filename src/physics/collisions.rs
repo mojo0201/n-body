@@ -2030,10 +2030,13 @@ struct Disruption {
 /// resolving; this function always returns the full budget.
 ///
 /// `alpha` and `m_int` define the *interacting* part of the smaller body;
-/// `mu_a` is the reduced mass of that sub-collision. `x` is the impact energy
-/// in units of the combined strength-plus-gravity `Q*_D` of the **more fragile**
-/// body: a comparable-mass hit disrupts both, and the denominator is what makes
-/// the map two-sided. `lr` is the surviving (largest-remnant) mass fraction.
+/// `mu_a` is the reduced mass of that sub-collision. `x_big`/`x_small` are the
+/// impact energy in units of each collider's own strength-plus-gravity
+/// `Q*_D`; `x = min` is the conservative threshold used by the erosion
+/// fallback. A planet-scale giant impact's disk mass comes from
+/// [`impact_table`], which carries the published two-sided dependence on the
+/// mass ratio, impact parameter and velocity. `lr` is the surviving
+/// (largest-remnant) mass fraction.
 fn impact_outcome(
     b: &Bodies,
     big: usize,
@@ -2082,8 +2085,16 @@ fn impact_outcome(
     let low_speed = (ratio / 0.7).clamp(0.0, 1.0).powi(2);
     let m_disk = if b.len() <= DISK_MAX_N {
         if planet_disk {
-            let speed = low_speed / (1.0 + 5.0 * (ratio - 1.0).max(0.0).powi(2));
-            DISK_MASS_FRAC_PLANET * b.m[small] * 4.0 * bb * bb * (1.0 - bb * bb) * speed * blend
+            // Planet-scale disk mass: the published SPH maps are the two-sided
+            // outcome (target erosion and impactor disruption are separate),
+            // and they carry the real dependence on b and v. The analytic
+            // formula below is only the fallback outside the calibrated wedge.
+            let gamma = b.m[small] / b.m[big];
+            let table = impact_table::disk_mass_fraction(gamma, bb, ratio).map(|f| f * b.m[small]);
+            table.unwrap_or_else(|| {
+                let speed = low_speed / (1.0 + 5.0 * (ratio - 1.0).max(0.0).powi(2));
+                DISK_MASS_FRAC_PLANET * b.m[small] * 4.0 * bb * bb * (1.0 - bb * bb) * speed * blend
+            })
         } else {
             DISK_MASS_FRAC * m_int * 4.0 * bb * bb * (1.0 - bb * bb) * low_speed * blend
         }

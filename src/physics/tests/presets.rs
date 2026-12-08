@@ -3411,6 +3411,23 @@ fn moon_impact_renames_the_founder_at_the_collision() {
     assert_eq!(b.name[earth].as_deref(), Some("Earth"));
 }
 
+/// The Moon scenario declares the founder's pre-impact day, and `apply` puts
+/// it on the body before the first physics step (the lazy tide default must
+/// never be what the impact redistributes).
+#[test]
+fn moon_scenario_sets_the_proto_earth_pre_impact_spin() {
+    let sc = find_scenario("moon_impact").unwrap();
+    assert_eq!(sc.settings.proto_earth_day_hours, Some(24.0));
+    let mut b = Bodies::with_capacity(0);
+    sc.spawn(&mut b);
+    let _run = sc.apply(&mut b);
+    let i = scenario_body(&b, "Proto-Earth");
+    let hours = spin_period_s(&b, i) / 3600.0;
+    assert!((hours - 24.0).abs() < 1e-6, "pre-impact day {hours} h");
+    assert!(b.spin_mag(i) > 0.0);
+    assert!(b.pole[i].is_some());
+}
+
 /// A tracer of the resolved Moon disk: rubble on a near-circular orbit well
 /// outside the Roche limit. The unclaimed impact ejecta also carries the
 /// `ImpactDebris` origin, so the disk must be identified by its orbits.

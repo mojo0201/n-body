@@ -37,6 +37,13 @@ pub struct ScenarioSettings {
     /// rubble only accretes instead of grinding itself up when the eccentricity
     /// the impact leaves behind is damped, which is what the gas does.
     pub disk_drag: bool,
+    /// Pre-impact rotation period of the Moon-forming founder, in hours.
+    ///
+    /// The canonical impact assumes a slowly rotating target (`Some(24.0)`,
+    /// the same day the lazy tide initializer gives a planet). A fast-rotator
+    /// scenario (Cuk & Stewart 2012) sets 2-3 h instead; that adds a large
+    /// amount of spin angular momentum to the pair and must be retuned.
+    pub proto_earth_day_hours: Option<f64>,
     /// Keep the stars at their scenario age for the whole run. The Moon-forming
     /// scenario needs it: its ~159-day approach and multi-year disk phase would
     /// otherwise age the Sun at the app's default 1 Gyr per time unit, so the
@@ -63,6 +70,7 @@ impl ScenarioSettings {
         focus_re: None,
         focus_pair: None,
         disk_drag: false,
+        proto_earth_day_hours: None,
         freeze_aging: false,
     };
 }
@@ -117,6 +125,23 @@ impl Scenario {
                 evolution_rate_for_aging(aging_mult)
             },
         );
+        // The founder's pre-impact day is a scenario input, not a tide default:
+        // it is the target's spin L that the impact redistributes. Set it after
+        // the spawn (the body exists) and before the first physics step, so the
+        // lazy 24 h initializer never sees a zero spin.
+        if let Some(hours) = s.proto_earth_day_hours
+            && hours.is_finite()
+            && hours > 0.0
+            && let Some(i) = b
+                .name
+                .iter()
+                .position(|n| matches!(n.as_deref(), Some("Proto-Earth" | "Earth")))
+        {
+            let spin = spin_for_period(BodyKind::Planet, b.m[i], b.r[i], hours * 3600.0);
+            let axis = b.pole[i].unwrap_or([0.0, 0.0, 1.0]);
+            b.set_spin_vec(i, [spin * axis[0], spin * axis[1], spin * axis[2]]);
+            b.pole[i] = Some(axis);
+        }
         ScenarioRun {
             speed: s.speed.clamp(0.01, 100.0),
             aging_mult,
@@ -177,6 +202,10 @@ pub const SCENARIOS: &[Scenario] = &[
             // heats through elastic bounces and rains onto Earth instead of
             // accreting (see `disk_drag` and `MOON_EMBRYO_FRAC`).
             disk_drag: true,
+            // Canonical late impact: the target is slowly rotating. Use 2-3 h
+            // for the fast-rotator (Cuk & Stewart 2012) branch; it adds a large
+            // amount of spin L and needs its own tuning.
+            proto_earth_day_hours: Some(24.0),
             // The Sun must stay at 4.5 Gyr through the approach and accretion.
             freeze_aging: true,
             ..ScenarioSettings::DEFAULT
@@ -307,9 +336,10 @@ const MOON_IMPACT_PROTO_EARTH: f64 = 0.950_0;
 
 /// Earth's orbital phase at t = 0, tuned for the grazing giant impact. The
 /// prograde side is chosen so the pair's angular momentum is prograde; the
-/// model's bound-disk solution is b ≈ 0.58 (~36°), within the literature's
-/// 30-60° range, because the canonical 45° prograde geometry leaves too little
-/// bound material in this collision model.
+/// original bound-disk solution is b ≈ 0.58 (~36°), within the literature's
+/// 30-60° range. `impact_table` now gives the canonical 45° point (b ≈ 0.7) a
+/// ~2 M_Moon disk, so a future retune can adopt it once the Moon-migration
+/// tests have run.
 const MOON_IMPACT_EARTH_PHASE: f64 = 2.554_250;
 
 /// Theia's orbit: a Mars-mass impactor on a crossing orbit, tuned for the

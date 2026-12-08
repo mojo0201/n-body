@@ -1181,6 +1181,22 @@ fn c_giant_impact_disk_is_mantle_material() {
     );
 }
 
+/// A planet-scale giant impact's disk mass now comes from the published table:
+/// the canonical (gamma ~ 0.1, b ~ 0.58, v ~ 1.0) point is a 1-2 lunar disk,
+/// not the old single-point 2.5-lunar calibration.
+#[test]
+fn c_giant_impact_disk_mass_matches_the_published_range() {
+    let mut b = pair(0.95, 0.1, 1.0, 0.58);
+    collision_pass(&mut b, DT, None);
+    assert!(
+        (0.010..=0.025).contains(&b.stats.disk_mass),
+        "disk {:.4} M⊕",
+        b.stats.disk_mass
+    );
+    let rec = b.last_impact.expect("impact record");
+    assert!((rec.m_disk - b.stats.disk_mass).abs() < 1e-12);
+}
+
 /// The impact record must expose the encounter geometry the published maps
 /// use: the contact impact parameter and the asymptotic one, with `None` for
 /// a bound (non-hyperbolic) encounter.
@@ -1530,7 +1546,7 @@ fn z_collision_matrix_fingerprint() {
     }
     println!("collision matrix hash = {h:016x}");
     assert_eq!(
-        h, 0xb360_2b8e_fe09_2ec6,
+        h, 0xd50a_03bf_c1cd_7059,
         "the impact-outcome matrix changed; re-run examples/collision_matrix, \
          review the diff, and update this pin with the new model"
     );

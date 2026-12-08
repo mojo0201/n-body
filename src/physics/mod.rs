@@ -21,6 +21,7 @@ pub mod edit;
 pub mod energy;
 pub mod evolution;
 pub mod forces;
+mod impact_table;
 pub mod integrator;
 pub mod interior;
 pub mod migration;
