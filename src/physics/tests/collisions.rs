@@ -1269,6 +1269,53 @@ fn c_giant_impact_disk_mass_matches_the_published_range() {
     );
 }
 
+/// A resolved disk impact must heat the survivor and the ejecta and set a
+/// finite gas lifetime; the temperature is the shock energy shared over the
+/// colliding mass, not a constant.
+#[test]
+fn disk_impact_heats_the_survivor_and_sets_the_gas_lifetime() {
+    let mut b = pair(0.95, 0.1, 1.2, 0.6);
+    collision_pass(&mut b, DT, None);
+    assert_eq!(b.stats.impacts, 1);
+    let host = (0..b.len())
+        .filter(|&i| !b.dead[i])
+        .max_by(|&x, &y| b.m[x].total_cmp(&b.m[y]))
+        .expect("a survivor");
+    let t = b.temp_k[host];
+    assert!(t > 300.0, "the survivor must be shock-heated, got {t} K");
+    assert!(t < 20_000.0, "the temperature must stay bounded, got {t} K");
+    assert!(
+        b.disk_gas_until.is_finite() && b.disk_gas_until > b.time,
+        "a resolved disk must have a finite gas lifetime"
+    );
+    let disk: Vec<usize> = (0..b.len())
+        .filter(|&i| !b.dead[i] && b.origin[i] == BodyOrigin::ImpactDebris)
+        .collect();
+    assert!(!disk.is_empty(), "the impact must eject disk debris");
+    for i in disk {
+        assert!(
+            (b.temp_k[i] - t).abs() <= 1e-9 * t.max(1.0),
+            "disk fragment {} is {} K, survivor {t} K",
+            b.temp_k[i],
+            i
+        );
+    }
+}
+
+/// The gas lifetime grows with the disk mass and with the vapour fraction and
+/// stays inside the physical 5-40 yr window.
+#[test]
+fn disk_gas_lifetime_scales_with_mass_and_temperature() {
+    let small = disk_gas_years(0.005, 300.0);
+    let large = disk_gas_years(0.02, 300.0);
+    let hot = disk_gas_years(0.02, 3_500.0);
+    assert!((5.0..=40.0).contains(&small));
+    assert!(large > small, "{large} vs {small}");
+    assert!(hot > large, "{hot} vs {large}");
+    assert!((5.0..=40.0).contains(&disk_gas_years(1e-6, 300.0)));
+    assert!((5.0..=40.0).contains(&disk_gas_years(10.0, 9_000.0)));
+}
+
 /// The disk radius sampler must follow the mass-weighted inverse CDF of
 /// Σ ∝ r^-n: the median sits at the mass-median radius and the sampled mean is
 /// the analytic inner-concentrated mean, not the flat mid-span.

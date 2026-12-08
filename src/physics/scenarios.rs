@@ -649,9 +649,18 @@ impl Scenario {
         });
         b.parent_cache_valid = false;
         b.refresh_parent_cache();
-        // The gas that drives the headwind dissipates on ~10 years; the drag
-        // checks this (see `MOON_DISK_GAS_YEARS`).
-        b.disk_gas_until = b.time + MOON_DISK_GAS_YEARS * SECONDS_PER_GYR / 1e9 / time_unit_s();
+        // The gas that drives the headwind dissipates on the disk's physical
+        // lifetime: the same mass/vapour scaling as the live path.
+        let (gas_m, gas_t) = if let Some(r) = &b.last_impact {
+            (
+                r.m_disk.max(selected_mass),
+                super::shock_temperature(r.e_heat, (r.m_a + r.m_b).max(1e-30), 300.0),
+            )
+        } else {
+            (selected_mass, 300.0)
+        };
+        let gas_years = super::disk_gas_years(gas_m, gas_t);
+        b.disk_gas_until = b.time + gas_years * SECONDS_PER_GYR / 1e9 / time_unit_s();
         rebase_energy(b);
         true
     }
@@ -948,13 +957,11 @@ pub fn moon_condense(b: &mut Bodies) {
     finish_moon_accretion(b, seed.earth_id);
 }
 
-/// Gas lifetime of the resolved circumplanetary disk, in years. The drag's
-/// sub-Keplerian headwind is the gas, so it stops here: a protolunar disk loses
-/// its gas on this timescale, and letting the headwind act for the whole
-/// ~95-year accretion window drains the disk in days and then drags the
-/// assembled Moon into Earth through dynamical friction (measured: the Moon
-/// falls in at ~60 years).
-const MOON_DISK_GAS_YEARS: f64 = 10.0;
+// The staged disk's gas lifetime is `super::disk_gas_years` (the same
+// mass/vapour scaling as the live path). The drag's sub-Keplerian headwind is
+// the gas, and letting it act for the whole ~95-year accretion window drains
+// the disk in days and then drags the assembled Moon into Earth through
+// dynamical friction (measured: the Moon falls in at ~60 years).
 
 /// Mass of a live body by id, or 0 if it is gone.
 fn mass_of_id(b: &Bodies, id: u64) -> f64 {

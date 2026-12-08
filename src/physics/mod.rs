@@ -878,10 +878,11 @@ pub const DISK_PLANET_HOST_MIN: f64 = 0.3;
 pub const DISK_FRAGMENT_MASS: f64 = 1e-4;
 pub const DISK_FRAGMENT_MIN_COUNT: usize = 120;
 pub const FRAG_COUNT_MAX_PLANET: usize = 256;
-/// Lifetime of a circumplanetary impact-disk gas, in years. The gas is what
-/// drives the disk drag and the pebble headwind; it dissipates on the
-/// protolunar-disk timescale (~10 yr, the same value the staged scenario uses).
-/// The live path's gas-end completion runs when this expires.
+/// Base lifetime anchor of a circumplanetary impact-disk gas, in years. The
+/// actual lifetime scales with the disk mass and post-shock vapour fraction
+/// through `disk_gas_years`; this is the ~10 yr protolunar-disk anchor. The gas
+/// drives the disk drag and the pebble headwind, and the live path's gas-end
+/// completion runs when `disk_gas_until` expires.
 pub const DISK_GAS_YEARS: f64 = 10.0;
 pub const DISK_GAS_MIN_MASS: f64 = 0.005;
 /// Gravitational-mass scale for pebble-fluid tracers.
@@ -1216,6 +1217,37 @@ pub const CLASS_THERMAL_ULTRA_HOT_MAX: f64 = 2000.0;
 /// Seconds per simulation time unit, derived from `G`, `LEN_KM` and `MASS_KG`.
 pub fn time_unit_s() -> f64 {
     (G * (LEN_KM * 1000.0).powi(3) / (G_SI * MASS_KG)).sqrt()
+}
+
+/// Specific heat of rock/iron melt, J kg⁻¹ K⁻¹. A single bulk value: the
+/// temperature is a diagnostic and the gas-lifetime input, not a full
+/// thermodynamic state.
+pub const SPECIFIC_HEAT_ROCKY: f64 = 1000.0;
+
+/// Convert a specific energy in simulation units (Gm/TU)² to J/kg.
+pub fn specific_energy_j_per_kg() -> f64 {
+    let s = 1e9 / time_unit_s();
+    s * s
+}
+
+/// Post-shock bulk temperature: `e_heat` (simulation energy) is shared over
+/// the colliding mass `m_tot` (Earth masses) and converted with the rocky
+/// specific heat. This is the temperature that sets the disk's vapour fraction
+/// and hence its gas lifetime.
+pub(super) fn shock_temperature(e_heat: f64, m_tot: f64, t0: f64) -> f64 {
+    let dt = e_heat.max(0.0) / m_tot.max(1e-30) * specific_energy_j_per_kg() / SPECIFIC_HEAT_ROCKY;
+    (t0 + dt).clamp(t0, 20_000.0)
+}
+
+/// Gas lifetime of a disk in years. The base is the ~10 yr protolunar-disk
+/// anchor; the lifetime grows with the disk mass (a bigger disk holds its
+/// vapour longer) and with the vapour fraction, which is estimated from the
+/// post-shock temperature (silicate vaporisation starts ~1 500 K and is
+/// complete by ~4 000 K). Clamped to the plausible 5–40 yr range.
+pub(super) fn disk_gas_years(m_disk: f64, t_disk: f64) -> f64 {
+    let mass = (m_disk / DISK_GAS_MIN_MASS).clamp(0.5, 2.0).sqrt();
+    let vapor = ((t_disk - 1500.0) / 2500.0).clamp(0.0, 1.0);
+    (DISK_GAS_YEARS * mass * (1.0 + vapor)).clamp(5.0, 40.0)
 }
 
 /// Seconds in one Julian gigayear. The UI's star-aging multiplier is turned
@@ -1731,6 +1763,8 @@ struct Spawn {
     /// Iron mass fraction of the fragment. Giant-impact ejecta is mantle
     /// material and carries almost no iron (see `DISK_IRON_FRAC`).
     core_frac: f64,
+    /// Post-shock bulk temperature (K); 0 until the collision model fills it.
+    temp_k: f64,
     name: Option<&'static str>,
 }
 
@@ -1802,6 +1836,9 @@ pub struct Bodies {
     /// set": `core_frac_of` then derives it from the class and bulk density.
     /// Merges mass-weight it; giant-impact ejecta is mantle (near zero iron).
     pub core_frac: Vec<f64>,
+    /// Post-impact bulk temperature (K). 0 means unknown (pre-impact bodies and
+    /// old saves); the collision model fills it from the shock energy.
+    pub temp_k: Vec<f64>,
     /// Taxonomic class. Drives colour in `render.rs` and the bulk density at
     /// spawn time. Meaningless for stars and remnants.
     pub class: Vec<BodyClass>,
@@ -1930,6 +1967,7 @@ impl Bodies {
             origin: Vec::with_capacity(n),
             bulk_density: Vec::with_capacity(n),
             core_frac: Vec::with_capacity(n),
+            temp_k: Vec::with_capacity(n),
             class: Vec::with_capacity(n),
             rung: Vec::with_capacity(n),
             dtl: Vec::with_capacity(n),
@@ -2029,6 +2067,7 @@ impl Bodies {
         self.origin.clone_from(&src.origin);
         self.bulk_density.clone_from(&src.bulk_density);
         self.core_frac.clone_from(&src.core_frac);
+        self.temp_k.clone_from(&src.temp_k);
         self.class.clone_from(&src.class);
         self.rung.clone_from(&src.rung);
         self.dtl.clone_from(&src.dtl);
@@ -2109,7 +2148,7 @@ impl Bodies {
     /// are what `debug_assertions` gates.
     pub fn assert_columns_consistent(&self) {
         let n = self.x.len();
-        let columns: [(&str, usize); 38] = [
+        let columns: [(&str, usize); 39] = [
             ("y", self.y.len()),
             ("vx", self.vx.len()),
             ("vy", self.vy.len()),
@@ -2135,6 +2174,7 @@ impl Bodies {
             ("origin", self.origin.len()),
             ("bulk_density", self.bulk_density.len()),
             ("core_frac", self.core_frac.len()),
+            ("temp_k", self.temp_k.len()),
             ("class", self.class.len()),
             ("rung", self.rung.len()),
             ("dtl", self.dtl.len()),
@@ -2193,6 +2233,7 @@ impl Bodies {
         self.origin.push(BodyOrigin::Spawned);
         self.bulk_density.push(rho_default);
         self.core_frac.push(0.0);
+        self.temp_k.push(0.0);
         self.class.push(BodyClass::Rocky);
         self.rung.push(MAX_RUNG);
         self.dtl.push(f64::INFINITY);
@@ -2359,6 +2400,7 @@ impl Bodies {
                 self.origin[write] = self.origin[read];
                 self.bulk_density[write] = self.bulk_density[read];
                 self.core_frac[write] = self.core_frac[read];
+                self.temp_k[write] = self.temp_k[read];
                 self.class[write] = self.class[read];
                 self.rung[write] = self.rung[read];
                 self.dtl[write] = self.dtl[read];
@@ -2403,6 +2445,7 @@ impl Bodies {
         self.origin.truncate(write);
         self.bulk_density.truncate(write);
         self.core_frac.truncate(write);
+        self.temp_k.truncate(write);
         self.class.truncate(write);
         self.rung.truncate(write);
         self.dtl.truncate(write);

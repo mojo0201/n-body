@@ -511,6 +511,7 @@ fn plan_ring(b: &mut Bodies, i: usize, p: usize, m_ring: f64, n: usize) -> Vec<S
             class,
             bulk_density: density_gcc(b, i),
             core_frac: b.core_frac_of(i),
+            temp_k: b.temp_k[p],
             name: None,
         });
     }
@@ -647,6 +648,7 @@ fn build_fragments(
             class: b.class[i],
             bulk_density: density_gcc(b, i),
             core_frac: b.core_frac_of(i),
+            temp_k: b.temp_k[i],
             name: None,
         });
     }

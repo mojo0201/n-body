@@ -1011,6 +1011,7 @@ pub(super) fn collision_pass_scratch(
         b.class[k] = s.class;
         b.bulk_density[k] = s.bulk_density.max(1e-6);
         b.core_frac[k] = s.core_frac.clamp(0.0, 1.0);
+        b.temp_k[k] = s.temp_k.max(0.0);
         b.r[k] = b.radius_now(k);
         if let Some(name) = s.name
             && !b.name.iter().any(|n| n.as_deref() == Some(name))
@@ -1203,6 +1204,7 @@ pub(super) fn cap_spin(b: &mut Bodies, i: usize, spawns: &mut Vec<Spawn>) {
             class: b.class[i],
             bulk_density: density,
             core_frac: b.core_frac_of(i),
+            temp_k: b.temp_k[i],
             name: None,
         });
     }
@@ -1676,6 +1678,9 @@ pub(super) fn merge_impl(b: &mut Bodies, i: usize, j: usize, silent: bool) -> us
     let keep_kind_before = b.kind[keep];
     let kill_kind = b.kind[kill];
     blend_age_and_density(b, keep, kill, total);
+    // The post-shock temperature is a mass-weighted blend; the impact's shock
+    // heating is applied by `collide` after the event has been resolved.
+    b.temp_k[keep] = (b.m[keep] * b.temp_k[keep] + b.m[kill] * b.temp_k[kill]) / total.max(1e-30);
     b.set_mass(keep, total);
     b.origin[keep] = combine_origin(b.origin[keep], b.origin[kill]);
     if b.name[kill].as_deref() == Some("Moon") && b.origin[keep].is_rubble() {
@@ -2172,9 +2177,6 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
         record.l_disk[2] += s.m * (dx * dvy - dy * dvx);
     }
     apply_recoil(b, rem, m_rem, &recoil);
-    if d.m_disk >= DISK_GAS_MIN_MASS {
-        b.disk_gas_until = b.time + DISK_GAS_YEARS * SECONDS_PER_GYR / 1e9 / time_unit_s();
-    }
 
     // Spin absorbs whatever L the fragment population could not carry.
     let mut l_after = l_orb_vec(b, rem);
@@ -2194,6 +2196,23 @@ pub(super) fn collide(b: &mut Bodies, i: usize, j: usize, spawns: &mut Vec<Spawn
     align_pole(b, rem);
     cap_spin(b, rem, spawns);
     record.e_heat = (e_pre - total_energy(b).unwrap_or(e_pre)).max(0.0);
+    // Shock heating, shared over the colliding mass. The survivor and the
+    // freshly ejected disk carry the same bulk temperature (the ejecta is the
+    // shocked mantle); it sets the vapour fraction and the gas lifetime.
+    let t0 = if b.temp_k[rem] > 0.0 {
+        b.temp_k[rem]
+    } else {
+        300.0
+    };
+    let t_shock = shock_temperature(record.e_heat, mtot, t0);
+    b.temp_k[rem] = t_shock;
+    for s in &mut spawns[s0..] {
+        s.temp_k = t_shock;
+    }
+    if d.m_disk >= DISK_GAS_MIN_MASS {
+        let years = disk_gas_years(d.m_disk, t_shock);
+        b.disk_gas_until = b.time + years * SECONDS_PER_GYR / 1e9 / time_unit_s();
+    }
     finish_record(b, &record, rem);
 
     b.stats.impacts += 1;
@@ -2264,8 +2283,8 @@ pub struct ImpactRecord {
     pub m_ejected: f64,
     /// Mechanical energy removed by the impact (shock heating, vaporisation
     /// and the energy carried by escaping ejecta), in simulation units. This
-    /// is the ledger's loss for the event; the disk gas lifetime is still a
-    /// separate model input.
+    /// is the ledger's loss for the event; it sets the post-shock temperature
+    /// (`shock_temperature`) and the disk gas lifetime (`disk_gas_years`).
     pub e_heat: f64,
     /// Pair-relative angular momentum at contact, and the shares carried away
     /// by the resolved disk and retained as the survivor's spin.
@@ -2651,6 +2670,8 @@ fn eject_debris(
             class,
             bulk_density: frag_rho,
             core_frac: frag_fc,
+            // Filled by `collide` once the event's shock heating is known.
+            temp_k: 0.0,
             name: None,
         });
     }

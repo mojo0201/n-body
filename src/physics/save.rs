@@ -55,8 +55,9 @@ pub const SAVE_FORMAT: &str = "nbody-rust-save";
 ///
 /// Version 11 added the per-body `core_frac` (iron mass fraction). Older files
 /// load with 0.0, which `Bodies::core_frac_of` reads as "derive from the class
-/// and bulk density".
-pub const SAVE_VERSION: u32 = 11;
+/// and bulk density". Version 12 added the per-body `temp_k` (post-impact
+/// temperature); older files load 0.0, meaning unknown/ambient.
+pub const SAVE_VERSION: u32 = 12;
 /// Folder for save files, relative to the working directory.
 pub const SAVE_DIR: &str = "saves";
 /// End of every save file name.
@@ -158,6 +159,9 @@ pub struct BodySave {
     /// collision model reads as "derive from the class and bulk density".
     #[serde(default)]
     pub core_frac: f64,
+    /// Post-impact bulk temperature (K, version 12). Older saves load 0.0.
+    #[serde(default)]
+    pub temp_k: f64,
     /// z component of the spin angular momentum. Version 6 adds the x/y
     /// components below; older files load with both at zero.
     pub spin: f64,
@@ -417,6 +421,7 @@ fn capture_bodies(b: &Bodies) -> Result<(Vec<BodySave>, Vec<usize>), String> {
                 b.m[i],
                 b.r[i],
                 b.bulk_density[i],
+                b.temp_k[i],
                 b.spin[i],
                 b.spin_x[i],
                 b.spin_y[i],
@@ -453,6 +458,7 @@ fn capture_body(b: &Bodies, i: usize, pole: Option<[f64; 3]>) -> BodySave {
         dtl: b.dtl[i].is_finite().then_some(b.dtl[i]),
         bulk_density: b.bulk_density[i],
         core_frac: b.core_frac[i],
+        temp_k: b.temp_k[i],
         spin: b.spin[i],
         spin_x: b.spin_x[i],
         spin_y: b.spin_y[i],
@@ -711,6 +717,11 @@ fn restore_body(nb: &mut Bodies, bs: &BodySave) -> Result<(), String> {
     nb.dtl[i] = bs.dtl.filter(|v| v.is_finite()).unwrap_or(f64::INFINITY);
     nb.bulk_density[i] = bs.bulk_density;
     nb.core_frac[i] = bs.core_frac.clamp(0.0, 1.0);
+    nb.temp_k[i] = if bs.temp_k.is_finite() {
+        bs.temp_k.max(0.0)
+    } else {
+        0.0
+    };
     nb.spin[i] = bs.spin;
     nb.spin_x[i] = bs.spin_x;
     nb.spin_y[i] = bs.spin_y;
@@ -1319,6 +1330,31 @@ mod tests {
         let mut d = Bodies::with_capacity(0);
         restore_save(&mut d, &old).unwrap();
         assert_eq!(d.core_frac[0], 0.0);
+    }
+
+    /// The post-impact temperature is part of the exact-resume contract; a
+    /// pre-v12 file has no key and must load with 0.0 (unknown/ambient).
+    #[test]
+    fn temperature_round_trips_and_old_saves_default_to_zero() {
+        let mut a = Bodies::with_capacity(1);
+        let i = a.push(1.0, 2.0, 0.1, 0.2, 1.0, BodyKind::Planet);
+        a.temp_k[i] = 1830.5;
+        let file = capture_save(&a, test_app()).unwrap();
+        assert_eq!(file.sim.bodies[0].temp_k.to_bits(), 1830.5f64.to_bits());
+
+        let mut c = Bodies::with_capacity(0);
+        restore_save(&mut c, &file).unwrap();
+        assert_eq!(c.temp_k[0].to_bits(), 1830.5f64.to_bits());
+
+        let mut v: serde_json::Value = serde_json::to_value(&file).unwrap();
+        v["sim"]["bodies"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("temp_k");
+        let old: SaveFile = serde_json::from_value(v).unwrap();
+        let mut d = Bodies::with_capacity(0);
+        restore_save(&mut d, &old).unwrap();
+        assert_eq!(d.temp_k[0], 0.0);
     }
 
     #[test]

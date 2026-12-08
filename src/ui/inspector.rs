@@ -109,6 +109,9 @@ pub(super) fn physical_rows(ui: &mut egui::Ui, si: bool, b: &Bodies, i: usize) {
             // UI (km/s in SI mode).
             let ve = (2.0 * ph::G * m / r).sqrt();
             kv(ui, "escape speed", fmt_speed(ve, si));
+            if b.temp_k[i] > 0.0 {
+                kv(ui, "temperature", format!("{:.0} K", b.temp_k[i]));
+            }
         }
     }
     if matches!(kind, BodyKind::Planet | BodyKind::DwarfPlanet) {
