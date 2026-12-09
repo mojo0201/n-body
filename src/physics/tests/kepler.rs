@@ -379,12 +379,21 @@ fn l_bh_rebuild_matches_build() {
     reused.rebuild(&b);
 
     assert_eq!(reused.nodes.len(), fresh.nodes.len(), "node count changed");
-    for (a, c) in fresh.nodes.iter().zip(reused.nodes.iter()) {
+    assert_eq!(
+        reused.children.len(),
+        fresh.children.len(),
+        "child arena length changed"
+    );
+    for k in 0..fresh.nodes.len() {
+        let (a, c) = (&fresh.nodes[k], &reused.nodes[k]);
         assert_eq!(a.body, c.body, "leaf/internal identity changed");
-        assert_eq!(a.children, c.children, "child indices changed");
         assert_eq!(
-            (a.cx, a.cy, a.cz, a.size, a.m, a.com_x, a.com_y, a.com_z),
-            (c.cx, c.cy, c.cz, c.size, c.m, c.com_x, c.com_y, c.com_z),
+            fresh.children[k], reused.children[k],
+            "child indices changed"
+        );
+        assert_eq!(
+            (a.size, a.m, a.com_x, a.com_y, a.com_z),
+            (c.size, c.m, c.com_x, c.com_y, c.com_z),
             "node moments changed across a rebuild"
         );
     }
@@ -897,7 +906,7 @@ fn l_bh_build_single_body() {
     assert_eq!(n.body, 0, "single body becomes leaf");
     assert_eq!(n.m, 1.0);
     assert_eq!((n.com_x, n.com_y), (1.0, 2.0));
-    assert!(n.children.iter().all(|&c| c < 0));
+    assert!(tree.children[0].iter().all(|&c| c < 0));
 }
 
 /// Two coincident bodies must collapse to exactly one `body == -2` node
@@ -919,7 +928,15 @@ fn l_bh_build_coincident_collapses() {
     );
     assert!((collapsed[0].com_x - 1.0).abs() < 1e-15);
     assert!((collapsed[0].com_y - 1.0).abs() < 1e-15);
-    assert!(collapsed[0].children.iter().all(|&c| c < 0));
+    let idx = tree
+        .nodes
+        .iter()
+        .position(|n| n.body == -2)
+        .expect("collapsed node");
+    assert!(
+        tree.children[idx].iter().all(|&c| c < 0),
+        "a collapsed leaf has no children"
+    );
 }
 
 /// One body per octant → internal root with all eight children filled.
@@ -938,7 +955,7 @@ fn l_bh_build_all_quadrants() {
     let tree = Tree::build(&b);
     assert_eq!(tree.nodes[0].body, -1, "root is internal");
     assert!(
-        tree.nodes[0].children.iter().all(|&c| c >= 0),
+        tree.children[0].iter().all(|&c| c >= 0),
         "all eight octants must be filled"
     );
     assert!((tree.nodes[0].m - 8.0).abs() < 1e-15);
@@ -960,7 +977,7 @@ fn l_bh_build_boundary_uses_strict_less_than() {
     let tree = Tree::build(&b);
     assert_eq!(tree.nodes[0].body, -1);
 
-    let filled = |q: usize| tree.nodes[0].children[q] >= 0;
+    let filled = |q: usize| tree.children[0][q] >= 0;
     for (q, want) in [
         (0, false),
         (1, false),
@@ -974,7 +991,7 @@ fn l_bh_build_boundary_uses_strict_less_than() {
         assert_eq!(filled(q), want, "octant q{q} filled state");
     }
     for q in [6, 7] {
-        let m = tree.nodes[tree.nodes[0].children[q] as usize].m;
+        let m = tree.nodes[tree.children[0][q] as usize].m;
         assert!((m - 1.0).abs() < 1e-15, "q{q} must hold exactly one body");
     }
 }
@@ -1236,15 +1253,18 @@ fn l_bh_serial_parallel_identical() {
         .install(|| Tree::build(&b));
 
     assert_eq!(multi.nodes.len(), single.nodes.len(), "node counts differ");
+    assert_eq!(
+        multi.children.len(),
+        single.children.len(),
+        "child arena lengths differ"
+    );
     for (i, (p, s)) in multi.nodes.iter().zip(single.nodes.iter()).enumerate() {
-        assert_eq!(p.cx.to_bits(), s.cx.to_bits(), "node {i} cx");
-        assert_eq!(p.cy.to_bits(), s.cy.to_bits(), "node {i} cy");
         assert_eq!(p.size.to_bits(), s.size.to_bits(), "node {i} size");
         assert_eq!(p.m.to_bits(), s.m.to_bits(), "node {i} m");
         assert_eq!(p.com_x.to_bits(), s.com_x.to_bits(), "node {i} com_x");
         assert_eq!(p.com_y.to_bits(), s.com_y.to_bits(), "node {i} com_y");
         assert_eq!(p.body, s.body, "node {i} body");
-        assert_eq!(p.children, s.children, "node {i} children");
+        assert_eq!(multi.children[i], single.children[i], "node {i} children");
     }
 }
 

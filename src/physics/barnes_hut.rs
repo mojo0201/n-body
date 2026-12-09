@@ -33,35 +33,34 @@ fn gmass(b: &Bodies, i: usize) -> f64 {
 ///   `>= 0` — leaf holding a single body index,
 ///   `-1`   — internal node with children,
 ///   `-2`   — collapsed leaf of coincident bodies (treated as one mass).
+///
+/// Exactly one cache line: `repr(align(64))` makes every node in
+/// `Tree::nodes` start on a line, and the record holds only what an
+/// *accepted* node needs (mass, centre of mass, cell size, leaf index). The
+/// old 104-byte record spanned two lines per visit.
+///
+/// The cell centre is not stored; only the build needs it, and the recursion
+/// already carries it. The child indices live in the parallel `Tree::children`
+/// arena, read only when a node is *opened* (the minority of visits).
+#[repr(C, align(64))]
 pub(super) struct Node {
-    pub(super) cx: f64,
-    pub(super) cy: f64,
-    pub(super) cz: f64,
-    pub(super) size: f64,
-    pub(super) m: f64,
     pub(super) com_x: f64,
     pub(super) com_y: f64,
     pub(super) com_z: f64,
+    pub(super) m: f64,
+    pub(super) size: f64,
     pub(super) body: i32,
-    /// Child node indices in `Tree::nodes`, or `-1` when absent. Octant `q`
-    /// is high-x if bit 0 is set, high-y if bit 1, high-z if bit 2, so the
-    /// first four are the old quadtree's order, at low z.
-    pub(super) children: [i32; 8],
 }
 
 impl Node {
     pub(super) fn empty() -> Self {
         Self {
-            cx: 0.0,
-            cy: 0.0,
-            cz: 0.0,
-            size: 0.0,
-            m: 0.0,
             com_x: 0.0,
             com_y: 0.0,
             com_z: 0.0,
+            m: 0.0,
+            size: 0.0,
             body: -1,
-            children: [-1; 8],
         }
     }
 }
@@ -69,6 +68,11 @@ impl Node {
 /// Flat arena of all nodes. Index 0 is the root after `build` returns.
 pub struct Tree {
     pub(super) nodes: Vec<Node>,
+    /// Child node indices of `nodes[k]`, or `-1` when absent; index-aligned
+    /// with `nodes` and read only when a node is opened. Octant `q` is high-x
+    /// if bit 0 is set, high-y if bit 1, high-z if bit 2, so the first four
+    /// are the old quadtree's order, at low z.
+    pub(super) children: Vec<[i32; 8]>,
     /// Reused build scratch: the body indices in octant-partition order. Kept
     /// on the tree so `rebuild` allocates nothing in the steady state.
     idx: Vec<u32>,
@@ -80,6 +84,7 @@ impl Tree {
     pub fn build(b: &Bodies) -> Self {
         let mut tree = Tree {
             nodes: Vec::new(),
+            children: Vec::new(),
             idx: Vec::new(),
         };
         tree.rebuild(b);
@@ -96,6 +101,7 @@ impl Tree {
     pub fn rebuild(&mut self, b: &Bodies) {
         let n = b.len();
         self.nodes.clear();
+        self.children.clear();
         self.idx.clear();
         if n == 0 {
             return;
@@ -128,9 +134,15 @@ impl Tree {
         // slot is reserved before it is filled, so its index is known up front.
         // `reserve` keeps the previous block's capacity when it is larger.
         self.nodes.reserve(2 * n - 1);
+        self.children.reserve(2 * n - 1);
         self.nodes.push(Node::empty());
-        let Tree { nodes, idx } = self;
-        fill_subtree(b, idx, cx, cy, cz, size, 0, nodes);
+        self.children.push([-1; 8]);
+        let Tree {
+            nodes,
+            children,
+            idx,
+        } = self;
+        fill_subtree(b, idx, cx, cy, cz, size, 0, nodes, children);
     }
 }
 
@@ -197,7 +209,8 @@ impl Tree {
 
         while sp > 0 {
             sp -= 1;
-            let n = &self.nodes[stack[sp] as usize];
+            let ni = stack[sp] as usize;
+            let n = &self.nodes[ni];
             // Empty quadrants carry zero mass: skip them so they neither
             // cost traversal nor feed (m_i + 0)/d³ into the timestep limit.
             if n.m == 0.0 {
@@ -272,9 +285,12 @@ impl Tree {
                 }
             } else {
                 // Push children in fixed order; popping reverses it, so
-                // force sums always reduce in the same order.
-                for q in 0..8 {
-                    let c = n.children[q];
+                // force sums always reduce in the same order. The child
+                // indices live in the parallel arena, one line per opened
+                // node (see `Tree::children`); iterating the array (rather
+                // than indexing it eight times) drops the per-element bounds
+                // checks.
+                for &c in &self.children[ni] {
                     if c >= 0 {
                         debug_assert!(sp < stack.len(), "BH traversal stack overflow");
                         if sp < stack.len() {
@@ -310,6 +326,7 @@ fn fill_subtree(
     size: f64,
     slot: usize,
     nodes: &mut Vec<Node>,
+    child_slots: &mut Vec<[i32; 8]>,
 ) {
     let n_here = indices.len();
     debug_assert!(n_here > 0, "empty octants are never given a slot");
@@ -326,7 +343,7 @@ fn fill_subtree(
     }
 
     let h = size * 0.5;
-    let mut children = [-1i32; 8];
+    let mut kids = [-1i32; 8];
     for (q, sl) in split_into_octants(b, indices, cx, cy, cz)
         .into_iter()
         .enumerate()
@@ -337,13 +354,15 @@ fn fill_subtree(
         }
         let child = nodes.len();
         // Reserve the slot *before* recursing: `child` is what the parent
-        // stores, and it stays valid however much the arena grows below.
+        // stores, and it stays valid however much the arena grows below. The
+        // two arenas are index-aligned, so both get a slot here.
         nodes.push(Node::empty());
-        children[q] = child as i32;
+        child_slots.push([-1; 8]);
+        kids[q] = child as i32;
         let qx = if q & 1 == 0 { cx - h } else { cx + h };
         let qy = if q & 2 == 0 { cy - h } else { cy + h };
         let qz = if q & 4 == 0 { cz - h } else { cz + h };
-        fill_subtree(b, sl, qx, qy, qz, h, child, nodes);
+        fill_subtree(b, sl, qx, qy, qz, h, child, nodes, child_slots);
     }
 
     // Cell moments from the child roots, in octant order.
@@ -351,7 +370,7 @@ fn fill_subtree(
     let mut com_x = 0.0;
     let mut com_y = 0.0;
     let mut com_z = 0.0;
-    for c in children {
+    for c in kids {
         if c < 0 {
             continue;
         }
@@ -368,17 +387,14 @@ fn fill_subtree(
         (cx, cy, cz)
     };
     nodes[slot] = Node {
-        cx,
-        cy,
-        cz,
         size,
         m: total_m,
         com_x,
         com_y,
         com_z,
         body: -1,
-        children,
     };
+    child_slots[slot] = kids;
 }
 
 /// A leaf holding exactly one body (centre of the cell if it is massless).
@@ -393,16 +409,12 @@ fn single_body_leaf(b: &Bodies, i: usize, cx: f64, cy: f64, cz: f64, size: f64) 
         (cx, cy, cz)
     };
     Node {
-        cx,
-        cy,
-        cz,
         size,
         m,
         com_x,
         com_y,
         com_z,
         body: i as i32,
-        children: [-1; 8],
     }
 }
 
@@ -429,16 +441,12 @@ fn collapsed_leaf(b: &Bodies, indices: &[u32], cx: f64, cy: f64, cz: f64, size: 
         (cx, cy, cz)
     };
     Node {
-        cx,
-        cy,
-        cz,
         size,
         m: total_m,
         com_x,
         com_y,
         com_z,
         body: -2,
-        children: [-1; 8],
     }
 }
 
