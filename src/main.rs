@@ -1036,11 +1036,15 @@ fn primary_label(b: &physics::Bodies) -> String {
     let Some(i) = physics::primary_index(b) else {
         return "empty".into();
     };
+    // `Bodies::len()` includes dead bodies until the next `compact`; the title
+    // must report the live population (a merge can be paused mid-step).
+    let live = (0..b.len()).filter(|&k| !b.dead[k]).count();
+    let others = live.saturating_sub(1);
     match b.kind[i] {
         BodyKind::Star => format!(
             "{}-type star + {} bodies",
             physics::star_class(b.m[i]),
-            b.len() - 1
+            others
         ),
         BodyKind::BrownDwarf => {
             // Match `render::body_color` and `physics::class_name`: classify
@@ -1049,13 +1053,13 @@ fn primary_label(b: &physics::Bodies) -> String {
             format!(
                 "{}-type brown dwarf + {} bodies",
                 physics::bd_class_for_temp(t),
-                b.len() - 1
+                others
             )
         }
-        BodyKind::WhiteDwarf => format!("white dwarf + {} bodies", b.len() - 1),
-        BodyKind::NeutronStar => format!("neutron star + {} bodies", b.len() - 1),
-        BodyKind::BlackHole => format!("black hole + {} bodies", b.len() - 1),
-        _ => format!("{} bodies", b.len()),
+        BodyKind::WhiteDwarf => format!("white dwarf + {others} bodies"),
+        BodyKind::NeutronStar => format!("neutron star + {others} bodies"),
+        BodyKind::BlackHole => format!("black hole + {others} bodies"),
+        _ => format!("{live} bodies"),
     }
 }
 

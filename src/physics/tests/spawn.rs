@@ -4575,3 +4575,25 @@ fn census_matches_literature() {
     // the occurrence misses themselves. Measured 0.63.
     assert!((0.35..=0.80).contains(&f(n_belt)), "belt fraction");
 }
+
+/// `copy_from` drops the parent cache. A later `push` must leave the cache
+/// empty rather than append one entry while the body arrays grow: its only
+/// legal lengths are 0 and `len`, and `assert_columns_consistent` (debug
+/// builds) rejects anything else.
+#[test]
+fn p_push_after_copy_from_keeps_the_parent_cache_invariant() {
+    let mut src = Bodies::with_capacity(2);
+    src.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    src.push(1.0, 0.0, 0.0, 1.0, 1.0, BodyKind::Planet);
+    let mut dst = Bodies::with_capacity(2);
+    dst.copy_from(&src);
+    assert!(dst.parent_cache.is_empty(), "copy_from must drop the cache");
+    dst.push(2.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+    dst.assert_columns_consistent();
+    assert!(
+        dst.parent_cache.is_empty() || dst.parent_cache.len() == dst.len(),
+        "parent cache has length {} for {} bodies",
+        dst.parent_cache.len(),
+        dst.len()
+    );
+}

@@ -55,12 +55,16 @@ pub const SAVE_FORMAT: &str = "nbody-rust-save";
 ///
 /// Version 13 changed the energy diagnostic to the source-mass convention (no
 /// layout change; v12 and older files carry `energy0`/`energy_offset` in the
-/// old convention and are rebased on load). Version 12 added the per-body
+/// old convention and are rebased on load). Version 14 added
+/// `SimSave::disk_gas_until`, the circumplanetary-gas deadline; v13 and older
+/// files load with no deadline (`f64::INFINITY`, the pre-v14 behaviour), so a
+/// v13 save taken during a live Moon-forming disk still loses the gas window.
+/// Version 12 added the per-body
 /// `temp_k` (post-impact temperature); older files load 0.0, meaning
 /// unknown/ambient. Version 11 added the per-body `core_frac` (iron mass
 /// fraction). Older files load with 0.0, which `Bodies::core_frac_of` reads as
 /// "derive from the class and bulk density".
-pub const SAVE_VERSION: u32 = 13;
+pub const SAVE_VERSION: u32 = 14;
 /// Folder for save files, relative to the working directory.
 pub const SAVE_DIR: &str = "saves";
 /// End of every save file name.
@@ -76,6 +80,14 @@ pub const SAVE_EXT: &str = ".nbody.json";
 pub const SAVE_MAX_BODIES: usize = MAX_BODIES;
 /// Longest save name, in characters.
 const SAVE_NAME_MAX: usize = 48;
+
+/// Upper bound on the encoded size of one save file.
+///
+/// A body row is at most ~1 kB of JSON and a grain ~120 bytes, so this is a
+/// generous cap — but it stops a damaged or hostile multi-gigabyte file from
+/// being read into memory before `check_body_count` can run. `read_save`
+/// checks the file's metadata first.
+pub const SAVE_MAX_BYTES: u64 = (SAVE_MAX_BODIES as u64) * 4096 + (1 << 20);
 
 /// Gives each load a new dust-field version range, so the renderer sees the
 /// loaded fields as changed even when the old and new version numbers match.
@@ -104,6 +116,11 @@ pub struct SimSave {
     pub sn_kicks: bool,
     pub mass_transfer: bool,
     pub evolution_rate: f64,
+    /// Simulation time at which the circumplanetary gas dissipates. `None`
+    /// means no cut-off (`f64::INFINITY`). Added in version 14; older files
+    /// load with `None`, the pre-v14 behaviour.
+    #[serde(default)]
+    pub disk_gas_until: Option<f64>,
     pub stats: StatsSave,
     pub bodies: Vec<BodySave>,
     pub dust: Vec<DustSave>,
@@ -395,6 +412,7 @@ pub fn capture_save(b: &Bodies, app: AppSave) -> Result<SaveFile, String> {
             sn_kicks: b.sn_kicks,
             mass_transfer: b.mass_transfer,
             evolution_rate: b.evolution_rate,
+            disk_gas_until: b.disk_gas_until.is_finite().then_some(b.disk_gas_until),
             stats: capture_stats(&b.stats),
             bodies,
             dust,
@@ -424,6 +442,7 @@ fn capture_bodies(b: &Bodies) -> Result<(Vec<BodySave>, Vec<usize>), String> {
                 b.m[i],
                 b.r[i],
                 b.bulk_density[i],
+                b.core_frac[i],
                 b.temp_k[i],
                 b.spin[i],
                 b.spin_x[i],
@@ -684,6 +703,19 @@ pub fn check_body_count(count: usize) -> Result<(), String> {
     Ok(())
 }
 
+/// Reject a save file larger than this build will read.
+///
+/// Kept separate from `read_save` so the boundary can be tested without
+/// writing a multi-gigabyte file.
+pub fn check_save_size(bytes: u64) -> Result<(), String> {
+    if bytes > SAVE_MAX_BYTES {
+        return Err(format!(
+            "the save is {bytes} bytes but this build reads at most {SAVE_MAX_BYTES}"
+        ));
+    }
+    Ok(())
+}
+
 /// Rebuild every body, checking values and id uniqueness as it goes.
 fn restore_bodies(nb: &mut Bodies, s: &SimSave) -> Result<(), String> {
     let mut seen: HashSet<u64> = HashSet::with_capacity(s.bodies.len());
@@ -773,6 +805,10 @@ fn restore_sim_settings(nb: &mut Bodies, s: &SimSave) {
     } else {
         0.0
     };
+    nb.disk_gas_until = s
+        .disk_gas_until
+        .filter(|v| v.is_finite())
+        .unwrap_or(f64::INFINITY);
     nb.stats = Stats {
         merges: s.stats.merges,
         impacts: s.stats.impacts,
@@ -950,7 +986,13 @@ pub fn write_save(name: &str, file: &SaveFile) -> Result<PathBuf, String> {
 /// Read and parse `saves/<name>.nbody.json`. Does not change any state.
 pub fn read_save(name: &str) -> Result<SaveFile, String> {
     let clean = sanitize_save_name(name).ok_or("the name is empty")?;
-    let bytes = std::fs::read(save_path(&clean)).map_err(|e| format!("cannot read file: {e}"))?;
+    let path = save_path(&clean);
+    // Reject an oversized file from its metadata before reading it: the body
+    // count check can only run after parsing, and parsing allocates the whole
+    // file as a string first.
+    let meta = std::fs::metadata(&path).map_err(|e| format!("cannot read file: {e}"))?;
+    check_save_size(meta.len())?;
+    let bytes = std::fs::read(&path).map_err(|e| format!("cannot read file: {e}"))?;
     serde_json::from_slice(&bytes).map_err(|e| format!("the file is damaged: {e}"))
 }
 
@@ -1555,5 +1597,41 @@ mod tests {
         assert!(restore_save(&mut out, &bad_r).is_err());
         // A finite, positive body still loads.
         assert!(restore_save(&mut out, &file).is_ok());
+    }
+
+    /// The circumplanetary gas deadline is part of the exact-resume contract
+    /// (version 14). A v13 file has no key and loads with no deadline, the
+    /// pre-v14 behaviour.
+    #[test]
+    fn disk_gas_window_round_trips_and_old_saves_load_without_one() {
+        let mut a = Bodies::with_capacity(2);
+        a.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+        a.push(1.0, 0.0, 0.0, 1.0, 1.0, BodyKind::Planet);
+        a.disk_gas_until = 123.5;
+        let file = capture_save(&a, test_app()).unwrap();
+        assert_eq!(file.version, SAVE_VERSION);
+        let mut c = Bodies::with_capacity(0);
+        restore_save(&mut c, &file).unwrap();
+        assert_eq!(c.disk_gas_until.to_bits(), 123.5f64.to_bits());
+
+        let mut v = serde_json::to_value(&file).unwrap();
+        v["version"] = serde_json::json!(13);
+        v["sim"].as_object_mut().unwrap().remove("disk_gas_until");
+        let old: SaveFile = serde_json::from_value(v).unwrap();
+        assert!(old.sim.disk_gas_until.is_none());
+        let mut d = Bodies::with_capacity(0);
+        restore_save(&mut d, &old).unwrap();
+        assert!(
+            d.disk_gas_until.is_infinite() && d.disk_gas_until > 0.0,
+            "a v13 save must keep the no-cut-off behaviour"
+        );
+    }
+
+    /// The size check runs from the file's metadata, before the whole file is
+    /// read; test the boundary without materialising a giant save.
+    #[test]
+    fn oversized_saves_are_rejected_before_reading() {
+        assert!(check_save_size(SAVE_MAX_BYTES).is_ok());
+        assert!(check_save_size(SAVE_MAX_BYTES + 1).is_err());
     }
 }

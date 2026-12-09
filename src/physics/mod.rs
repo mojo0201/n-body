@@ -1997,11 +1997,16 @@ pub struct Bodies {
     /// scenario's calibration tests read it.
     pub last_impact: Option<collisions::ImpactRecord>,
     /// Simulation time at which the circumplanetary gas dissipates, so the
-    /// sub-Keplerian headwind in `disk_drag` stops. Transient (not saved). A
+    /// sub-Keplerian headwind in `disk_drag` stops. Transient (not saved
+    /// before version 14; now carried by `SimSave::disk_gas_until`). A
     /// real protolunar disk loses its gas within ~10 years; the drag models the
     /// gas, so letting it act forever would keep draining the disk and drag the
     /// assembled Moon into Earth through dynamical friction over decades.
     /// `f64::INFINITY` (the default) means no cut-off.
+    ///
+    /// One clock per world, not per host: a giant impact in one system of a
+    /// multi-system scene applies the same gas window to every rubble body,
+    /// including an unrelated ring. A per-host clock is the natural refinement.
     pub disk_gas_until: f64,
     /// Gravitational source mass for the force kernels (pebble tracers are
     /// scaled). Transient.
@@ -2335,7 +2340,13 @@ impl Bodies {
         self.pole.push(None);
         self.disrupting.push(false);
         self.coalesce_counter.push(0);
-        self.parent_cache.push(None);
+        // `parent_cache` is a cache, not a column: its only legal lengths are
+        // 0 (dropped by `copy_from`) and `len`. Appending to a dropped cache
+        // would leave it at 1 while the body arrays grew, which
+        // `assert_columns_consistent` rejects.
+        if self.parent_cache.len() == i {
+            self.parent_cache.push(None);
+        }
         self.age_gyr.push(match kind {
             BodyKind::WhiteDwarf => WD_DEFAULT_AGE_GYR,
             BodyKind::BrownDwarf => BD_DEFAULT_AGE_GYR,

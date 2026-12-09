@@ -219,7 +219,12 @@ impl PhysicsPacer {
                 break;
             }
         }
-        lock_ok(&sh.history).maybe_record(&b);
+        // A mid-step state has staggered velocities (a rung block is paused
+        // between sub-ticks) and its time is not a completed base step, so it
+        // must not enter the timeline. Record only completed states.
+        if job.is_none() {
+            lock_ok(&sh.history).maybe_record(&b);
+        }
         sh.mid_step.store(job.is_some(), Ordering::Release);
         drop(job);
         drop(b);
