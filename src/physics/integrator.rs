@@ -27,20 +27,46 @@ use super::*;
 /// velocity/position loops are memory-bandwidth bound on their own.
 #[inline]
 pub(super) fn leapfrog_step(b: &mut Bodies, dt: f64, limiter: bool) {
-    let n = b.len();
-    for i in 0..n {
-        b.vx[i] += 0.5 * b.ax[i] * dt;
-        b.vy[i] += 0.5 * b.ay[i] * dt;
-        b.vz[i] += 0.5 * b.az[i] * dt;
-        b.x[i] += b.vx[i] * dt;
-        b.y[i] += b.vy[i] * dt;
-        b.z[i] += b.vz[i] * dt;
+    // Destructured columns (not `b.x[i]`) so the elementwise loops can
+    // vectorise; the arithmetic is unchanged, see `drift_and_snapshot`.
+    {
+        let Bodies {
+            x,
+            y,
+            z,
+            vx,
+            vy,
+            vz,
+            ax,
+            ay,
+            az,
+            ..
+        } = b;
+        let n = x.len();
+        for i in 0..n {
+            vx[i] += 0.5 * ax[i] * dt;
+            vy[i] += 0.5 * ay[i] * dt;
+            vz[i] += 0.5 * az[i] * dt;
+            x[i] += vx[i] * dt;
+            y[i] += vy[i] * dt;
+            z[i] += vz[i] * dt;
+        }
     }
     compute_accel_opt(b, limiter);
+    let Bodies {
+        vx,
+        vy,
+        vz,
+        ax,
+        ay,
+        az,
+        ..
+    } = b;
+    let n = vx.len();
     for i in 0..n {
-        b.vx[i] += 0.5 * b.ax[i] * dt;
-        b.vy[i] += 0.5 * b.ay[i] * dt;
-        b.vz[i] += 0.5 * b.az[i] * dt;
+        vx[i] += 0.5 * ax[i] * dt;
+        vy[i] += 0.5 * ay[i] * dt;
+        vz[i] += 0.5 * az[i] * dt;
     }
 }
 
@@ -116,13 +142,84 @@ pub(super) fn age_flashes(b: &mut Bodies) {
 /// — both here (once per `yoshida_step`, before the three sub-steps) and once
 /// per sub-tick inside `step_block`.
 pub(super) fn snapshot_positions(b: &mut Bodies) {
-    for i in 0..b.len() {
-        b._px[i] = b.x[i];
-        b._py[i] = b.y[i];
-        b._pz[i] = b.z[i];
-        b._pvx[i] = b.vx[i];
-        b._pvy[i] = b.vy[i];
-        b._pvz[i] = b.vz[i];
+    // Destructured columns rather than `b._px[i] = b.x[i]`: borrowing each
+    // `Vec` separately gives LLVM the noalias facts it cannot derive from a
+    // single `&mut Bodies`. The values are unchanged either way; the split
+    // just lets the copies below become memcpys instead of scalar loops.
+    let Bodies {
+        x,
+        y,
+        z,
+        vx,
+        vy,
+        vz,
+        _px,
+        _py,
+        _pz,
+        _pvx,
+        _pvy,
+        _pvz,
+        ..
+    } = b;
+    let n = x.len();
+    // Six pure copies: `copy_from_slice` lowers to one memcpy each instead of
+    // a scalar copy loop (and is trivially bit-identical).
+    _px[..n].copy_from_slice(&x[..n]);
+    _py[..n].copy_from_slice(&y[..n]);
+    _pz[..n].copy_from_slice(&z[..n]);
+    _pvx[..n].copy_from_slice(&vx[..n]);
+    _pvy[..n].copy_from_slice(&vy[..n]);
+    _pvz[..n].copy_from_slice(&vz[..n]);
+}
+
+/// Snapshot every body and drift it by one block sub-tick.
+///
+/// `_p` is the swept-collision test's start point, so it must be refreshed in
+/// the same pass as the drift: the segment `_p -> x` is exactly one sub-tick
+/// of motion (`collision_pass_scratch` is called with `chord = true`, which
+/// treats it as a single linear drift).
+///
+/// The columns are destructured so the six stores and three
+/// multiply-then-add updates become vectorisable. `b.x[i] += b.vx[i] * dtf`
+/// through a single `&mut Bodies` gives the optimiser no proof that the
+/// columns are disjoint, and the loop came out scalar
+/// (`vmovsd`/`vmulsd`/`vaddsd`) in the profile. `x[i] = x[i] + vx[i] * dtf`
+/// is the same multiply-then-add — the value is read once, so nothing is
+/// re-rounded, and FP contraction is off, so no FMA can appear.
+/// `n_drift_and_snapshot_is_elementwise_exact` pins the operation bit-for-bit.
+///
+/// Dead bodies are drifted too. They stay in the arrays until the next
+/// `compact`, and a collision pass earlier in the prelude may already have
+/// written to them.
+pub(super) fn drift_and_snapshot(b: &mut Bodies, dtf: f64) {
+    let Bodies {
+        x,
+        y,
+        z,
+        vx,
+        vy,
+        vz,
+        _px,
+        _py,
+        _pz,
+        _pvx,
+        _pvy,
+        _pvz,
+        ..
+    } = b;
+    let n = x.len();
+    for i in 0..n {
+        let (xi, yi, zi) = (x[i], y[i], z[i]);
+        let (vxi, vyi, vzi) = (vx[i], vy[i], vz[i]);
+        _px[i] = xi;
+        _py[i] = yi;
+        _pz[i] = zi;
+        _pvx[i] = vxi;
+        _pvy[i] = vyi;
+        _pvz[i] = vzi;
+        x[i] = xi + vxi * dtf;
+        y[i] = yi + vyi * dtf;
+        z[i] = zi + vzi * dtf;
     }
 }
 
@@ -457,19 +554,10 @@ impl BlockJob {
         let mut stale_accel = self.stale_accel;
         for tick in (self.tick + 1)..=ticks {
             // Drift everyone by the sub-tick dtf, snapshotting the old position
-            // for the swept collision test in the same pass.
-            let n = b.len();
-            for i in 0..n {
-                b._px[i] = b.x[i];
-                b._py[i] = b.y[i];
-                b._pz[i] = b.z[i];
-                b._pvx[i] = b.vx[i];
-                b._pvy[i] = b.vy[i];
-                b._pvz[i] = b.vz[i];
-                b.x[i] += b.vx[i] * dtf;
-                b.y[i] += b.vy[i] * dtf;
-                b.z[i] += b.vz[i] * dtf;
-            }
+            // for the swept collision test in the same pass. One call rather
+            // than an inline loop so the operation is testable on its own and
+            // the columns can be borrowed disjointly (see the helper).
+            drift_and_snapshot(b, dtf);
 
             // The body count changes when a previous sub-tick's `collision_pass`
             // compacted `b`, or when the user edited the system while this step was

@@ -503,6 +503,82 @@ fn n_block_leapfrog_conserves_energy() {
     );
 }
 
+/// The block stepper's per-sub-tick drift must stay exactly
+/// `_p = x; x += v*dtf`, element by element.
+///
+/// The loop is written so the optimiser can vectorise it (destructured
+/// columns instead of `b.x[i]` through one `&mut Bodies`), and this test pins
+/// the operation itself with `to_bits()`: an FMA contraction, a reassociated
+/// sum, or a dropped tail element would move every later trajectory. `n = 7`
+/// leaves a 3-element vector tail; one body is at rest, one is dead (dead
+/// bodies stay in the columns until the next `compact` and are drifted too),
+/// and the `_p` columns start at NaN so a skipped store is caught rather than
+/// silently inherited.
+#[test]
+fn n_drift_and_snapshot_is_elementwise_exact() {
+    let n = 7;
+    let mut b = Bodies::with_capacity(n);
+    for k in 0..n {
+        let f = k as f64;
+        // push(x, y, vx, vy, m, kind): z/vz set below.
+        b.push(
+            f * 1.25 - 3.0,
+            -f * 0.5 + 0.75,
+            0.3 - f * 0.07,
+            f * 0.9 + 0.1,
+            1.0 + f,
+            BodyKind::Planet,
+        );
+        b.z[k] = 0.125 * f - 0.4;
+        b.vz[k] = 0.05 * f + 0.02;
+    }
+    // A body at rest must still get its snapshot written.
+    for c in 0..3 {
+        b.vx[c * 2] = 0.0;
+        b.vy[c * 2] = 0.0;
+        b.vz[c * 2] = 0.0;
+    }
+    b.dead[3] = true;
+    // Poison every `_p` column: the drift owns them.
+    for v in [
+        &mut b._px,
+        &mut b._py,
+        &mut b._pz,
+        &mut b._pvx,
+        &mut b._pvy,
+        &mut b._pvz,
+    ] {
+        v.iter_mut().for_each(|p| *p = f64::NAN);
+    }
+
+    let (x0, y0, z0) = (b.x.clone(), b.y.clone(), b.z.clone());
+    let (vx0, vy0, vz0) = (b.vx.clone(), b.vy.clone(), b.vz.clone());
+    let dtf = DT / 7.0;
+
+    drift_and_snapshot(&mut b, dtf);
+
+    for i in 0..n {
+        // The snapshot is the pre-drift state, bit for bit.
+        assert_eq!(b._px[i].to_bits(), x0[i].to_bits(), "body {i} _px");
+        assert_eq!(b._py[i].to_bits(), y0[i].to_bits(), "body {i} _py");
+        assert_eq!(b._pz[i].to_bits(), z0[i].to_bits(), "body {i} _pz");
+        assert_eq!(b._pvx[i].to_bits(), vx0[i].to_bits(), "body {i} _pvx");
+        assert_eq!(b._pvy[i].to_bits(), vy0[i].to_bits(), "body {i} _pvy");
+        assert_eq!(b._pvz[i].to_bits(), vz0[i].to_bits(), "body {i} _pvz");
+        // The drift is one multiply and one add of the values read above.
+        let wx = x0[i] + vx0[i] * dtf;
+        let wy = y0[i] + vy0[i] * dtf;
+        let wz = z0[i] + vz0[i] * dtf;
+        assert_eq!(b.x[i].to_bits(), wx.to_bits(), "body {i} x");
+        assert_eq!(b.y[i].to_bits(), wy.to_bits(), "body {i} y");
+        assert_eq!(b.z[i].to_bits(), wz.to_bits(), "body {i} z");
+    }
+    assert!(
+        b.dead[3] && b.x[3] != x0[3],
+        "dead bodies are drifted until the next compact"
+    );
+}
+
 // ===========================================================================
 // ae — integrator internals
 // ===========================================================================
