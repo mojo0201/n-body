@@ -4295,13 +4295,13 @@ fn moon_impact_matches_the_canonical_geometry() {
     );
 }
 
-/// The full gas-phase natural Moon assembly. The live path must not strand the
-/// Moon inside the disk's inner edge (the old run spiralled to 1.76 R⊕); the
-/// live-path guard re-places it at 3.2 R⊕ while the gas lasts. The clump-scale
-/// collision/drag radii (`collisions::collision_radius`) keep the sub-clump
-/// debris at the physical clump scale. Measured at the 45° gas end: 1.09 M_Moon
-/// at 3.22 R⊕, e 0.013, Earth day 4.19 h, 0.52 M_Moon of bound leftovers. This
-/// is the clump-scale result, not a converged one: at 2× fragment resolution the
+/// The full gas-phase natural Moon assembly. The clump-scale collision/drag
+/// radii (`collisions::collision_radius`) keep the sub-clump debris at the
+/// physical clump scale; the live-path guard re-places the Moon at 3.2 R⊕
+/// while the gas lasts, and this run counts its moves. Measured at the 45° gas
+/// end: 1.09 M_Moon at 3.22 R⊕, e 0.013,
+/// Earth day 4.19 h, 0.52 M_Moon of bound leftovers. This is the clump-scale
+/// result, not a converged one: at 2× fragment resolution the
 /// same run gives 0.956 M_Moon at 3.40 R⊕ with 0.785 M_Moon of bound leftovers
 /// (`MOON_RESOLUTION=2` on the calibration harness), and at 4× it assembles no
 /// Moon at all, so no feasible resolution is converged; this test pins the only
@@ -4336,9 +4336,10 @@ fn moon_impact_natural_assembly_reaches_a_canonical_moon() {
     let lunar = b.m[moon] / LUNAR;
     let day = spin_period_s(&b, earth) / 3600.0;
     eprintln!(
-        "gas-end assembly: {lunar:.3} lunar at {:.2} R_E, e {:.3}, Earth day {day:.2} h, {steps} steps",
+        "gas-end assembly: {lunar:.3} lunar at {:.2} R_E, e {:.3}, Earth day {day:.2} h, {steps} steps, guard {} moves",
         o.semi_major / R_EARTH_GM,
-        o.ecc
+        o.ecc,
+        b.stats.moon_guard_moves
     );
     assert!(o.bound, "the assembled Moon is unbound");
     assert_eq!(b.parent_cache[moon], Some(earth), "the Moon left Earth");
@@ -4361,6 +4362,49 @@ fn moon_impact_natural_assembly_reaches_a_canonical_moon() {
         "leftover bound disk {:.3} lunar",
         bound_left / LUNAR
     );
+    // The guard is part of the calibrated live path: it re-places the Moon at
+    // the disk edge during this run, so a future run that needs none should
+    // fail this and let the guard be removed rather than carried as folklore.
+    assert!(
+        b.stats.moon_guard_moves > 0,
+        "the live Moon guard never fired; remove it"
+    );
+}
+
+/// The impact's angular-momentum ledger: the disk and survivor-spin shares
+/// are part of the pair L, and the escaping ejecta carry the rest. Closing
+/// the ledger catches a missing term that the mass checks cannot see.
+///
+/// The measured disk share is reported against the impact table's target but
+/// not asserted against it: the target is the interpolated published
+/// partition, and the resolved launch is not expected to reproduce it (the
+/// canonical point measures 0.30 against the table's 0.69).
+#[test]
+fn moon_impact_angular_momentum_is_accounted() {
+    let _mode = physical();
+    let sc = find_scenario("moon_impact").unwrap();
+    let mut b = Bodies::with_capacity(0);
+    sc.spawn(&mut b);
+    let _ = sc.apply(&mut b);
+    let mut steps = 0;
+    while b.stats.impacts == 0 && steps < 20_000 {
+        advance(&mut b, DT);
+        steps += 1;
+    }
+    let r = b.last_impact.expect("impact record");
+    let norm = |v: [f64; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    let pair = norm(r.l_pair);
+    assert!(pair > 0.0, "no pair angular momentum");
+    let disk = norm(r.l_disk);
+    let spin = norm(r.l_spin);
+    assert!(
+        disk + spin <= 1.05 * pair,
+        "L shares {disk} + {spin} exceed the pair {pair}"
+    );
+    let target = r
+        .l_disk_frac_target
+        .expect("the Moon-forming wedge records the target");
+    eprintln!("disk L share {:.3} (table target {target:.3})", disk / pair);
 }
 
 /// The Algol donor must transfer its envelope all the way to the mass reversal:

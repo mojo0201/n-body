@@ -265,6 +265,12 @@ pub(super) fn live_moon_guard(b: &mut Bodies) {
         mark_energy(b);
         let moved = super::tides::circularise_about(b, host, moon, Some(target));
         settle_energy(b);
+        if moved {
+            // Count every re-placement. The first version of this counter sat
+            // inside the event-log condition below and reported zero while the
+            // guard was in fact holding the Moon at the edge.
+            b.stats.moon_guard_moves += 1;
+        }
         if moved && o.dist < 0.99 * target {
             let (x, y) = (b.x[host], b.y[host]);
             b.log(

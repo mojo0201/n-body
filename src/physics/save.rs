@@ -823,6 +823,9 @@ fn restore_sim_settings(nb: &mut Bodies, s: &SimSave) {
         ejected_mass: s.stats.ejected_mass,
         disk_mass: s.stats.disk_mass,
         hit_runs: s.stats.hit_runs,
+        // Runtime diagnostic, not persisted: a restored save starts the
+        // count at zero and the gas-end regression measures its own run.
+        moon_guard_moves: 0,
     };
 }
 

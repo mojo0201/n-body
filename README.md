@@ -571,8 +571,9 @@ and pause entirely to the user. The impact produces the circumplanetary
 disk directly: several hundred resolved fragments appear on their orbits at the
 contact step and assemble the Moon through their own gas-phase coagulation, gas
 drag, the disk's satellite torque and pebble accretion over the disk's gas
-lifetime. A live-path guard keeps the assembling Moon at/above the disk's inner
-edge (3.2 R⊕) while the gas lasts; after that the outcome is fixed. The tuned
+lifetime. The clump-scale assembly and a live-path guard keep the Moon at/above
+the disk's inner edge (3.2 R⊕) while the gas lasts; after that the outcome is
+fixed. The tuned
 encounter is the canonical 45° impact (b ≈ 0.707, ~1.12 v_esc, a ~166-day
 approach). Measured at the clump resolution: ~1.09 lunar at ~3.2 R⊕, e ≈ 0.013,
 ~0.52 lunar still bound in outer clumps, with an emergent ~4.2 h Earth day.
@@ -658,7 +659,7 @@ body count while building it, so its cap holds for whatever the preset contains
 
 ```
 cargo run --release --bin nbody-rust       # the app
-cargo test --lib                           # 961 unit tests
+cargo test --lib                           # 962 unit tests
 cargo test --bins                          # the 5 render-thread regressions
 cargo clippy --all-targets -- -D warnings  # what CI enforces
 scripts/ci.sh                              # the whole gate
