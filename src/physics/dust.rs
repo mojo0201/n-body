@@ -726,11 +726,20 @@ pub fn evolve(b: &mut Bodies, dt: f64) {
 /// and the orbital period: heavier belts collide more, inner bodies orbit
 /// faster. A shedding event removes `BELT_GRIND_CHUNK` of the body's mass,
 /// and the mass goes to the field as dust at the body's position and velocity
-/// plus an ejection kick, so mass and momentum are conserved. The belt thins
-/// and the dust field is fed for as long as the belt lasts.
+/// plus an ejection kick. The body's velocity is left unchanged while its mass
+/// drops, so the resolved system loses `dm·v` of momentum at the event; the
+/// dust field is a statistical overlay, not a momentum sink. A future recoil
+/// would subtract `dm·v_gas` from the body and give it to the grains. The
+/// energy ledger books the mass loss.
 pub fn grind_belts(b: &mut Bodies, f: &mut DustField, dt: f64, rng: &mut XorShift) {
     let pri = f.primary;
     if pri >= b.len() {
+        return;
+    }
+    // Physical mode disables the demo grinding entirely; skip the population
+    // scan and the per-body orbital elements in that case (the default).
+    let rate_per_orbit = belt_grind_per_orbit();
+    if !(rate_per_orbit > 0.0) {
         return;
     }
     let mu = G * b.m[pri];
@@ -740,7 +749,7 @@ pub fn grind_belts(b: &mut Bodies, f: &mut DustField, dt: f64, rng: &mut XorShif
         .filter_map(|i| semi_major_axis(b, i, pri).map(|a| (i, a)))
         .collect();
     let belt_mass: f64 = members.iter().map(|&(i, _)| b.m[i]).sum();
-    let rate = belt_grind_per_orbit() * (belt_mass / BELT_GRIND_M_REF).clamp(0.01, 100.0);
+    let rate = rate_per_orbit * (belt_mass / BELT_GRIND_M_REF).clamp(0.01, 100.0);
     for (i, a) in members {
         let m = b.m[i];
         if m < BELT_GRIND_MIN_M || f.grains.len() + DUST_EMIT_GRAINS > DUST_MAX_GRAINS {

@@ -1031,7 +1031,11 @@ pub(super) fn evolve_stars(b: &mut Bodies, dt: f64) {
             let rate = MS_WIND_MDOT_SUN * l * r_sun / m_sun; // M☉/yr
             let dm = (rate * 1e9 * dage * M_SUN_ME).min(0.5 * b.m[i]);
             let m_new = (b.m[i] - dm).max(STAR_M_MIN);
-            if m_new < b.m[i] {
+            // Skip a change below the star mass's own resolution (and the
+            // resulting three population-sized allocations in
+            // `adiabatic_expand`): at the default aging rate a step's Reimers
+            // wind is far below one ULP of a solar mass.
+            if m_new < b.m[i] && (b.m[i] - m_new) > 1e-12 * b.m[i] {
                 mark_energy(b);
                 adiabatic_expand(b, i, b.m[i], m_new);
                 b.set_mass(i, m_new);

@@ -454,6 +454,9 @@ fn l_bh_handles_coincident() {
 fn n_rung_for_boundaries() {
     assert_eq!(rung_for(f64::INFINITY, DT), 0);
     assert_eq!(rung_for(0.0, DT), MAX_RUNG);
+    // A NaN limit is an unknown state, not "no limit": it must take the
+    // finest rung rather than the block's full step.
+    assert_eq!(rung_for(f64::NAN, DT), MAX_RUNG);
     assert_eq!(rung_for(DT, DT), 0);
     assert_eq!(rung_for(DT / 8.0, DT), 3);
     assert_eq!(rung_for(DT / 16.0, DT), 4);
@@ -1216,10 +1219,12 @@ fn n_dt_limit_zero_both() {
 /// closes the entire input domain of the function.
 #[test]
 fn ae_rung_for_edge_sweep() {
-    // Non-finite lim never triggers a rung.
+    // Non-finite lim: ±∞ means no limit (rung 0); NaN is an unknown state
+    // (a non-finite position/velocity) and must take the tightest step, never
+    // the block's full step.
     assert_eq!(rung_for(f64::INFINITY, DT), 0);
     assert_eq!(rung_for(f64::NEG_INFINITY, DT), 0);
-    assert_eq!(rung_for(f64::NAN, DT), 0);
+    assert_eq!(rung_for(f64::NAN, DT), MAX_RUNG);
 
     // lim ≥ dt: no sub-stepping needed.
     assert_eq!(rung_for(DT, DT), 0);

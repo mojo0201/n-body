@@ -58,7 +58,9 @@ pub struct History {
 /// Rough heap size of a snapshot, for the memory cap.
 fn approx_bytes(b: &Bodies) -> usize {
     let grains: usize = b.dust_fields.iter().map(|f| f.grains.len()).sum();
-    b.len() * 520 + grains * 72 + b.events.len() * 120 + b.flashes.len() * 64 + 4096
+    // 520 B/body for the columns plus 16 B for the retained parent cache
+    // (`Option<usize>` per body; see `maybe_record`).
+    b.len() * 536 + grains * 72 + b.events.len() * 120 + b.flashes.len() * 64 + 4096
 }
 
 impl History {
@@ -102,6 +104,16 @@ impl History {
             .pop()
             .unwrap_or_else(|| Bodies::with_capacity(b.len()));
         snap.copy_from(b);
+        // `copy_from` drops derived caches. Keep the parent cache with the
+        // snapshot: the replay renderer, colour ramp and host-distance readout
+        // all need it, and rebuilding it under the bodies lock on every scrub
+        // frame was an O(n) stall. It costs 16 bytes per body (the history
+        // budget is dominated by the dust grains, not this column).
+        if b.parent_cache_valid && b.parent_cache.len() == b.len() {
+            snap.parent_cache.clone_from(&b.parent_cache);
+            snap.parent_cache_step = b.parent_cache_step;
+            snap.parent_cache_valid = true;
+        }
         self.frames.push_back(Frame {
             id: self.next_id,
             time: b.time,

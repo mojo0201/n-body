@@ -39,6 +39,19 @@ pub(super) fn kinetic_of(b: &Bodies, k: usize) -> f64 {
     0.5 * source_mass_of(b, k) * (vx * vx + vy * vy + vz * vz)
 }
 
+/// Source-mass column with dead bodies zeroed.
+///
+/// `total_energy` is called around collisions, when a killer is still in the
+/// arrays; a dead body must contribute nothing. Zeroing its source mass gives
+/// that behaviour without a `dead` branch inside the O(n²) pair loop (the
+/// branch cost was measurable in collision-heavy scenes, where the ledger runs
+/// on every block with a moved contact).
+fn source_column(b: &Bodies) -> Vec<f64> {
+    (0..b.len())
+        .map(|i| if b.dead[i] { 0.0 } else { source_mass_of(b, i) })
+        .collect()
+}
+
 /// Total mechanical energy `KE + PE`.
 ///
 /// Returns `None` for systems above `ENERGY_MAX_N` so a caller can
@@ -65,23 +78,22 @@ pub fn total_energy(b: &Bodies) -> Option<f64> {
     if n > ENERGY_MAX_N {
         return None;
     }
+    let src = source_column(b);
 
     // Kinetic energy: independent per-body, so sum in index order for a
     // deterministic result.  Loading velocity into locals lets the
-    // compiler keep them in registers across the square.
+    // compiler keep them in registers across the square. A dead body's source
+    // mass is 0, so it contributes nothing without a branch.
     let ke: f64 = (0..n)
         .map(|i| {
-            if b.dead[i] {
-                return 0.0;
-            }
             let vx = b.vx[i];
             let vy = b.vy[i];
             let vz = b.vz[i];
-            0.5 * source_mass_of(b, i) * (vx * vx + vy * vy + vz * vz)
+            0.5 * src[i] * (vx * vx + vy * vy + vz * vz)
         })
         .sum();
 
-    Some(ke + potential_energy(b, n))
+    Some(ke + potential_energy(b, n, &src))
 }
 
 /// Contribution of every pair `(i, m)` with `m > i` — i.e. the upper
@@ -93,7 +105,7 @@ pub fn total_energy(b: &Bodies) -> Option<f64> {
 /// `(-G*src[i]) * src[m]` and `-(G*src[i]*src[m])` differ only by sign-bit
 /// placement, and `-x + y == y - x` in IEEE 754.
 #[inline]
-fn row_pe(b: &Bodies, i: usize, n: usize) -> f64 {
+fn row_pe(b: &Bodies, i: usize, n: usize, src: &[f64]) -> f64 {
     // A dead body is not part of the system any more (see `total_energy`).
     if b.dead[i] {
         return 0.0;
@@ -101,12 +113,9 @@ fn row_pe(b: &Bodies, i: usize, n: usize) -> f64 {
     let xi = b.x[i];
     let yi = b.y[i];
     let zi = b.z[i];
-    let gmi = -G * source_mass_of(b, i);
+    let gmi = -G * src[i];
     let mut s = 0.0;
     for m in (i + 1)..n {
-        if b.dead[m] {
-            continue;
-        }
         let dx = b.x[m] - xi;
         let dy = b.y[m] - yi;
         let dz = b.z[m] - zi;
@@ -114,8 +123,9 @@ fn row_pe(b: &Bodies, i: usize, n: usize) -> f64 {
         // Softened Newtonian potential: -G m_i m_j / sqrt(r² + ε²), with the
         // source masses the force kernels use. `SOFT2` matches the softened
         // force, so this PE is the conserved quantity of the simulated
-        // system, not the idealized point-mass one.
-        s += gmi * source_mass_of(b, m) / r2.sqrt();
+        // system, not the idealized point-mass one. A dead partner has
+        // src[m] = 0 and contributes exactly zero.
+        s += gmi * src[m] / r2.sqrt();
     }
     s
 }
@@ -129,7 +139,7 @@ fn row_pe(b: &Bodies, i: usize, n: usize) -> f64 {
 /// `n-1-k` so **every** task evaluates exactly `n-1` pairs, giving
 /// near-perfect load balance regardless of thread count.  For odd `n`
 /// the middle row has no partner and is added serially.
-fn potential_energy(b: &Bodies, n: usize) -> f64 {
+fn potential_energy(b: &Bodies, n: usize, src: &[f64]) -> f64 {
     if n < 2 {
         return 0.0;
     }
@@ -141,11 +151,11 @@ fn potential_energy(b: &Bodies, n: usize) -> f64 {
             .map(|k| {
                 let i = k;
                 let j = n - 1 - k;
-                let mut s = row_pe(b, i, n);
+                let mut s = row_pe(b, i, n, src);
                 // `j == i` only when n is odd *and* k == mid, which cannot
                 // happen inside 0..mid — but keep the guard for clarity.
                 if j != i {
-                    s += row_pe(b, j, n);
+                    s += row_pe(b, j, n, src);
                 }
                 s
             })
@@ -157,9 +167,9 @@ fn potential_energy(b: &Bodies, n: usize) -> f64 {
         for k in 0..mid {
             let i = k;
             let j = n - 1 - k;
-            s += row_pe(b, i, n);
+            s += row_pe(b, i, n, src);
             if j != i {
-                s += row_pe(b, j, n);
+                s += row_pe(b, j, n, src);
             }
         }
         s
@@ -167,7 +177,7 @@ fn potential_energy(b: &Bodies, n: usize) -> f64 {
 
     // Odd n leaves the middle row unmatched by the loop above.
     if n % 2 == 1 {
-        pe += row_pe(b, mid, n);
+        pe += row_pe(b, mid, n, src);
     }
     pe
 }

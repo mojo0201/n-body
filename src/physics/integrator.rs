@@ -55,6 +55,12 @@ pub(super) fn leapfrog_step(b: &mut Bodies, dt: f64, limiter: bool) {
 /// sub-tick from the rung-promotion loop in `step_block`.
 #[inline]
 pub(super) fn rung_for(lim: f64, dt: f64) -> u8 {
+    // A NaN limit comes from a NaN state (a non-finite position or velocity).
+    // Treat it as the tightest step rather than the coarsest: an unknown limit
+    // must never be interpreted as "take the whole block step".
+    if lim.is_nan() {
+        return MAX_RUNG;
+    }
     if lim.is_finite() && lim < dt {
         let x = dt / lim;
         let bits = x.to_bits();
@@ -537,7 +543,6 @@ impl BlockJob {
                     b.stats.bounces,
                 );
                 collision_pass_scratch(b, dtf, Some(&hot), &mut cold_scan, true);
-                settle_energy(b);
                 let stats_after = (
                     b.stats.merges,
                     b.stats.impacts,
@@ -572,6 +577,14 @@ impl BlockJob {
                 return false;
             }
         }
+        // Close the energy ledger once per block. `collision_pass_scratch`
+        // opens it before the first pair is moved; closing it after every
+        // sub-tick paid two O(n²) energy sums per sub-tick, and a resolved
+        // disk can have a moved contact on all 256 sub-ticks of a base step.
+        // The total booked over the block is the same (the integrator's own
+        // drift over one step is a tiny part of it), and the diagnostic is
+        // still settled before the block's momentum correction.
+        settle_energy(b);
         // Refresh accelerations for the next block's opening half-kick if the last
         // collision pass reshuffled the bodies.
         if stale_accel {
