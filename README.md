@@ -652,10 +652,11 @@ body count while building it, so its cap holds for whatever the preset contains
 
 ```
 cargo run --release --bin nbody-rust       # the app
-cargo test --lib                           # 998 headless tests
+cargo test --lib                           # 968 unit tests
+cargo test --bins                          # the 5 render-thread regressions
 cargo clippy --all-targets -- -D warnings  # what CI enforces
 scripts/ci.sh                              # the whole gate
-scripts/ci-slow.sh                         # the 19 slow tests, ~29 min
+scripts/tests.sh --all                     # the 29 ignored tests, by tier
 ```
 
 - The tests live in `src/physics/tests/`, one module per area: forces and the
@@ -665,29 +666,40 @@ scripts/ci-slow.sh                         # the 19 slow tests, ~29 min
 - The physical/accelerated switch is process-global. Every test that flips it —
   and every test that depends on a rate — takes a `SimMode` guard, which
   serialises them and restores the previous mode on drop (including on panic).
-- `scripts/ci.sh` runs clippy, the unit tests, a release build of `headless`, the
+- `scripts/ci.sh` runs rustfmt, clippy, rustdoc, the unit tests, the
+  binary-target tests, the isolated tier, a release build of every bin, the
   headless CLI contract (`--n 0` → exit 2, `--min-ratio` fail/pass, `--json`,
-  `--quiet --json` prints exactly one line, a `--solar` smoke run), builds every
-  example, and checks `scripts/sweep.sh`'s TSV shape.
-- Nineteen tests are `#[ignore]`d: together they take ~29 min serially, and each
-  saturates every core while it runs, so they cannot share the machine with
-  anything else. Six are spawn-statistics sweeps running 1 000–4 000 full
-  `spawn_system` draws (each draw runs the early-evolution integrator), one
-  integrates the solar preset 10 000 steps to keep the Moon bound to Earth, and
-  twelve are long integration/smoke runs — the solar preset with its belts,
-  comets and rings over 500 steps (energy drift, fuzz conservation),
-  500–1 000-system spawn sweeps, the full preset sweep, the stellar-evolution
-  smoke test, and the two Moon paths (the staged test rig and the live natural
-  assembly smoke). `scripts/ci.sh` skips them so the gate
-  stays fast, so `scripts/ci-slow.sh` runs them — use it before a release or
-  when touching the spawner, the early-evolution integrator, or the moon code.
+  `--quiet --json` prints exactly one line, a `--solar` smoke run), the example
+  build, and `scripts/sweep.sh`'s TSV shape. Every cargo call is `--locked`, so
+  a stale `Cargo.lock` fails the gate instead of being rewritten on the runner.
+  `.github/workflows/ci.yml` runs it on every push to `main` and every pull
+  request.
+- Twenty-nine tests are `#[ignore]`d, in three tiers that each declare
+  themselves in their own reason (`#[ignore = "tier=…; ~Ns; why"]`;
+  `scripts/tests.sh` derives the lists from those tags). The **isolated** tier
+  (~65 s) is the cheap cases that cannot share the unit run: they flip the
+  process-global gas disk or saturate every core. The **population** tier
+  (~16 min) is the spawner as a population — rates, IMF, primary diversity,
+  stability limits, belt fractions — over hundreds to thousands of
+  `spawn_system` draws, each of which runs the early-evolution integrator. The
+  **soak** tier (~14 min) is long-horizon and full-preset integration: the solar
+  preset over 500 steps (energy drift, fuzz conservation), 10 000 steps to keep
+  the Moon bound to Earth, the Moon assembly paths, the 256 000-body cluster, and
+  the stellar-evolution smoke test. `scripts/ci.sh` runs the isolated tier on
+  every push; `.github/workflows/physics.yml` runs population and soak in
+  parallel on every physics push and weekly. Use `scripts/tests.sh --tier <t>`
+  (or `--all`) before a release or when touching the spawner, the
+  early-evolution integrator, the integrator or presets, or the moon code.
 - `src/bin/headless.rs` is the throughput/energy harness (`--json`, `--quiet`);
   `scripts/sweep.sh` wraps it over n × seeds.
 - `examples/` holds ~45 throwaway diagnostics (`check_moon`, `crash_scan`,
   `stability_sweep`, `check_save_roundtrip`, ...). They are not shipped, but CI
   compiles them because they are the first thing to rot.
 - `.cargo/config.toml` builds with `-C target-cpu=native`, so a binary is tied to
-  the machine that built it.
+  the machine that built it. CI overrides it with
+  `RUSTFLAGS=-C target-cpu=x86-64-v3` (`.github/workflows/ci.yml`): the host CPU
+  is not part of the build cache's key, so a cached target directory must not
+  depend on it.
 
 ## Not yet modelled
 

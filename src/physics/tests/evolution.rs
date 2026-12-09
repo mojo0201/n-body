@@ -794,6 +794,7 @@ fn al_sn_unbinds_wide_planet() {
 /// primary is already a remnant. Without this, remnant-handling code
 /// paths would be unreachable via the random spawner.
 #[test]
+#[ignore = "tier=population; ~11s; 200 spawns, each a full early-evolution integration"]
 fn al_random_age_produces_some_remnants() {
     let mut n_rem = 0;
     for seed in 0..200u128 {
@@ -816,6 +817,7 @@ fn al_random_age_produces_some_remnants() {
 /// that set, say, an age past the end-of-life boundary without
 /// converting to a remnant.
 #[test]
+#[ignore = "tier=population; ~30s; 300 spawns, each a full early-evolution integration; saturates the rayon pool"]
 fn al_random_ages_are_consistent() {
     for seed in 0..300u128 {
         let mut b = Bodies::with_capacity(12);
@@ -862,7 +864,7 @@ fn al_random_systems_keep_ages_on_the_ring() {
 /// Also: a solar system with a fast evolution rate must reach the WD
 /// stage within 3000 steps.
 #[test]
-#[ignore = "40x30-body + solar runs (27 000 advance calls); ~280 s. Run with -- --ignored"]
+#[ignore = "tier=soak; ~282s; 40 seeds x 600 steps + the solar preset at 100x evolution rate (27 000 advance calls)"]
 fn smoke_evolution_runs_without_panic() {
     for seed in 0..40u128 {
         let mut b = Bodies::with_capacity(0);
@@ -938,7 +940,7 @@ fn evolve_sun_to_wd_expands_planet_orbit() {
 /// past the model's valid range and the resulting temperature would
 /// be unphysical.
 #[test]
-#[ignore = "500 spawns, each a full early-evolution integration; ~25 s, and saturates the rayon pool. Run with -- --ignored"]
+#[ignore = "tier=population; ~25s; 500 spawns, each a full early-evolution integration; saturates the rayon pool"]
 fn al_spawned_ages_within_universe_age() {
     for seed in 0..500u128 {
         let mut b = Bodies::with_capacity(30);

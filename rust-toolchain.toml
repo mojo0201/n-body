@@ -1,0 +1,12 @@
+# The compiler the gate is measured against, pinned so a Rust release cannot
+# turn `main` red without a code change. Run #43 died inside the gate after
+# 3m51s on whatever `stable` was that day — too early for the test suite, which
+# needs 229 s on 12 cores — while clippy, rustdoc and both suites are clean on
+# this version. `.github/workflows/ci.yml` pre-installs the same version through
+# its RUST_VERSION env var; bump both together.
+#
+# `Swatinem/rust-cache` hashes this file, so a bump also rolls the dependency
+# cache — that is intended, the artifacts are compiler-specific.
+[toolchain]
+channel = "1.99.1"
+components = ["clippy", "rustfmt"]

@@ -8,15 +8,18 @@ cases, see `AGENTS.test-authoring.md`.
 
 ## Commands
 
-- `cargo test --lib` — 998 tests; 19 are `#[ignore]`d. Five binary-level regressions (`world_replaced` drops the job in flight; a playing replay keeps the frame loop awake; `pick` resolves the body under the cursor; a bulk delete cannot leave follow mode on a stale index; the trail tip follows the interpolated position) run under `cargo test --bins`.
+- `cargo test --lib` — 968 unit tests. Five binary-level regressions (`world_replaced` drops the job in flight; a playing replay keeps the frame loop awake; `pick` resolves the body under the cursor; a bulk delete cannot leave follow mode on a stale index; the trail tip follows the interpolated position) live in the bin target and run under `cargo test --bins` — `scripts/ci.sh` runs both suites, because `--lib` cannot see them.
 - `cargo test --lib physics::tests::<module>::<name>` — one test.
-- `scripts/ci-slow.sh` — the 19 slow tests, each in its own process, timed
-  against a recorded table (~30 min). Each saturates the rayon pool, so never
-  run them concurrently. The script also fails if its list has drifted from the
-  crate's actual `#[ignore]` set, so a renamed or newly ignored test cannot go
-  unrun. `cargo test --lib -- --ignored --test-threads=1` is the same suite
-  without the timings.
-- `scripts/ci.sh` — the full gate, including the headless CLI contract.
+- `scripts/tests.sh --tier isolated|population|soak` — the 29 ignored tests, one
+  process each, timed against the `~Ns` each test records in its
+  `#[ignore = "tier=...; ~Ns; why"]` tag. `--all` runs every tier, `--list`
+  prints the table, `--check` proves the tags match the crate's `#[ignore]` set
+  (a rename or a new ignore fails it), and `--audit` times every unit test so a
+  test that belongs lower cannot hide in the fast suite. Each tier's tests
+  saturate the rayon pool, so the script runs them serially; never start two
+  tiers on one machine.
+- `scripts/ci.sh` — the full gate (rustfmt, clippy, rustdoc, unit + bin tests,
+  the isolated tier, a release build of every bin, the headless CLI contract).
 - `cargo build --release --bin headless` — the harness the CLI tests drive.
 
 ## Where tests live
@@ -35,11 +38,19 @@ cases, see `AGENTS.test-authoring.md`.
   depends on any rate) must take the `SimMode` guard from `shared.rs`, which
   serialises the tests and restores the previous value on drop, including on
   panic.
-- Slow tests carry `#[ignore = "…; ~Xs."]` with their measured time and are
-  listed in `scripts/ci-slow.sh`. A test that finishes in well under a minute
-  still belongs there when it saturates every core — say so, rather than
-  quoting a duration that looks too small to justify the ignore. Keep both the
-  reason and the timing current.
+- An ignored test declares its tier and its measured time in its own reason:
+  `#[ignore = "tier=isolated|population|soak; ~Ns; why"]`. That tag *is* the
+  registration — `scripts/tests.sh` derives the tiers from it, and `--check`
+  fails when a tag is missing, malformed, or names a test cargo does not ignore.
+  A test that finishes in well under a minute still belongs below the unit tier
+  when it saturates every core or flips a force-changing global; say which.
+- Isolation follows *what the global does*, not how long the test takes. A
+  global that merely scales a rate (physical mode, disk drag) whose effect the
+  assertions are insensitive to: take the `SimMode`/`DiskDragMode` guard and run
+  in-process. A global that changes the forces every `advance` sees (`GAS_DISK`
+  in `migration.rs`): the test must run in its own process, which is the
+  `isolated` tier — a mutex cannot fix that case, because every test that
+  advances would have to take it.
 - Bit-exactness matters: force and save tests pin that parallel paths reproduce
   serial results exactly (see `account_gw_loss_matches_full_scan` and the
   `copy_from` allocation-reuse tests). Follow that pattern for new code.
@@ -48,8 +59,8 @@ cases, see `AGENTS.test-authoring.md`.
 
 ## Boundaries
 
-- Do not relax `#[ignore]` or shuffle the slow-test list without updating
-  `scripts/ci-slow.sh`.
+- Never move a test between tiers with a bare `#[ignore]`: write the
+  `tier=...; ~Ns` tag, then run `scripts/tests.sh --check`.
 - Do not write tests whose result depends on the rayon thread count (results
   must be bit-identical regardless).
 - Do not flip `physical_mode` without the `SimMode` guard.

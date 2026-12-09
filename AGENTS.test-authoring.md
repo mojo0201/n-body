@@ -32,9 +32,11 @@ with a test that would have caught it:
    deterministic (re-run at another thread count), record the measured numbers
    and the drift in the test comment and raise the calibration as a decision.
    Never widen a pin to make a regression disappear.
-7. If the only reproduction is slow, put it in the `#[ignore]` set with its
-   measured time, add it to `scripts/ci-slow.sh`, and say in the doc comment why
-   the cheap fixtures cannot reach it.
+7. If the only reproduction is slow, give it an
+   `#[ignore = "tier=population|soak; ~Ns; why"]` tag with its measured time and
+   say in the doc comment why the cheap fixtures cannot reach it. The tag is the
+   registration; `scripts/tests.sh --check` fails on an untagged or malformed
+   ignore.
 
 ## The case checklist
 

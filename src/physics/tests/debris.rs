@@ -756,6 +756,7 @@ fn cull_kills_iso_at_cull_distance() {
 // o — Belt spawning, bulk density, mean-anomaly sampling
 // ===========================================================================
 #[test]
+#[ignore = "tier=population; ~31s; 300 spawns, each a full early-evolution integration; saturates the rayon pool"]
 fn belt_spec_returns_belt_for_half_of_systems() {
     // Belts should appear in about half of generated systems. The intrinsic
     // occurrence is ~0.80 for main-sequence primaries (0.90 for the young),
@@ -886,6 +887,7 @@ fn ices_are_lighter_than_rocks() {
 }
 
 #[test]
+#[ignore = "tier=population; ~18s; 200 spawns, each a full early-evolution integration"]
 fn belt_dwarf_planets_use_dwarf_kind() {
     // A belt body's kind is DwarfPlanet exactly when its mass falls in
     // the dwarf-planet window; outside that band it is a plain Planet.
@@ -934,6 +936,7 @@ fn belt_classification_uses_thresholds() {
 }
 
 #[test]
+#[ignore = "tier=population; ~13s; spawns random systems and the Solar-System preset, checking every belt tracer"]
 fn classify_small_body_matches_belt_spawn() {
     // Spawned belt bodies must already carry the kind that
     // classify_small_body would assign to them, both for random seeds

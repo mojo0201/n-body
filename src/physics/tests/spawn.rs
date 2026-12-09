@@ -14,14 +14,17 @@
 //! `TAU` is written fully qualified (`std::f64::consts::TAU`) below, matching
 //! the existing style here; the bare name is not in scope via the globs.
 //!
-//! Six `#[ignore]`d tests (`g_ic_primary_diversity`,
+//! Ten `#[ignore]`d tests here each run 200–4 000 full `spawn_system` draws
+//! (`g_ic_primary_mix_realistic`, `g_ic_primary_diversity`,
 //! `g_ic_hot_jupiter_rate`, `g_ic_imf_median_mass`,
 //! `hierarchical_stars_respect_stability_limit`,
-//! `spawn_triples_and_quadruples_exist`,
-//! `inclined_s_type_pair_survives_early_evolution`) each run 1 000–4 000 full
-//! `spawn_system` draws. A draw is not cheap — it runs the early-evolution
-//! integrator — so the tests take a minute or more each. Run them with:
-//!     cargo test --lib physics::tests::spawn -- --ignored
+//! `spawn_triples_and_quadruples_exist`, `s_evolved_remnants_produce_debris`,
+//! `spawn_bd_binaries_exist`,
+//! `spawn_locks_hot_planets_and_leaves_distant_ones_free`, and
+//! `inclined_s_type_pair_survives_early_evolution`). A draw is not cheap — it
+//! runs the early-evolution integrator — so they carry `tier=population`
+//! (the inclined pair is `isolated`). Run them with
+//! `scripts/tests.sh --tier population`.
 
 use super::super::*;
 use super::shared::*;
@@ -64,7 +67,7 @@ fn g_ic_random_architecture_sane() {
 /// one of the three `sample_primary` branches (stellar / BD draw) or the
 /// `remnant_of` conversion has stopped firing.
 #[test]
-#[ignore = "1 500 draws, each a full early-evolution integration; ~58 s, and saturates the rayon pool. Run with -- --ignored"]
+#[ignore = "tier=population; ~58s; 1 500 draws, each a full early-evolution integration; saturates the rayon pool"]
 fn g_ic_primary_diversity() {
     let mut seen = [false; 5];
     for seed in 0..1500u128 {
@@ -368,6 +371,7 @@ fn g_ic_primary_imf_mass_vs_remnant_split() {
 /// on purpose: the remnant rate depends on the uniform-in-lifetime draw,
 /// `AGE_UNIVERSE_GYR`, and the per-mass `star_total_life_gyr`.
 #[test]
+#[ignore = "tier=population; ~37s; 3 000 draws of 3 bodies, each a full early-evolution integration; saturates the rayon pool"]
 fn g_ic_primary_mix_realistic() {
     let n = 3000u128;
     let (mut ms, mut bd, mut wd, mut ns, mut bh) = (0, 0, 0, 0, 0);
@@ -399,7 +403,7 @@ fn g_ic_primary_mix_realistic() {
 /// degenerating to a uniform draw. A median outside [0.2, 0.6] points to a
 /// wrong endpoint or exponent.
 #[test]
-#[ignore = "1 000 spawns, each a full early-evolution integration; ~33 s, and saturates the rayon pool. Run with -- --ignored"]
+#[ignore = "tier=population; ~33s; 1 000 spawns, each a full early-evolution integration; saturates the rayon pool"]
 fn g_ic_imf_median_mass() {
     let mut ms: Vec<f64> = Vec::new();
     for seed in 0..1000u128 {
@@ -424,7 +428,7 @@ fn g_ic_imf_median_mass() {
 /// Jupiters — too few to tell a 1 % rate from zero. 4000 doubles the host
 /// count for about a minute more.
 #[test]
-#[ignore = "4 000 draws, each a full early-evolution integration; ~174 s. Run with -- --ignored"]
+#[ignore = "tier=population; ~174s; 4 000 draws, each a full early-evolution integration; saturates the rayon pool"]
 fn g_ic_hot_jupiter_rate() {
     let au = au_in_gm();
     let (mut hosts, mut hj) = (0u32, 0u32);
@@ -2233,6 +2237,7 @@ fn wide_bd_companion_channel_fires() {
 /// that is ~100 draws, so "more than 5" is a very safe floor that still
 /// catches a total failure of the BD-binary branch in `spawn_companion`.
 #[test]
+#[ignore = "tier=population; ~53s; 500 spawns, each a full early-evolution integration; saturates the rayon pool"]
 fn spawn_bd_binaries_exist() {
     let mut n = 0;
     for seed in 0..500u128 {
@@ -2533,7 +2538,7 @@ fn outer_companion_separations_match_the_wide_binary_law() {
 /// safe bound given ~46 % of FGK stars are binary and the triple/quad
 /// probabilities stack on top.
 #[test]
-#[ignore = "4 000 draws, each a full early-evolution integration; ~170 s. Run with -- --ignored"]
+#[ignore = "tier=population; ~170s; 4 000 draws, each a full early-evolution integration; saturates the rayon pool"]
 fn spawn_triples_and_quadruples_exist() {
     let (mut hosts, mut triples, mut quads) = (0u32, 0u32, 0u32);
     for seed in 0..4000u128 {
@@ -2567,7 +2572,7 @@ fn spawn_triples_and_quadruples_exist() {
 /// the Mardling–Aarseth stability check with a healthy safety margin;
 /// a failure means `plan_outer_star` is producing unstable hierarchies.
 #[test]
-#[ignore = "3 000 draws, each a full early-evolution integration; ~107 s. Run with -- --ignored"]
+#[ignore = "tier=population; ~107s; 3 000 draws, each a full early-evolution integration; saturates the rayon pool"]
 fn hierarchical_stars_respect_stability_limit() {
     for seed in 0..3000u128 {
         let mut b = Bodies::with_capacity(20);
@@ -2908,7 +2913,7 @@ fn s_type_discs_are_misaligned() {
 /// the slow companion to `s_type_discs_are_misaligned`: the static initial
 /// conditions are checked there, the dynamics here.
 #[test]
-#[ignore = "runs the full early-evolution relaxation on a young inclined pair; run with -- --ignored"]
+#[ignore = "tier=isolated; ~6s; full early-evolution relaxation on a young inclined pair; saturates the rayon pool"]
 fn inclined_s_type_pair_survives_early_evolution() {
     for seed in 0..2000u128 {
         let mut b = Bodies::with_capacity(60);
@@ -4054,6 +4059,7 @@ fn c_system_reach_and_extent() {
 /// is currently probabilistic and the simpler "at least one" catches total
 /// failure of the evolved belt path.
 #[test]
+#[ignore = "tier=population; ~56s; 500 spawns, each a full early-evolution integration; saturates the rayon pool"]
 fn s_evolved_remnants_produce_debris() {
     let (mut n_rem, mut n_with) = (0u32, 0u32);
     for seed in 0..500u128 {
@@ -4095,6 +4101,7 @@ fn s_evolved_remnants_produce_debris() {
 /// their despinning time is longer than the system's age, and capping them at
 /// corotation would be unphysical (Jupiter is supersynchronous).
 #[test]
+#[ignore = "tier=population; ~43s; 300 spawns, each a full early-evolution integration; saturates the rayon pool"]
 fn spawn_locks_hot_planets_and_leaves_distant_ones_free() {
     let mut hot = 0u32;
     let mut far = 0u32;

@@ -5,7 +5,7 @@ use super::shared::*;
 
 /// Solar system: 500 steps, exact conservation (no mergers, no escapes).
 #[test]
-#[ignore = "500 steps over the full belt+comet solar preset; ~30 s, and saturates the rayon pool. Run with -- --ignored"]
+#[ignore = "tier=soak; ~30s; 500 steps over the full belt+comet solar preset; saturates the rayon pool"]
 fn ak_fuzz_solar_conservation() {
     let steps = fuzz_iters(500);
     let mut b = Bodies::with_capacity(16);

@@ -18,9 +18,22 @@ Build and run:
 
 Test:
 
-- `cargo test --lib` — 998 headless tests; 19 are `#[ignore]`d.
-- `scripts/ci-slow.sh` — the 19 ignored slow tests, run serially, ~29 min. Use before a release or when touching the spawner, early-evolution, or moon code.
-- `scripts/ci.sh` — the whole gate: clippy, rustfmt, unit tests, release headless, CLI contract, examples build, sweep.sh format. Run before pushing.
+- `cargo test --lib` — 968 unit tests (~50 s on 12 cores). Each ignored test
+  declares its tier in its own reason (`tier=isolated|population|soak; ~Ns; why`),
+  so this command *is* the unit tier by construction.
+- `scripts/tests.sh --tier isolated|population|soak` — the 29 ignored tests, one
+  process each, timed against the `~Ns` in their tag. `--all` runs every tier,
+  `--list` prints the table, `--check` verifies the tags against the crate's
+  `#[ignore]` set, `--audit` times every unit test and fails on anything over
+  `--max`. Use `--tier population` when touching the spawner or early evolution,
+  `--tier soak` for the integrator, presets or moon code, `--all` before a
+  release. CI runs both tiers on every physics push (`.github/workflows/physics.yml`)
+  and weekly.
+- `scripts/ci.sh` — the whole gate, in this order: rustfmt, clippy, rustdoc, the
+  unit suite, the binary-target suite (`cargo test --bins`, the only place the
+  five render-thread regressions run), the isolated tier, a release build of
+  every bin, the headless CLI contract, the examples build, and sweep.sh format.
+  Every cargo call is `--locked`. Run before pushing.
 
 Lint and format:
 
@@ -28,8 +41,11 @@ Lint and format:
 - `cargo fmt` / `cargo fmt --check` — the tree is rustfmt-clean and `scripts/ci.sh` enforces `cargo fmt --check`; keep new code formatted.
 
 Toolchain notes: edition 2024 (let-chains `if let ... && ...` are used throughout);
-`.cargo/config.toml` builds with `-C target-cpu=native`, so binaries are tied to the
-machine that built them.
+`rust-toolchain.toml` pins the compiler the gate is measured against (bump it
+deliberately, and bump `RUST_VERSION` in `.github/workflows/ci.yml` with it);
+`.cargo/config.toml` builds with `-C target-cpu=native`, so local binaries are tied
+to the machine that built them, while CI sets `RUSTFLAGS=-C target-cpu=x86-64-v3`
+so its cache is portable across the runner pool.
 
 ## Project structure
 
@@ -70,4 +86,5 @@ Two threads share `Bodies` behind a mutex:
 ## Git workflow
 
 - Small, single-purpose commits titled `type: summary` (e.g. `fix:`, `perf:`); linear history on `main`.
-- Run `scripts/ci.sh` before merging, and `scripts/ci-slow.sh` for physics/spawn/moon changes.
+- Run `scripts/ci.sh` before merging, and `scripts/tests.sh --all` (or the
+  matching tier) for physics/spawn/moon changes.

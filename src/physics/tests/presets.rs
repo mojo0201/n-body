@@ -14,8 +14,9 @@
 //! `moon_impact_staged_path_reaches_a_lunar_moon` (60 release + 1200 accretion
 //! + completion, ~103 s), `moon_impact_natural_assembly_reaches_a_canonical_moon`
 //! (the full gas phase, ~46 s), and `hot_jupiter_scenario_reaches_the_cavity`
-//! (the forced 3 -> 0.05 AU migration, ~1 s). Run them with:
-//!     cargo test --lib physics::tests::presets -- --ignored
+//! (the forced 3 -> 0.05 AU migration, ~1 s). Each test's
+//! `#[ignore = "tier=...; ~Ns; why"]` tag says which tier it belongs to; run
+//! them with `scripts/tests.sh --tier soak` (or `--grep presets`).
 //!
 //! One test (`every_preset_spawns_and_runs`) requires `parse_body_kind`
 //! in `presets.rs` to accept every `kind` the JSONs use; an unknown kind
@@ -166,7 +167,7 @@ fn preset_summary_matches_the_preset_it_describes() {
 }
 
 #[test]
-#[ignore = "every preset x 100 steps, including the full solar preset's belts, comets and rings; ~40 s, and saturates the rayon pool. Run with -- --ignored"]
+#[ignore = "tier=soak; ~40s; every preset x 100 steps, including the full solar preset's belts, comets and rings; saturates the rayon pool"]
 fn every_preset_spawns_and_runs() {
     // The single broadest smoke test: every preset must produce a non-empty
     // system, and 100 steps must not blow up or kill a body. Panics with
@@ -1092,22 +1093,24 @@ fn moons_sit_well_inside_the_parent_hill_sphere() {
 }
 
 #[test]
-#[ignore = "10 000 integration steps over the full solar preset; ~544 s. Run with -- --ignored"]
+#[ignore = "tier=soak; ~272s; 5 000 integration steps over the full solar preset (≈19 lunar orbits)"]
 fn moon_stays_bound_and_parented() {
-    // Ten thousand steps is long enough for a broken integrator or a
-    // wrong-mu `push_orbit` to eject the Moon; a correct one keeps the
-    // distance within a factor of two of the initial separation. The parent
-    // cache is rebuilt every step, so the same loop also catches a close pass
-    // to another body stealing the Moon.
+    // Five thousand steps — 19 lunar orbits — is long enough for a broken
+    // integrator or a wrong-mu `push_orbit` to eject the Moon; a correct one
+    // keeps the distance within a factor of two of the initial separation. The
+    // parent cache is rebuilt every step, so the same loop also catches a close
+    // pass to another body stealing the Moon. (It was 10 000 steps until the
+    // tiers landed; 38 orbits cost twice as much for a horizon the failure
+    // modes cannot distinguish.)
     //
     // Both properties share one loop because a single `advance` over the full
     // solar preset costs ~54 ms: as two tests this paid that twice, and the
-    // pair was 58 % of `scripts/ci-slow.sh`'s wall time for one loop's worth
+    // pair was 58 % of the old slow suite's wall time for one loop's worth
     // of signal.
     let mut b = Bodies::with_capacity(0);
     spawn_solar_system(&mut b);
     let a0 = 0.0025695 * au_in_gm();
-    for step in 0..10_000 {
+    for step in 0..5_000 {
         advance(&mut b, DT);
         let e = find_named(&b, "Earth").expect("Earth vanished");
         let m = find_named(&b, "Moon").unwrap_or_else(|| panic!("Moon vanished at step {step}"));
@@ -2705,6 +2708,7 @@ fn preset_hot_jupiter_spawns_locked() {
 }
 
 #[test]
+#[ignore = "tier=soak; ~96s; 256 copies of the Solar preset (≈256 000 bodies) spawned and finalised end to end"]
 fn spawn_solar_systems_respects_max_bodies() {
     let mut b = Bodies::with_capacity(0);
     spawn_solar_systems(&mut b, MAX_SOLAR_SYSTEMS);
@@ -3634,7 +3638,7 @@ fn moon_disk_condenses_over_steps() {
 /// `examples/check_moon_natural.rs` (measured 0.84 M_Moon at 3.2 R_E, e 0.01,
 /// after the live-path inner-edge guard).
 #[test]
-#[ignore = "natural Moon assembly smoke; ~2 min (6 000 live-disk steps)"]
+#[ignore = "tier=isolated; ~12s; natural Moon assembly smoke (6 000 live-disk steps); saturates the rayon pool"]
 fn moon_impact_natural_assembly_smoke() {
     let _mode = physical();
     let sc = find_scenario("moon_impact").unwrap();
@@ -3889,7 +3893,7 @@ fn moon_live_completion_keeps_the_collision_day() {
 /// path is the live impact + pebble accretion; this path is no longer used by
 /// the app but still exercises the scenario's completion machinery.)
 #[test]
-#[ignore = "end-to-end physical Moon disk + 30-year stability; ~103 s."]
+#[ignore = "tier=soak; ~103s; end-to-end physical Moon disk + 30-year stability"]
 fn moon_impact_staged_path_reaches_a_lunar_moon() {
     let _mode = physical();
     let sc = find_scenario("moon_impact").unwrap();
@@ -4277,7 +4281,7 @@ fn moon_impact_matches_the_canonical_geometry() {
 /// gas end: 0.84 M_Moon at 3.23 R⊕, e 0.01, Earth day 5.95 h, 0.55 M_Moon of
 /// bound leftovers.
 #[test]
-#[ignore = "full gas-phase Moon assembly; ~2 min (59 000 live-disk steps)"]
+#[ignore = "tier=isolated; ~46s; full gas-phase Moon assembly (59 000 live-disk steps); saturates the rayon pool"]
 fn moon_impact_natural_assembly_reaches_a_canonical_moon() {
     let _mode = physical();
     let sc = find_scenario("moon_impact").unwrap();
@@ -4475,7 +4479,7 @@ fn stellar_death_scenario_planet_survives_the_agb() {
 /// (which uses the 5 Myr star's natural, nearly-dispersed disk and only checks
 /// the direction); it is ignored because it toggles the process-wide disk.
 #[test]
-#[ignore = "forced gas disk + full 3->0.05 AU migration; ~140k steps"]
+#[ignore = "tier=isolated; ~1s; forced gas disk + full 3->0.05 AU migration; flips the process-global gas disk"]
 fn hot_jupiter_scenario_reaches_the_cavity() {
     let _mode = physical();
     set_gas_disk(true);

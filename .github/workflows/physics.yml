@@ -1,0 +1,140 @@
+name: Physics tiers
+
+# The expensive half of the suite, split by trigger:
+#
+#   population  statistics over N spawn draws (rates, IMF, diversity, stability
+#               limits). ~16 min on 12 cores.
+#   soak        long-horizon and full-preset integration (drift, lunar
+#               stability, Moon assembly, the 256k-body cluster). ~19 min on
+#               12 cores.
+#
+# Both jobs run in parallel on their own runner, so a physics change costs
+# max(population, soak) wall time instead of the ~29 min the serial ci-slow.sh
+# took — and it runs on every physics push rather than once a week. The tier
+# membership lives in the tests themselves (`#[ignore = "tier=..."]`), so
+# `scripts/tests.sh --check` is what keeps this file honest.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/physics/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "scripts/tests.sh"
+      - ".github/workflows/physics.yml"
+  pull_request:
+    paths:
+      - "src/physics/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "scripts/tests.sh"
+      - ".github/workflows/physics.yml"
+  # A dormant repository still gets the guards run weekly.
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      tier:
+        description: "Tier to run"
+        type: choice
+        options: [all, population, soak]
+        default: all
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+  # Keep in sync with .github/workflows/ci.yml and rust-toolchain.toml.
+  RUST_VERSION: "1.99.1"
+  RUSTFLAGS: "-C target-cpu=x86-64-v3"
+
+jobs:
+  population:
+    # `scripts/tests.sh --tier population`: statistics over N spawn draws.
+    if: github.event_name != 'workflow_dispatch' || inputs.tier != 'soak'
+    runs-on: ubuntu-24.04
+    # ~16 min on 12 cores; the 4-vCPU runner rebuilds the workspace and is
+    # 2-3x slower per test.
+    timeout-minutes: 90
+    concurrency:
+      group: physics-population-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      # Its own cache key: `rust-cache` includes the job id by default, and the
+      # gate's clippy/dev artifacts are not what a `cargo test` run wants.
+      - uses: Swatinem/rust-cache@v2
+      - name: Population tier
+        shell: bash
+        run: |
+          set -o pipefail
+          scripts/tests.sh --tier population 2>&1 | tee "$RUNNER_TEMP/population.log"
+      - name: Keep the timing table
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: population-log
+          path: ${{ runner.temp }}/population.log
+          retention-days: 14
+
+  soak:
+    # `scripts/tests.sh --tier soak`: long-horizon and full-preset integration.
+    if: github.event_name != 'workflow_dispatch' || inputs.tier != 'population'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    concurrency:
+      group: physics-soak-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Soak tier
+        shell: bash
+        run: |
+          set -o pipefail
+          scripts/tests.sh --tier soak 2>&1 | tee "$RUNNER_TEMP/soak.log"
+      - name: Keep the timing table
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: soak-log
+          path: ${{ runner.temp }}/soak.log
+          retention-days: 14
+
+  audit:
+    # Times every unit test. This is the anti-rot mechanism for the unit tier:
+    # a test that drifts past the budget (one 96-second test used to live here,
+    # 42 % of the whole suite's wall time) shows up as a failure with its name,
+    # instead of being discovered by accident later. Weekly only: it runs ~970
+    # processes.
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.tier == 'all')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Unit-tier budget
+        shell: bash
+        run: |
+          set -o pipefail
+          scripts/tests.sh --audit 2>&1 | tee "$RUNNER_TEMP/audit.log"
+      - name: Keep the audit
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: audit-log
+          path: ${{ runner.temp }}/audit.log
+          retention-days: 14
