@@ -126,7 +126,6 @@ impl SimState {
 
         let orbit_out = self.orbit_lines_for_frame(&b, shared, replaying, vp);
         let comet_tail_verts = self.build_render_instances(&b, gfx, vp, positions.as_ref());
-        let flashes_active = !b.flashes.is_empty();
         let n_bodies = b.len();
         if timing_log {
             self.last_comets = b.origin.iter().filter(|&&o| o.has_coma()).count();
@@ -138,7 +137,6 @@ impl SimState {
         }
         FrameData {
             full_output,
-            flashes_active,
             n_bodies,
             new_title,
             trail_snapshot,
@@ -192,10 +190,9 @@ impl SimState {
     /// only runs on a redraw. With the simulation paused (the usual state while
     /// scrubbing) nothing else in this predicate is true, so omitting
     /// `playing` froze the replay after `IDLE_FRAMES` frames.
-    pub(super) fn is_busy(&self, flashes_active: bool, repaint_now: bool) -> bool {
+    pub(super) fn is_busy(&self, repaint_now: bool) -> bool {
         !self.paused
             || self.spawn_job.is_some()
-            || flashes_active
             || self.follow
             || self.replay.as_ref().is_some_and(|r| r.playing)
             || repaint_now
@@ -486,19 +483,15 @@ mod tests {
     fn a_playing_replay_keeps_the_frame_loop_awake() {
         let mut sim = SimState::new();
         sim.paused = true;
-        assert!(!sim.is_busy(false, false), "an idle paused app must sleep");
+        assert!(!sim.is_busy(false), "an idle paused app must sleep");
         sim.replay = Some(Replay {
             time: 0.0,
             playing: true,
         });
-        assert!(sim.is_busy(false, false), "a playing replay froze");
+        assert!(sim.is_busy(false), "a playing replay froze");
         sim.replay.as_mut().unwrap().playing = false;
-        assert!(!sim.is_busy(false, false));
-        assert!(sim.is_busy(true, false), "a flash keeps the scene moving");
-        assert!(
-            sim.is_busy(false, true),
-            "egui asked for an immediate repaint"
-        );
+        assert!(!sim.is_busy(false));
+        assert!(sim.is_busy(true), "egui asked for an immediate repaint");
     }
 
     /// A bulk delete compacts the arrays. Following a body whose old index is

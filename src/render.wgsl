@@ -5,7 +5,6 @@
 //   BodyInstance   <-> struct Instance
 //   OrbitVertex    <-> struct OrbitIn
 //   CometVertex    <-> struct CometIn
-//   FlashInstance  <-> struct FlashIn
 //   DustVertex     <-> struct DustIn
 //   GlowInstance   <-> struct GlowIn
 //   HzInstance     <-> struct HzIn
@@ -14,7 +13,7 @@
 //   dust centres   <-> struct DustFields (256 x vec4)
 //
 // All positions are 3D; the camera rotates them into view space (see `Camera`).
-// Bind groups: group 0 is one camera uniform. Bodies, flashes, dust, glow,
+// Bind groups: group 0 is one camera uniform. Bodies, dust, glow,
 // habitable-zone shells, black holes and trails use the "relative" camera
 // (pos = 0, positions pre-subtracted on the CPU in f64); orbit lines use the
 // "world" camera. Dust also reads group 1, the per-field centres
@@ -353,51 +352,6 @@ fn fs_ring(in: RingOut) -> @location(0) vec4<f32> {
     return vec4<f32>(in.color * alpha, alpha);
 }
 
-// -------- Flash rings (instanced quads) --------
- 
-struct FlashIn {
-    @location(0) pos: vec3<f32>,
-    @location(1) radius: f32,
-    @location(2) progress: f32,
-};
- 
-struct FlashOut {
-    @builtin(position) clip_pos: vec4<f32>,
-    @location(0) local: vec2<f32>,
-    @location(1) progress: f32,
-};
- 
-@vertex
-fn vs_flash(@builtin(vertex_index) vi: u32, inst: FlashIn) -> FlashOut {
-    let fx = f32(vi & 1u) * 2.0 - 1.0;
-    let fy = f32((vi >> 1u) & 1u) * 2.0 - 1.0;
-    let corner = vec2<f32>(fx, fy);
-    var v = to_view(inst.pos);
-    v = vec3<f32>(v.xy + corner * inst.radius, v.z);
-    var out: FlashOut;
-    out.clip_pos = view_clip(v);
-    out.local = corner;
-    out.progress = inst.progress;
-    return out;
-}
- 
-// Expanding, fading ring: starts at 10 % of the radius, grows to 95 %.
-@fragment
-fn fs_flash(in: FlashOut) -> @location(0) vec4<f32> {
-    let d = length(in.local);
-    if d > 1.0 {
-        discard;
-    }
-    let ring_pos = 0.1 + 0.85 * in.progress;
-    let ring_w = 0.18;
-    let ring_alpha = smoothstep(ring_w, 0.0, abs(d - ring_pos));
-    let alpha = ring_alpha * (1.0 - in.progress) * 0.9;
-    if alpha < 0.01 {
-        discard;
-    }
-    return vec4<f32>(1.0, 0.95, 0.7, alpha);
-}
- 
 // -------- Dust grains (instanced soft points, additive) --------
 //
 // One instance per tracer grain. `pos` is relative to the field's primary at

@@ -1,7 +1,7 @@
 //! wgpu renderer for the 2D scene: instanced quads for bodies, a line-list
-//! for orbit and trail vertices, instanced quads for collision flashes,
-//! instanced soft points for dust grains, additive glow halos around luminous
-//! bodies, and a ray-traced quad per black hole.
+//! for orbit and trail vertices, instanced soft points for dust grains,
+//! additive glow halos around luminous bodies, and a ray-traced quad per
+//! black hole.
 //!
 //! Layout contract
 //! ---------------
@@ -14,7 +14,6 @@
 //! ---------
 //!   * `body_pipeline`  - instanced triangle strip, one quad per body.
 //!   * `orbit_pipeline` - line list, used for orbit lines and trails.
-//!   * `flash_pipeline` - instanced triangle strip, one ring per flash.
 //!   * `dust_pipeline`  - instanced triangle strip, one ~1 px soft point per
 //!     tracer grain, additive blending.
 //!   * `glow_pipeline`  - instanced triangle strip, one additive halo per
@@ -32,9 +31,9 @@
 //!
 //! Cameras
 //! -------
-//! `camera_bg` is the *relative* camera (pos = 0): bodies, flashes, dust,
-//! glow, black holes, habitable-zone shells and trails are pre-subtracted by
-//! the camera on the CPU in f64, which keeps f32 precision when zoomed in.
+//! `camera_bg` is the *relative* camera (pos = 0): bodies, dust, glow, black
+//! holes, habitable-zone shells and trails are pre-subtracted by the camera on
+//! the CPU in f64, which keeps f32 precision when zoomed in.
 //! `orbit_camera_bg` is the *world* camera, used only by orbit lines and comet
 //! tails (their vertices are built elsewhere in absolute f32 coordinates).
 
@@ -97,15 +96,6 @@ pub struct BodyInstance {
 pub struct OrbitVertex {
     pub pos: [f32; 3],
     pub color: [u8; 4],
-}
-
-/// One collision flash. Stride 20.
-#[repr(C)]
-#[derive(Copy, Clone, Pod, Zeroable)]
-pub struct FlashInstance {
-    pub pos: [f32; 3],
-    pub radius: f32,
-    pub progress: f32,
 }
 
 /// One dust grain. `pos` is relative to the field's primary at upload time,
@@ -272,25 +262,6 @@ const ORBIT_ATTRIBUTES: &[wgpu::VertexAttribute] = &[
         format: wgpu::VertexFormat::Unorm8x4,
         offset: 12,
         shader_location: 1,
-    },
-];
-
-/// `FlashInstance`: pos, radius, progress.
-const FLASH_ATTRIBUTES: &[wgpu::VertexAttribute] = &[
-    wgpu::VertexAttribute {
-        format: wgpu::VertexFormat::Float32x3,
-        offset: 0,
-        shader_location: 0,
-    },
-    wgpu::VertexAttribute {
-        format: wgpu::VertexFormat::Float32,
-        offset: 12,
-        shader_location: 1,
-    },
-    wgpu::VertexAttribute {
-        format: wgpu::VertexFormat::Float32,
-        offset: 16,
-        shader_location: 2,
     },
 ];
 
@@ -1194,14 +1165,7 @@ pub struct Renderer {
     glow_count: u32,
     glow_scratch: Vec<GlowInstance>,
 
-    // Flashes.
-    flash_pipeline: wgpu::RenderPipeline,
-    flash_buf: wgpu::Buffer,
-    flash_capacity: u64,
-    flash_instance_count: u32,
-    flash_scratch: Vec<FlashInstance>,
-
-    // Cameras: relative (bodies, flashes, dust) and world (orbits, trails).
+    // Cameras: relative (bodies, dust) and world (orbits, trails).
     camera_buf: wgpu::Buffer,
     camera_bg: wgpu::BindGroup,
     orbit_camera_buf: wgpu::Buffer,
@@ -1241,7 +1205,6 @@ const INITIAL_BODY_INSTANCES: u64 = 1024 * 16;
 const INITIAL_ORBIT_BYTES: u64 = 1024 * 1024;
 const INITIAL_TRAIL_BYTES: u64 = 1024 * 16;
 const INITIAL_COMET_TAIL_BYTES: u64 = 1024 * 16;
-const INITIAL_FLASH_BYTES: u64 = 1024 * 64;
 const INITIAL_GLOW_INSTANCES: u64 = 256;
 const INITIAL_HZ_INSTANCES: u64 = 64;
 const INITIAL_RING_INSTANCES: u64 = 64;
@@ -1450,46 +1413,6 @@ fn create_ring_pipeline(ctx: &PipelineContext) -> wgpu::RenderPipeline {
         fragment: Some(wgpu::FragmentState {
             module: shader,
             entry_point: Some("fs_ring"),
-            targets: &[blend_target(format)],
-            compilation_options: Default::default(),
-        }),
-        primitive: wgpu::PrimitiveState {
-            topology: wgpu::PrimitiveTopology::TriangleStrip,
-            ..Default::default()
-        },
-        depth_stencil: None,
-        multisample: msaa_state,
-        multiview_mask: None,
-        cache: None,
-    })
-}
-
-/// Collision flashes.
-fn create_flash_pipeline(ctx: &PipelineContext) -> wgpu::RenderPipeline {
-    let device = ctx.device;
-    let shader = &ctx.shader;
-    let pipeline_layout = &ctx.layout;
-    let msaa_state = ctx.msaa;
-    let format = ctx.format;
-    // ---- Flash pipeline ----
-    let flash_instance_layout = wgpu::VertexBufferLayout {
-        array_stride: std::mem::size_of::<FlashInstance>() as u64,
-        step_mode: wgpu::VertexStepMode::Instance,
-        attributes: FLASH_ATTRIBUTES,
-    };
-
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("flash-pipeline"),
-        layout: Some(pipeline_layout),
-        vertex: wgpu::VertexState {
-            module: shader,
-            entry_point: Some("vs_flash"),
-            buffers: &[Some(flash_instance_layout)],
-            compilation_options: Default::default(),
-        },
-        fragment: Some(wgpu::FragmentState {
-            module: shader,
-            entry_point: Some("fs_flash"),
             targets: &[blend_target(format)],
             compilation_options: Default::default(),
         }),
@@ -1839,7 +1762,6 @@ impl Renderer {
         let orbit_pipeline = create_orbit_pipeline(&ctx);
         let hz_pipeline = create_hz_pipeline(&ctx);
         let ring_pipeline = create_ring_pipeline(&ctx);
-        let flash_pipeline = create_flash_pipeline(&ctx);
         let (dust_pipeline, dust_fields_buf, dust_fields_bg) = create_dust_resources(&ctx);
         let comet_pipeline = create_comet_pipeline(&ctx);
         let glow_pipeline = create_glow_pipeline(&ctx);
@@ -1871,8 +1793,6 @@ impl Renderer {
         let trail_buf = create_vertex_buffer(device, "trail", trail_capacity);
         let comet_tail_capacity = INITIAL_COMET_TAIL_BYTES;
         let comet_tail_buf = create_vertex_buffer(device, "comet-tail", comet_tail_capacity);
-        let flash_capacity = INITIAL_FLASH_BYTES;
-        let flash_buf = create_vertex_buffer(device, "flash", flash_capacity);
         // Glow is one instance per luminous body, so a few hundred slots
         // is plenty at every realistic n.
         let glow_capacity: u64 =
@@ -1928,11 +1848,6 @@ impl Renderer {
             blackhole_capacity,
             blackhole_count: 0,
             blackhole_scratch: Vec::new(),
-            flash_pipeline,
-            flash_buf,
-            flash_capacity,
-            flash_instance_count: 0,
-            flash_scratch: Vec::new(),
             camera_buf,
             camera_bg,
             orbit_camera_buf,
@@ -1953,8 +1868,8 @@ impl Renderer {
         }
     }
 
-    /// Upload both camera uniforms: relative (pos = 0) for bodies, flashes,
-    /// dust, glow, black holes and trails; world (pos = cam) for orbit lines.
+    /// Upload both camera uniforms: relative (pos = 0) for bodies, dust, glow,
+    /// black holes and trails; world (pos = cam) for orbit lines.
     pub fn update_camera(&self, queue: &wgpu::Queue, view: &View3, viewport: [f32; 2]) {
         let r = view.rot();
         let row = |k: usize| [r[k][0] as f32, r[k][1] as f32, r[k][2] as f32, 0.0];
@@ -1985,7 +1900,6 @@ impl Renderer {
         self.build_body_instances(b, view, positions);
         self.build_hz_instances(b, view, positions);
         self.build_ring_instances(b, view, positions);
-        self.build_flash_instances(b, view, zoom);
         self.build_glow_instances(b, view, zoom, positions);
         self.build_black_hole_instances(b, view, zoom, positions);
         self.update_dust(b, view, vp, positions);
@@ -2202,33 +2116,6 @@ impl Renderer {
         }
         self.ring_far_count = far_count as u32;
         self.ring_count = self.ring_scratch.len() as u32;
-    }
-
-    /// Collision flashes, with a minimum on-screen size.
-    fn build_flash_instances(&mut self, b: &Bodies, view: &View3, zoom: f32) {
-        let cam = view.cam;
-        let nf = b.flashes.len();
-        self.flash_scratch.clear();
-        self.flash_instance_count = nf as u32;
-        if nf > 0 {
-            if self.flash_scratch.capacity() < nf {
-                self.flash_scratch
-                    .reserve(nf - self.flash_scratch.capacity());
-            }
-            let min_px_world = 8.0 / zoom.max(1e-6) as f64;
-            for f in &b.flashes {
-                let r = f.r0.max(min_px_world);
-                self.flash_scratch.push(FlashInstance {
-                    pos: [
-                        (f.x - cam[0]) as f32,
-                        (f.y - cam[1]) as f32,
-                        (f.z - cam[2]) as f32,
-                    ],
-                    radius: r as f32,
-                    progress: (f.age / f.life) as f32,
-                });
-            }
-        }
     }
 
     /// One halo per luminous body. Radius and intensity are per-kind: stars
@@ -2515,26 +2402,6 @@ impl Renderer {
             queue.write_buffer(&self.ring_buf, 0, bytemuck::cast_slice(&self.ring_scratch));
         }
 
-        // ---- Flashes ----
-        let nf = self.flash_instance_count as u64;
-        if nf > 0 {
-            let byte_len = nf * std::mem::size_of::<FlashInstance>() as u64;
-            if byte_len > self.flash_capacity {
-                self.flash_capacity = byte_len.next_power_of_two();
-                self.flash_buf = device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("flash"),
-                    size: self.flash_capacity,
-                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                });
-            }
-            queue.write_buffer(
-                &self.flash_buf,
-                0,
-                bytemuck::cast_slice(&self.flash_scratch),
-            );
-        }
-
         // ---- Glow ----
         let ng = self.glow_count as u64;
         if ng > 0 {
@@ -2698,11 +2565,11 @@ impl Renderer {
 
     /// Record the draw calls. Order, bottom to top: glow, dust, trails,
     /// comet tails, orbits, habitable-zone shells, the bodies behind a black
-    /// hole, the hole, the bodies in front of it, flashes. `pass` is `'static`
+    /// hole, the hole, the bodies in front of it. `pass` is `'static`
     /// because the caller erased the encoder borrow with `forget_lifetime()`.
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'static>) {
         // Glow first: halos read as background scatter, so bodies, trails
-        // and flashes all draw on top of them. Additive blending means
+        // and bodies all draw on top of them. Additive blending means
         // order among glow-quads is irrelevant, but this placement keeps
         // trails and orbits crisp.
         if self.glow_count > 0 {
@@ -2769,12 +2636,6 @@ impl Renderer {
         }
         if self.ring_far_count < self.ring_count {
             self.draw_rings(pass, self.ring_far_count..self.ring_count);
-        }
-        if self.flash_instance_count > 0 {
-            pass.set_pipeline(&self.flash_pipeline);
-            pass.set_bind_group(0, &self.camera_bg, &[]);
-            pass.set_vertex_buffer(0, self.flash_buf.slice(..));
-            pass.draw(0..4, 0..self.flash_instance_count);
         }
     }
 }
@@ -2887,17 +2748,6 @@ mod tests {
                     (offset_of!(CometVertex, color), size_of::<[u8; 4]>()),
                 ],
                 "CometIn",
-            ),
-            (
-                "FlashInstance",
-                FLASH_ATTRIBUTES,
-                size_of::<FlashInstance>(),
-                &[
-                    (offset_of!(FlashInstance, pos), size_of::<[f32; 3]>()),
-                    (offset_of!(FlashInstance, radius), size_of::<f32>()),
-                    (offset_of!(FlashInstance, progress), size_of::<f32>()),
-                ],
-                "FlashIn",
             ),
             (
                 "DustVertex",

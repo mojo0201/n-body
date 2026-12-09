@@ -4561,8 +4561,10 @@ fn supernova_scenario_reaches_a_neutron_star() {
     );
 }
 
-/// The packed three-giant chain must scatter within a few orbits: at least one
-/// giant's semi-major axis changes by >10 %, or it is ejected/merged.
+/// The packed chain must scatter within a few orbits: at ~3.4 yr at least two
+/// giants are on an excited orbit (e > 0.2 or a > 10 % changed), and after
+/// 11.4 yr all three survive on eccentric orbits. The old chain passed the
+/// test on one >10 % change, but its outer giant never left a circular orbit.
 #[test]
 fn giant_instability_scenario_scatters() {
     let _mode = physical();
@@ -4576,32 +4578,37 @@ fn giant_instability_scenario_scatters() {
         .iter()
         .map(|n| orbit_info(&b, scenario_body(&b, n), sun).semi_major)
         .collect();
-    for _ in 0..40_000 {
+    for _ in 0..12_000 {
         advance(&mut b, DT);
     }
-    let mut scattered = false;
+    let mut excited = 0;
     for (k, name) in names.iter().enumerate() {
-        match b
-            .name
-            .iter()
-            .position(|n| n.as_deref() == Some(name))
-            .filter(|&i| !b.dead[i])
-        {
-            Some(i) => {
-                let o = orbit_info(&b, i, sun);
-                if !o.bound || (o.semi_major / initial[k] - 1.0).abs() > 0.10 {
-                    scattered = true;
-                }
-            }
-            // A merged giant is also a scattering outcome.
-            None => scattered = true,
+        let i = scenario_body(&b, name);
+        let o = orbit_info(&b, i, sun);
+        if !o.bound || (o.semi_major / initial[k] - 1.0).abs() > 0.10 || o.ecc > 0.2 {
+            excited += 1;
         }
     }
-    assert!(scattered, "the chain did not scatter in 11.4 yr");
+    assert!(
+        excited >= 2,
+        "only {excited} giants were excited after 3.4 yr"
+    );
+    for _ in 12_000..40_000 {
+        advance(&mut b, DT);
+    }
+    for name in names {
+        let i = scenario_body(&b, name);
+        let o = orbit_info(&b, i, sun);
+        assert!(o.bound, "{name} was ejected");
+        assert!(o.ecc > 0.1, "{name} stayed circular: e {:.2}", o.ecc);
+    }
 }
 
-/// A 1 M☉ hyperbolic flyby must unbind the 40 AU giant (or at least leave it
-/// on a strongly changed, > 50 AU orbit).
+/// The passing star must remain a flyby (not be captured) and must throw the
+/// 15 AU giant onto a bound, highly eccentric orbit. The old builder aimed a
+/// straight line at the giant with a reciprocal km/s conversion: the star
+/// arrived with 54 m/s of excess, got captured, and its closest approach was
+/// twice the intended one.
 #[test]
 fn stellar_flyby_scenario_strips_the_giant() {
     let _mode = physical();
@@ -4611,18 +4618,39 @@ fn stellar_flyby_scenario_strips_the_giant() {
     sc.apply(&mut b);
     let sun = scenario_body(&b, "Sun");
     let giant = scenario_body(&b, "Giant");
-    for _ in 0..10_000 {
+    let star = scenario_body(&b, "Passing star");
+    let (giant_id, star_id) = (b.id[giant], b.id[star]);
+    let mut min_sep = f64::INFINITY;
+    // The star reaches periastron ~6 yr in; 50 000 steps is 14.2 yr, past
+    // the point where the giant's new orbit has settled.
+    for _ in 0..50_000 {
         advance(&mut b, DT);
+        if let (Some(g), Some(s)) = (b.index_of_id(giant_id), b.index_of_id(star_id)) {
+            let (dx, dy, dz) = (b.x[g] - b.x[s], b.y[g] - b.y[s], b.z[g] - b.z[s]);
+            min_sep = min_sep.min((dx * dx + dy * dy + dz * dz).sqrt());
+        }
     }
-    let o = orbit_info(&b, giant, sun);
-    let a = o.semi_major / au_in_gm();
+    let au = au_in_gm();
+    let min_sep = min_sep / au;
+    let giant = b.index_of_id(giant_id).expect("the giant was lost");
+    let star = b.index_of_id(star_id).expect("the star was lost");
+    let og = orbit_info(&b, giant, sun);
+    let os = orbit_info(&b, star, sun);
+    let a = og.semi_major / au;
     eprintln!(
-        "flyby: giant a {a:.2} AU, e {:.3}, bound {}",
-        o.ecc, o.bound
+        "flyby: min {min_sep:.1} AU, giant a {a:.1} AU, e {:.3}, star e {:.2}",
+        og.ecc, os.ecc
     );
     assert!(
-        !o.bound || a > 50.0 || o.ecc > 0.5,
-        "the flyby left the giant unchanged: a {a:.1} AU, e {:.3}",
-        o.ecc
+        (12.0..=25.0).contains(&min_sep),
+        "closest star-giant approach {min_sep:.1} AU"
     );
+    assert!(og.bound, "the flyby ejected the giant");
+    assert!(
+        og.ecc > 0.7,
+        "the giant did not become highly eccentric: e {:.2}",
+        og.ecc
+    );
+    assert!(a > 50.0, "giant a {a:.1} AU");
+    assert!(!os.bound, "the passing star was captured (e {:.2})", os.ecc);
 }

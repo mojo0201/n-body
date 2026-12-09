@@ -7,7 +7,7 @@ use super::super::*;
 // ===========================================================================
 /// One complete rung-block step: prelude (opening half-kick, tree, rung
 /// lists), the `2^kmax` sub-ticks, then the epilogue (final force pass,
-/// momentum correction, flash aging).
+/// momentum correction).
 ///
 /// `BlockJob::begin` / `run` split those apart so the physics thread can
 /// release the bodies lock between sub-ticks; the integrator tests want the
@@ -1325,7 +1325,7 @@ fn n_dt_limit_zero_both() {
 
 // ===========================================================================
 // ae — integrator internals (extended): rung_for edges, tz equivalence,
-//      flash lifecycle, rung-list bookkeeping, mixed-rung block stepping
+//      rung-list bookkeeping, mixed-rung block stepping
 // ===========================================================================
 
 /// Complete `rung_for` edge sweep. Pins every branch of the bit trick:
@@ -1397,145 +1397,6 @@ fn ae_tz_equivalence_exhaustive() {
             }
         }
     }
-}
-
-// ---------------------------------------------------------------------------
-// age_flashes — absolute-expiry retention
-// ---------------------------------------------------------------------------
-
-/// A flash lives for exactly `FLASH_LIFE` of sim time from its birth, and
-/// `expires_at == b.time` drops it (strict `>`). `age` is re-derived from
-/// absolute time so the renderer's `progress = age / life` stays correct
-/// even though the function is only called once per block.
-#[test]
-fn ae_flash_lifecycle() {
-    let mut b = Bodies::with_capacity(1);
-    b.push(0.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
-    let t0 = b.time;
-    flash_at(&mut b, 1.0, 2.0, 0.0, 0.1);
-    assert_eq!(b.flashes.len(), 1);
-    assert!((b.flashes[0].expires_at - (t0 + FLASH_LIFE)).abs() < 1e-15);
-
-    // Half-life: retained; age tracks elapsed absolute time.
-    b.time = t0 + 0.5 * FLASH_LIFE;
-    age_flashes(&mut b);
-    assert_eq!(b.flashes.len(), 1);
-    assert!((b.flashes[0].age - 0.5 * FLASH_LIFE).abs() < 1e-12);
-
-    // Exact expiry: removed (strict `>`).
-    b.time = t0 + FLASH_LIFE;
-    age_flashes(&mut b);
-    assert_eq!(b.flashes.len(), 0, "expires_at == b.time must drop");
-}
-
-/// `age_flashes` on an empty flash vector must not panic or touch `b.time`.
-#[test]
-fn ae_flash_empty_is_noop() {
-    let mut b = Bodies::with_capacity(0);
-    let t0 = b.time;
-    age_flashes(&mut b);
-    assert_eq!(b.flashes.len(), 0);
-    assert_eq!(b.time, t0);
-}
-
-/// Mixed live / expired: only live entries retained, order preserved.
-#[test]
-fn ae_flash_retain_live_only() {
-    let mut b = Bodies::with_capacity(1);
-    b.push(0.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
-    b.time = 1.0;
-    b.flashes.push(Flash {
-        x: 0.0,
-        y: 0.0,
-        z: 0.0,
-        r0: 0.1,
-        age: 0.0,
-        life: FLASH_LIFE,
-        expires_at: 0.5, // already dead at t = 1.0
-    });
-    b.flashes.push(Flash {
-        x: 1.0,
-        y: 0.0,
-        z: 0.0,
-        r0: 0.1,
-        age: 0.0,
-        life: FLASH_LIFE,
-        expires_at: 2.0, // alive at t = 1.0
-    });
-    age_flashes(&mut b);
-    assert_eq!(b.flashes.len(), 1);
-    assert_eq!(b.flashes[0].x, 1.0);
-}
-
-/// `step_block` with a flash that outlives one block: retained, `age`
-/// advanced by exactly `dt` (the block duration).
-#[test]
-fn ae_flash_survives_short_block() {
-    let mut b = Bodies::with_capacity(1);
-    b.push(0.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
-    compute_accel(&mut b);
-    flash_at(&mut b, 0.0, 0.0, 0.0, 0.1);
-    step_block(&mut b, DT, 0);
-    assert_eq!(b.flashes.len(), 1);
-    assert!((b.flashes[0].age - DT).abs() < 1e-15);
-}
-
-/// A flash whose `expires_at` falls inside a block is dropped at block
-/// end. This is the correctness promise of the once-per-block call in
-/// `step_block` — it must agree with per-tick aging on the survivor set.
-#[test]
-fn ae_flash_expires_during_block() {
-    let mut b = Bodies::with_capacity(1);
-    b.push(0.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
-    compute_accel(&mut b);
-    flash_at(&mut b, 0.0, 0.0, 0.0, 0.1);
-    b.flashes[0].expires_at = b.time + 0.5 * DT; // dies mid-block
-    step_block(&mut b, DT, 0);
-    assert_eq!(b.flashes.len(), 0, "must expire before block ends");
-}
-
-/// A flash born mid-block (from a collision) is anchored to the *current*
-/// `b.time`, not the block start. This is what makes the once-per-block
-/// `age_flashes` correct for multi-tick blocks.
-#[test]
-fn ae_flash_created_mid_block_uses_current_time() {
-    let mut b = Bodies::with_capacity(2);
-    let rr = planet_true_r(1.0) * 2.0;
-    b.push(0.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
-    b.push(rr * 0.5, 0.0, 0.0, 0.0, 0.5, BodyKind::Planet);
-    // Simulate having taken one sub-tick of a 2-tick block.
-    b.time = DT / 2.0;
-    let n_before = b.flashes.len();
-    collision_pass(&mut b, DT / 2.0, Some(&[0usize, 1usize]));
-    assert!(b.flashes.len() > n_before, "merge should flash");
-    let f = &b.flashes[0];
-    assert!(
-        (f.expires_at - (DT / 2.0 + FLASH_LIFE)).abs() < 1e-15,
-        "expires_at must be birth_time + FLASH_LIFE"
-    );
-    // Block ends at DT → half a life consumed.
-    b.time = DT;
-    age_flashes(&mut b);
-    assert_eq!(b.flashes.len(), 1);
-    assert!((b.flashes[0].age - DT / 2.0).abs() < 1e-15);
-}
-
-/// `yoshida_step` ages its flashes against the post-step time. A flash
-/// born during the collision pass has age == dt at step end.
-#[test]
-fn ae_yoshida_step_flash_aging() {
-    let mut b = Bodies::with_capacity(2);
-    // Coincident, at rest → softened force zero → they stay coincident
-    // and collision_pass detects them on the first call.
-    b.push(0.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
-    b.push(0.0, 0.0, 0.0, 0.0, 0.5, BodyKind::Planet);
-    compute_accel(&mut b);
-    yoshida_step(&mut b, DT, true);
-    assert!(
-        !b.flashes.is_empty(),
-        "coincident pair must merge and flash"
-    );
-    assert!((b.flashes[0].age - DT).abs() < 1e-12);
 }
 
 // ---------------------------------------------------------------------------
@@ -2057,6 +1918,3 @@ fn ah_osculating_ellipse_world_space_translation() {
 // ===========================================================================
 // Compile-time invariants
 // ===========================================================================
-
-/// `ae_flash_survives_short_block` assumes a flash outlives one block step.
-const _: () = assert!(FLASH_LIFE > DT);

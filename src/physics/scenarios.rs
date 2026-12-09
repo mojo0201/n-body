@@ -224,7 +224,10 @@ pub const SCENARIOS: &[Scenario] = &[
         name: "Hot-Jupiter migration",
         description: "A giant planet spirals inward through a young star's gas disk.",
         settings: ScenarioSettings {
-            speed: 4.0,
+            // The disc-driven decay is linear in a (tau_a ∝ a), so 3 -> 0.05 AU
+            // takes ~34 yr of simulated time. At 8x that is a ~60 s demo; the
+            // old 4x setting ran for two minutes.
+            speed: 8.0,
             gas_disk: true,
             focus: Some("Giant"),
             ..ScenarioSettings::DEFAULT
@@ -263,7 +266,9 @@ pub const SCENARIOS: &[Scenario] = &[
         name: "Black-hole accretion",
         description: "A donor star feeds a 10 M☉ black hole through Roche-lobe overflow.",
         settings: ScenarioSettings {
-            speed: 2.0,
+            // The donor strips to its remnant floor in ~11.4 yr; at 2x that
+            // was an 83-second wait, at 4x it is ~42 s.
+            speed: 4.0,
             mass_transfer: true,
             focus: Some("Donor"),
             ..ScenarioSettings::DEFAULT
@@ -289,7 +294,10 @@ pub const SCENARIOS: &[Scenario] = &[
         description: "Three packed giants scatter onto eccentric orbits.",
         settings: ScenarioSettings {
             speed: 4.0,
-            focus: Some("Giant A"),
+            // Follow the middle giant: it takes the first strong kick (its a
+            // drops from 1.35 to ~1.1 AU and e reaches ~0.35 within ~2 yr).
+            // Following the innermost pair member showed almost no motion.
+            focus: Some("Giant B"),
             ..ScenarioSettings::DEFAULT
         },
         build: build_giant_instability,
@@ -297,10 +305,16 @@ pub const SCENARIOS: &[Scenario] = &[
     Scenario {
         slug: "stellar_flyby",
         name: "Stellar flyby",
-        description: "A passing star throws a wide-orbit giant onto a highly eccentric orbit.",
+        description: "A solar-mass star passes through the outer system and throws a wide-orbit giant onto a highly eccentric orbit.",
         settings: ScenarioSettings {
-            speed: 0.25,
+            // The star reaches periastron about six years in; at 4x
+            // (100 days per wall second) that is a ~20 s approach.
+            speed: 4.0,
             focus: Some("Giant"),
+            // Frame the giant and the incoming star together: the system-wide
+            // fit leaves both as dots, and a close-up would not show the
+            // approach.
+            focus_pair: Some(("Giant", "Passing star")),
             ..ScenarioSettings::DEFAULT
         },
         build: build_stellar_flyby,
@@ -1571,46 +1585,124 @@ fn build_giant_instability(b: &mut Bodies) -> Vec<String> {
     let sun = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
     b.name[sun] = Some("Sun".to_string());
     b.age_gyr[sun] = 0.1;
-    // Three giants packed inside ~2.3-2.7 mutual Hill radii. The chain is
-    // unstable: the planets scatter onto eccentric orbits within a few orbits.
-    for (name, a_au, m_j, phase) in [
-        ("Giant A", 1.0, 3.0, 0.0),
-        ("Giant B", 1.45, 5.0, 2.1),
-        ("Giant C", 2.1, 8.0, 4.2),
+    // A compact chain of three Jupiter-class giants. The adjacent pairs sit
+    // at ~2.5 and ~2.2 mutual Hill radii, inside the code's own < 3
+    // "likely to scatter" band (`stability.rs`), so the chain is unstable
+    // after ~2 orbits rather than merely close. The old 3/5/8 M_J chain at
+    // 1.0/1.45/2.1 AU only ever exchanged its inner pair: the outer giant
+    // stayed circular for decades and the demo had nothing to show.
+    //
+    // Masses and small eccentricities/inclinations are a plausible young
+    // compact system, not a hand-tuned arcade state. The 2-4 M_J range is
+    // Jupiter-class; the inclinations (0, +2, -2 deg) give the scattering a
+    // vertical component without making the system unrealistically thin.
+    for (name, a_au, m_j, phase_deg, inc_deg) in [
+        ("Giant A", 1.0, 2.0, 0.0_f64, 0.0_f64),
+        ("Giant B", 1.35, 3.0, 70.0, 2.0),
+        ("Giant C", 1.8, 4.0, 190.0, -2.0),
     ] {
-        let i = super::presets::push_orbit(b, sun, a_au, 0.02, m_j * JUPITER_MASS, phase);
+        let i = super::presets::push_orbit_incl(
+            b,
+            sun,
+            a_au,
+            0.03,
+            m_j * JUPITER_MASS,
+            phase_deg.to_radians(),
+            0.0,
+            inc_deg.to_radians(),
+            0.0,
+        );
         b.name[i] = Some(name.to_string());
     }
     finish(b);
     Vec::new()
 }
 
+/// Radius of the wide-orbit giant the flyby is aimed at, in AU.
+const FLYBY_GIANT_A_AU: f64 = 15.0;
+
+/// The giant's mass in Jupiter masses: a Jupiter-class wide-orbit giant.
+const FLYBY_GIANT_M_J: f64 = 5.0;
+
+/// The Sun–star periastron separation, in AU. The two stars orbit their
+/// barycentre, so each sits half of this from it at closest approach and the
+/// star's closest heliocentric distance is ~15 AU, at the giant's orbit. The
+/// measured closest star–giant approach is ~17 AU: a wide but strong
+/// encounter that pumps the giant's eccentricity instead of ejecting it.
+const FLYBY_PERI_AU: f64 = 30.0;
+
+/// Asymptotic speed of the passing star, in km/s. This is a typical field-star
+/// flyby. A near-parabolic interloper (the previous 1 km/s intent, which a
+/// unit slip turned into 54 m/s) would be captured by the energy it hands the
+/// planet, not pass through.
+const FLYBY_V_INF_KMS: f64 = 25.0;
+
+/// Distance of the passing star from the Sun at t = 0, in AU. The demo opens
+/// a few years before periastron, so the approach is visible without a wait.
+const FLYBY_START_AU: f64 = 45.0;
+
+/// Inclination of the flyby's orbit to the system plane, in degrees. A real
+/// flyby arrives on an arbitrary plane; 10 degrees also makes the 3D scatter
+/// visible.
+const FLYBY_INC_DEG: f64 = 10.0;
+
+/// The giant's mean anomaly at t = 0. Chosen so that, when the star reaches
+/// periastron about six years later, the giant is near the periastron
+/// direction: the closest star-giant approach is ~17 AU, which throws the
+/// giant onto a bound, highly eccentric (~0.88) orbit rather than ejecting it.
+const FLYBY_GIANT_PHASE_DEG: f64 = -60.0;
+
 fn build_stellar_flyby(b: &mut Bodies) -> Vec<String> {
     *b = Bodies::with_capacity(8);
     let sun = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
     b.name[sun] = Some("Sun".to_string());
     b.age_gyr[sun] = 4.6;
-    // A wide-orbit giant at 40 AU (perihelion 38 AU at phase 0). Its 4.7 km/s
-    // orbital speed is only ~0.7 of the local escape speed, so a close stellar
-    // flyby can unbind it.
-    let giant = super::presets::push_orbit(b, sun, 40.0, 0.05, 5.0 * JUPITER_MASS, 0.0);
+    // A wide-orbit Jupiter-class giant at 15 AU on a nearly circular orbit.
+    let giant = super::presets::push_orbit(
+        b,
+        sun,
+        FLYBY_GIANT_A_AU,
+        0.05,
+        FLYBY_GIANT_M_J * JUPITER_MASS,
+        FLYBY_GIANT_PHASE_DEG.to_radians(),
+    );
     b.name[giant] = Some("Giant".to_string());
-    // A 2 M☉ star (young, so it is still on the main sequence) on a near-radial
-    // hyperbolic pass: start at (38.5, -20) AU and move +y at the local escape
-    // speed plus 1 km/s. Over the 20 AU approach the Sun's deflection is
-    // negligible, so the star passes ~0.5 AU from the giant at y = 0 — deep
-    // inside the giant's 4.7 AU Hill radius.
-    let m_flyby = 2.0 * M_SUN_ME;
-    let mu = G * (M_SUN_ME + m_flyby);
-    let au = au_in_gm();
-    let v_inf = 1.0 * LEN_KM / time_unit_s();
-    let x = 38.5 * au;
-    let y = -20.0 * au;
-    let r = x.hypot(y);
-    let v = (2.0 * mu / r + v_inf * v_inf).sqrt();
-    let flyby = b.push(x, y, 0.0, v, m_flyby, BodyKind::Star);
+    // A solar-mass field star on a hyperbolic orbit about the Sun. The state
+    // is built from its hyperbola (periastron q, asymptotic speed v_inf)
+    // rather than by aiming a straight line: the Sun's gravity bends the
+    // approach by ~20 degrees, so a straight-line start does not produce the
+    // intended periastron. The speed conversion is `time_unit_s() / LEN_KM`
+    // (1 km/s = 4.31 LEN_KM/TU); the old `LEN_KM / time_unit_s()` was the
+    // reciprocal and gave the star a 54 m/s excess instead of 1 km/s, which
+    // made it bound to the Sun after the encounter.
+    let m_star = M_SUN_ME;
+    let mu = G * (b.m[sun] + m_star);
+    let v_inf = FLYBY_V_INF_KMS * time_unit_s() / LEN_KM;
+    let q = FLYBY_PERI_AU * au_in_gm();
+    let e = 1.0 + q * v_inf * v_inf / mu;
+    let a = -mu / (v_inf * v_inf);
+    let p = a * (1.0 - e * e);
+    let r = FLYBY_START_AU * au_in_gm();
+    // Incoming branch (true anomaly < 0) at the chosen start radius.
+    let cos_nu = ((p / r) - 1.0) / e;
+    let nu = -cos_nu.clamp(-1.0, 1.0).acos();
+    let speed = (mu / p).sqrt();
+    let (x_orb, y_orb) = (r * nu.cos(), r * nu.sin());
+    let (vx_orb, vy_orb) = (-speed * nu.sin(), speed * (e + nu.cos()));
+    let (si, ci) = FLYBY_INC_DEG.to_radians().sin_cos();
+    let flyby = b.push(
+        b.x[sun] + x_orb,
+        b.y[sun] + y_orb * ci,
+        b.vx[sun] + vx_orb,
+        b.vy[sun] + vy_orb * ci,
+        m_star,
+        BodyKind::Star,
+    );
+    b.z[flyby] = b.z[sun] + y_orb * si;
+    b._pz[flyby] = b.z[flyby];
+    b.vz[flyby] = b.vz[sun] + vy_orb * si;
     b.name[flyby] = Some("Passing star".to_string());
-    b.age_gyr[flyby] = 0.1;
+    b.age_gyr[flyby] = 1.0;
     finish(b);
     Vec::new()
 }

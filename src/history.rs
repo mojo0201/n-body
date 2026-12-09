@@ -60,7 +60,7 @@ fn approx_bytes(b: &Bodies) -> usize {
     let grains: usize = b.dust_fields.iter().map(|f| f.grains.len()).sum();
     // 520 B/body for the columns plus 16 B for the retained parent cache
     // (`Option<usize>` per body; see `maybe_record`).
-    b.len() * 536 + grains * 72 + b.events.len() * 120 + b.flashes.len() * 64 + 4096
+    b.len() * 536 + grains * 72 + b.events.len() * 120 + 4096
 }
 
 impl History {

@@ -10,7 +10,7 @@ fn main() {
         advance(&mut b, DT);
     }
     let grains: usize = b.dust_fields.iter().map(|f| f.grains.len()).sum();
-    let est = b.len() * 520 + grains * 72 + b.events.len() * 120 + b.flashes.len() * 64 + 4096;
+    let est = b.len() * 520 + grains * 72 + b.events.len() * 120 + 4096;
     let r0 = rss();
     let v: Vec<Bodies> = (0..50).map(|_| b.clone()).collect();
     let r1 = rss();

@@ -234,7 +234,6 @@ struct SpawnJob {
 /// What the locked part of a redraw hands to the unlocked part.
 struct FrameData {
     full_output: egui::FullOutput,
-    flashes_active: bool,
     n_bodies: usize,
     new_title: Option<String>,
     trail_snapshot: Vec<TrailSample>,
@@ -760,8 +759,7 @@ impl App {
             .filter(|d| !d.is_zero() && *d < Duration::from_secs(3600))
             .map(|d| Instant::now() + d);
 
-        let (flashes_active, n_bodies, new_title) =
-            (data.flashes_active, data.n_bodies, data.new_title);
+        let (n_bodies, new_title) = (data.n_bodies, data.new_title);
         gfx.present_frame(&view, frame, data.full_output);
 
         if self.timing_log {
@@ -771,7 +769,7 @@ impl App {
             gfx.window.set_title(&t);
         }
 
-        let busy = self.sim.is_busy(flashes_active, repaint_now);
+        let busy = self.sim.is_busy(repaint_now);
         self.idle_frames = if busy {
             0
         } else {

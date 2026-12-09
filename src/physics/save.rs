@@ -12,7 +12,6 @@
 //!   system continues with the same numbers that were saved.
 //! * **Derived data is not saved.** Accelerations (`ax`, `ay`), previous
 //!   positions, the parent cache and the Barnes–Hut tree are rebuilt on load.
-//!   Flashes are short visual effects and are dropped.
 //! * **Dead bodies are not saved.** Indices change, so dust-field `primary`
 //!   indices are remapped. A dust field whose primary is gone is dropped.
 //! * **Load is all or nothing.** The file is checked and a new `Bodies` is

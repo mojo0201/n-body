@@ -548,7 +548,6 @@ pub(super) fn disrupt(b: &mut Bodies, i: usize, p: usize) -> bool {
     let (ms, rmax) = fragment_masses(mi * (1.0 - ring_frac), n, &mut rng);
     let origin = (b.x[i], b.y[i], b.z[i]);
     let bvel = (b.vx[i], b.vy[i], b.vz[i]);
-    let prim_r = b.contact_r(p);
 
     let pieces = build_fragments(b, i, p, &axes, &ms, rmax, &mut rng);
     let ring = if n_ring > 0 {
@@ -581,7 +580,6 @@ pub(super) fn disrupt(b: &mut Bodies, i: usize, p: usize) -> bool {
         b.log(EventKind::Tidal, t, origin.0, origin.1);
     }
 
-    flash_at(b, origin.0, origin.1, origin.2, (prim_r * 0.5).max(0.05));
     b.stats.tidal += 1;
     b.log(EventKind::Tidal, text, origin.0, origin.1);
     true

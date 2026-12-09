@@ -15,19 +15,6 @@ use super::*;
 /// `find_collisions_hot` falls back to the loop.
 pub(super) const HOT_GRID_MIN: usize = 24;
 
-/// Queue a short-lived visual flash. Purely cosmetic; never affects physics.
-pub(super) fn flash_at(b: &mut Bodies, x: f64, y: f64, z: f64, r0: f64) {
-    b.flashes.push(Flash {
-        x,
-        y,
-        z,
-        r0,
-        age: 0.0,
-        life: FLASH_LIFE,
-        expires_at: b.time + FLASH_LIFE,
-    });
-}
-
 /// Impact parameter of the pair `(i, j)`: the perpendicular distance from
 /// body `i` to the relative-velocity line through body `j`. Normalised by
 /// the contact radius it becomes the dimensionless `b` in `[0, 1]` used to
@@ -1742,8 +1729,6 @@ pub(super) fn hit_and_run(
         b.x[big] + nx * b.contact_r(big),
         b.y[big] + ny * b.contact_r(big),
     );
-    let cz = b.z[big] + nz * b.contact_r(big);
-    flash_at(b, cx, cy, cz, (b.contact_r(big) * 2.0).max(0.05));
     b.stats.impacts += 1;
     b.stats.hit_runs += 1;
     let text = format!(
@@ -1950,13 +1935,13 @@ pub(super) fn combine_origin(keep: BodyOrigin, kill: BodyOrigin) -> BodyOrigin {
 ///
 /// Returns the (pre-compaction) index of the survivor; the killed body is
 /// marked dead but left in place for the next `compact`. `silent` suppresses
-/// the flash + log entry for intermediate merges inside a fragmentation
+/// the log entry for intermediate merges inside a fragmentation
 /// event — `collide` pops the spurious entry and re-emits its own.
 pub(super) fn merge_impl(b: &mut Bodies, i: usize, j: usize, silent: bool) -> usize {
     mark_energy(b);
     let (keep, kill) = pick_survivor(b, i, j);
     let total = b.m[keep] + b.m[kill];
-    let (cx, cy, cz) = merge_motion(b, keep, kill, total);
+    let (cx, cy, _cz) = merge_motion(b, keep, kill, total);
 
     let verb = if b.kind[keep] != BodyKind::Planet && b.kind[kill] == BodyKind::Planet {
         "fell into"
@@ -1990,8 +1975,6 @@ pub(super) fn merge_impl(b: &mut Bodies, i: usize, j: usize, silent: bool) -> us
 
     b.stats.merges += 1;
     if !silent {
-        let flash_r = (b.contact_r(keep) * 5.0).max(0.05);
-        flash_at(b, cx, cy, cz, flash_r);
         b.log(EventKind::Merge, text, cx, cy);
     }
     keep
@@ -2156,7 +2139,7 @@ fn reset_clocks_after_merge(
     }
 }
 
-/// Logged merge: emits a flash and an event. See `merge_impl`.
+/// Logged merge: emits an event. See `merge_impl`.
 pub(super) fn merge(b: &mut Bodies, i: usize, j: usize) -> usize {
     merge_impl(b, i, j, false)
 }

@@ -212,14 +212,6 @@ pub(super) fn fuzz_assert_sane(b: &Bodies, ctx: &str) {
         assert!(!b.dead[i], "{}: body {} dead post-step", ctx, i);
     }
     assert!(b.time.is_finite(), "{}: time = {}", ctx, b.time);
-    // Flashes are aged and pruned every step; the buffer should never
-    // grow without bound even during sustained tidal disruption.
-    assert!(
-        b.flashes.len() < 10_000,
-        "{}: {} live flashes (leak)",
-        ctx,
-        b.flashes.len()
-    );
     // Event log is a ring buffer of EVENT_LOG_MAX; sanity check the wrap.
     assert!(
         b.events.len() <= EVENT_LOG_MAX,

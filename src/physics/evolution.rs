@@ -602,7 +602,6 @@ pub(super) fn transfer_mass(b: &mut Bodies, d: usize, a: usize, dm: f64) -> bool
     match b.kind[a] {
         BodyKind::WhiteDwarf if m_a > WD_M_MAX => {
             let text = format!("{} exploded as a Type Ia supernova", tag(b, a));
-            flash_at(b, x, y, b.z[a], 5.0);
             b.log(EventKind::Evolve, text, x, y);
             b.dead[a] = true;
             return true;
@@ -917,7 +916,6 @@ pub(super) fn become_remnant(b: &mut Bodies, i: usize) {
     match kind {
         BodyKind::WhiteDwarf => {
             let text = format!("{} shed its envelope and became {}", before, tag(b, i));
-            flash_at(b, x, y, b.z[i], 1.0);
             b.log(EventKind::Evolve, text, x, y);
         }
         _ => {
@@ -927,7 +925,6 @@ pub(super) fn become_remnant(b: &mut Bodies, i: usize) {
                 "neutron star"
             };
             let text = format!("{} exploded as a supernova and left a {}", before, what);
-            flash_at(b, x, y, b.z[i], 5.0);
             b.log(EventKind::Evolve, text, x, y);
             if b.sn_kicks {
                 // Same momentum kick for BH as for NS, so heavier

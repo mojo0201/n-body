@@ -245,7 +245,7 @@ every later draw.
   remain merge-only.
 - Each pair is resolved at its own **time of contact**, reconstructed from the
   swept segment, then advanced over the rest of the step. A fast impactor
-  therefore merges/flashes where it actually hit, not where it ended the step.
+  therefore merges where it actually hit, not where it ended the step.
 - The live disruption threshold combines the gravity regime with a material
   strength regime derived from `BodyClass`, bulk density, porosity, and radius;
   it is evaluated for the **more fragile** collider, so a comparable-mass hit
@@ -565,8 +565,9 @@ supernova, a packed giant-planet instability and a stellar flyby. Loading one
 also sets the speed, star-aging multiplier, gas-disk / disk-drag / mass-transfer
 / SN-kick switches and camera focus that make the process visible, and opens the
 scenario paused. The Moon-forming impact frames Earth and Theia together (the
-encounter happens 1 AU from the camera otherwise) and then leaves the speed,
-zoom and pause entirely to the user. The impact produces the circumplanetary
+encounter happens 1 AU from the camera otherwise) and the stellar flyby frames
+the giant and the passing star together; the app then leaves the speed, zoom
+and pause entirely to the user. The impact produces the circumplanetary
 disk directly: several hundred resolved fragments appear on their orbits at the
 contact step and assemble the Moon through their own gas-phase coagulation, gas
 drag, the disk's satellite torque and pebble accretion over the disk's gas
@@ -652,7 +653,7 @@ body count while building it, so its cap holds for whatever the preset contains
 
 ```
 cargo run --release --bin nbody-rust       # the app
-cargo test --lib                           # 966 unit tests
+cargo test --lib                           # 959 unit tests
 cargo test --bins                          # the 5 render-thread regressions
 cargo clippy --all-targets -- -D warnings  # what CI enforces
 scripts/ci.sh                              # the whole gate
@@ -726,7 +727,7 @@ scripts/tests.sh --all                     # the 32 ignored tests, by tier
 - **Late stellar phases (reduced).** The subgiant, red-giant, asymptotic-giant,
   red-supergiant and Wolf–Rayet labels and radius/temperature tracks exist, but
   the mass-loss rates are still the old envelope prescriptions. A supernova is
-  a flash plus a kind swap (`become_remnant`), with no supernova remnant or
+  a kind swap (`become_remnant`), with no supernova remnant or
   planetary nebula left behind.
 - **Black dwarfs.** White dwarfs cool along the Mestel law but are never
   relabelled: the universe is ~10¹⁵ yr short of the first one, so this is a

@@ -117,24 +117,6 @@ pub(super) fn assign_rungs(b: &mut Bodies, dt: f64) -> u8 {
     kmax
 }
 
-/// Drop flashes whose absolute expiry has passed, then refresh `age` on the
-/// survivors against `b.time`.
-///
-/// Flashes are anchored to wall-clock sim time (`expires_at` is set at birth
-/// to `b.time + FLASH_LIFE`), not to an accumulated age. That is what lets
-/// the caller invoke this once per block rather than once per sub-tick:
-/// nothing in the physics reads flashes, and the post-block survivor set is
-/// exactly `{ f : f.expires_at > block_end }`. `age` is re-derived from
-/// absolute time so the renderer's `progress = age / life` stays correct.
-#[inline]
-pub(super) fn age_flashes(b: &mut Bodies) {
-    let t = b.time;
-    b.flashes.retain(|f| f.expires_at > t);
-    for f in &mut b.flashes {
-        f.age = t - (f.expires_at - f.life);
-    }
-}
-
 /// Save each body's current position into `_px / _py`.
 ///
 /// The swept-sphere collision test treats the segment `_p -> x` as the body's
@@ -264,9 +246,6 @@ fn collision_signature(b: &Bodies) -> (usize, [u64; 5]) {
 /// enough that every body can share the same step size (the `kmax == 0` path
 /// in `advance`); otherwise the block stepper wins.
 ///
-/// `age_flashes` runs *after* `b.time` has been advanced so its absolute-time
-/// retention is exact.
-///
 /// `last` marks the final sub-step of an `advance`: only the force evaluation
 /// that ends it needs to refresh the step-size limiter, since the next
 /// `advance` reads `dtl` from there and every earlier evaluation is overwritten.
@@ -286,7 +265,6 @@ pub(super) fn yoshida_step(b: &mut Bodies, dt: f64, last: bool) {
     }
     settle_energy(b);
     b.time += dt;
-    age_flashes(b);
 }
 
 // ---------------------------------------------------------------------------
@@ -701,11 +679,6 @@ impl BlockJob {
             compute_accel(b);
         }
         remove_momentum_drift(b, self.p0);
-
-        // Flashes are cosmetic. One O(F) retain at block end gives the same
-        // survivor set as per-sub-tick aging would, because age is linear in
-        // time and nothing in the block reads flashes.
-        age_flashes(b);
 
         // Hand the pooled allocations back to the bodies; the next base step
         // reuses them instead of allocating a tree, three index lists and the

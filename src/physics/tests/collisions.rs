@@ -580,25 +580,23 @@ fn ad_disrupt_fragment_count_and_conservation() {
 // ===========================================================================
 // af — silent merge
 // ===========================================================================
-/// `silent = true` must suppress both the flash and the event-log entry
-/// while still performing the physical merge and updating `stats.merges`.
-/// This path is used by `collide` to fold the pair before spawning
-/// fragments, so any spurious side effect here would double-count.
+/// `silent = true` must suppress the event-log entry while still performing
+/// the physical merge and updating `stats.merges`. This path is used by
+/// `collide` to fold the pair before spawning fragments, so any spurious side
+/// effect here would double-count.
 #[test]
-fn af_silent_merge_does_not_log_or_flash() {
+fn af_silent_merge_does_not_log() {
     let mut b = pair(1.0, 0.1, 0.3, 0.5);
     let l0 = total_angular_momentum(&b);
     let (px0, py0) = momentum(&b);
     let m0 = mass(&b);
     let ev0 = b.events.len();
-    let fl0 = b.flashes.len();
     merge_impl(&mut b, 0, 1, /*silent=*/ true);
     // merge_impl marks the victim dead but leaves compaction to the caller.
     assert!(b.dead.iter().any(|&d| d), "victim should be dead");
     b.compact();
     assert_eq!(b.len(), 1);
     assert_eq!(b.events.len(), ev0);
-    assert_eq!(b.flashes.len(), fl0);
     assert_eq!(b.stats.merges, 1);
     assert!((mass(&b) - m0).abs() < 1e-12);
     let (px1, py1) = momentum(&b);
@@ -1599,9 +1597,9 @@ fn n_contact_time_finds_the_entry_root() {
 }
 
 /// A fast swept hit must resolve at the contact point, not at the end of the
-/// step: the flash and the event carry the contact epoch.
+/// step: the event carries the contact epoch.
 #[test]
-fn n_fast_pair_flashes_at_the_contact_point() {
+fn n_fast_pair_resolves_at_the_contact_point() {
     let mut b = Bodies::with_capacity(2);
     let a = b.push(0.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
     let c = b.push(0.0, 0.0, 0.0, 0.0, 0.1, BodyKind::Planet);
@@ -1621,13 +1619,14 @@ fn n_fast_pair_flashes_at_the_contact_point() {
     );
     collision_pass_scratch(&mut b, DT, None, &mut ColdScan::default(), true);
     assert_eq!(b.stats.merges, 1, "the pair must merge");
-    let flash = b.flashes.last().expect("merge flashes");
+    let event = b.events.back().expect("merge logs an event");
     // The contact-time COM: c is at exactly rr, a at the origin.
     let contact_com = 0.1 * rr / 1.1;
+    let ex = event.x;
     assert!(
-        (flash.x - contact_com).abs() < 1e-9 * rr.max(1.0),
-        "flash at {} but the contact COM is {contact_com}",
-        flash.x
+        (ex - contact_com).abs() < 1e-9 * rr.max(1.0),
+        "event at {} but the contact COM is {contact_com}",
+        ex
     );
 }
 

@@ -42,8 +42,8 @@
 //!   ab fast (hot) collision path matches exhaustive scan
 //!   ac rubble bounce (momentum, spin, immunity)
 //!   ad fragmentation (frag_masses, density, rigidity, disrupt)
-//!   ae integrator internals (rungs, flashes, Yoshida beats leapfrog)
-//!   af silent merge (no log, no flash, conservation)
+//!   ae integrator internals (rungs, Yoshida beats leapfrog)
+//!   af silent merge (no log, conservation)
 //!   ag orbit / anomaly helpers
 //!   ah osculating-ellipse geometry
 //!   ai accuracy (tight BH error, tight energy drift, element preservation)

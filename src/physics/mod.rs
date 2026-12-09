@@ -775,9 +775,6 @@ pub const MAX_BODIES: usize = 256_000;
 
 // ---- Collisions & debris ---------------------------------------------------
 
-/// Lifetime of the expanding-ring flash drawn on a collision, in time units.
-pub const FLASH_LIFE: f64 = 0.6;
-
 /// Approach speed (as a fraction of escape velocity) below which two bodies
 /// merge rather than produce debris.
 pub const MERGE_VEL_RATIO: f64 = 0.9;
@@ -1742,21 +1739,7 @@ pub fn physical_radius(kind: BodyKind, m: f64) -> f64 {
     }
 }
 
-// ---- Event / flash / stats records -----------------------------------------
-
-/// Short-lived visual marker for a collision or disruption. Rendered as an
-/// expanding ring; not physical, not a body. `expires_at` is precomputed as
-/// `age + life` for the renderer's fade logic.
-#[derive(Clone)]
-pub struct Flash {
-    pub x: f64,
-    pub y: f64,
-    pub z: f64,
-    pub r0: f64,
-    pub age: f64,
-    pub life: f64,
-    pub expires_at: f64,
-}
+// ---- Event / stats records -------------------------------------------------
 
 /// Classification of a discrete event, used by the UI to colour log lines.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1981,7 +1964,6 @@ pub struct Bodies {
     /// buffers. Pure scratch; cleared by `copy_from` and never saved.
     pub yk_lum: Vec<Option<f64>>,
     pub yk_hosts: Vec<usize>,
-    pub flashes: Vec<Flash>,
     /// Statistical dust fields, one per system. They are not bodies.
     pub dust_fields: Vec<DustField>,
     /// Visual annuli for planetary rings, independent of the ring particles.
@@ -2089,7 +2071,6 @@ impl Bodies {
             blk: BlockScratch::default(),
             yk_lum: Vec::new(),
             yk_hosts: Vec::new(),
-            flashes: Vec::new(),
             dust_fields: Vec::new(),
             rings: Vec::new(),
             moon_seed: None,
@@ -2176,7 +2157,6 @@ impl Bodies {
         self.pole.clone_from(&src.pole);
         self.disrupting.clone_from(&src.disrupting);
         self.coalesce_counter.clone_from(&src.coalesce_counter);
-        self.flashes.clone_from(&src.flashes);
         self.dust_fields.clone_from(&src.dust_fields);
         self.rings.clone_from(&src.rings);
         self.moon_seed.clone_from(&src.moon_seed);
