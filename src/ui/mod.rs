@@ -1461,10 +1461,20 @@ fn draw_overlays(
     {
         let (bx, by, bz) = drawn_pos(view, b, i, positions);
         let c = world_to_screen(view, bx, by, bz);
-        let r_px = (b.r[i] * view.zoom as f64) as f32 / view.ppp;
-        // Ring is 5 points outside the body, or 5 points outside a
-        // 5-point minimum — so a tiny body still gets a visible ring.
-        let r = r_px.max(5.0) + 5.0;
+        // Use the same displayed radius the sphere pipeline uses: the
+        // interpolated radius, floored at the renderer's per-kind minimum in
+        // screen pixels. Scaling the raw physical radius here made the ring
+        // detach from a small planet (which is drawn at the floor) and drift
+        // as the zoom changed.
+        let r_world = positions.map_or(b.r[i], |p| p.radius(i));
+        let body_px = crate::render::displayed_screen_radius(
+            b.kind[i],
+            b.origin[i],
+            r_world,
+            view.zoom as f64,
+        );
+        // Ring is 5 points outside the drawn body.
+        let r = body_px as f32 / view.ppp + 5.0;
         painter.circle_stroke(c, r, Stroke::new(1.5_f32, theme().colors.accent()));
         let label = b.name[i].clone().unwrap_or_else(|| format!("#{}", b.id[i]));
         painter.text(
@@ -1511,7 +1521,14 @@ fn draw_overlays(
             if !screen.contains(c) {
                 continue;
             }
-            let r_px = (b.r[i] * view.zoom as f64) as f32 / view.ppp;
+            let r_world = positions.map_or(b.r[i], |p| p.radius(i));
+            let body_pt = crate::render::displayed_screen_radius(
+                b.kind[i],
+                b.origin[i],
+                r_world,
+                view.zoom as f64,
+            ) as f32
+                / view.ppp;
             let text = b.name[i].clone().unwrap_or_else(|| format!("#{}", b.id[i]));
             // One layout, two paints: a 1-point dark shadow under the (dim,
             // 9-point) text is what keeps it readable over a bright star or a
@@ -1521,7 +1538,7 @@ fn draw_overlays(
                 FontId::monospace(9.0),
                 Color32::from_white_alpha(130),
             );
-            let anchor = c + egui::vec2(r_px.max(2.0) + 3.0, 0.0);
+            let anchor = c + egui::vec2(body_pt.max(2.0) + 3.0, 0.0);
             let top_left = anchor - egui::vec2(0.0, galley.size().y * 0.5);
             painter.galley(
                 top_left + egui::vec2(1.0, 1.0),
@@ -2182,12 +2199,24 @@ fn section_view(ui: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, act: &mut 
             {
                 act.view_angles = Some((0.0, 0.0));
             }
+            if ui
+                .button("Underside")
+                .on_hover_text("look up at the system from below (180° tilt)")
+                .clicked()
+            {
+                act.view_angles = Some((0.0, std::f64::consts::PI));
+            }
         });
-        // Tilt the camera to see inclined orbits. Right-drag in the scene
-        // does the same.
-        let (mut yaw_deg, mut pitch_deg) = (view.yaw.to_degrees(), view.pitch.to_degrees());
+        // Tilt the camera to see inclined orbits and the underside of the
+        // system. Right-drag in the scene does the same; pitch is an angle, so
+        // 0-360° covers top-down, edge-on (90°), underneath (180°) and
+        // edge-on from the far side (270°).
+        let (mut yaw_deg, mut pitch_deg) = (
+            view.yaw.to_degrees(),
+            view.pitch.rem_euclid(std::f64::consts::TAU).to_degrees(),
+        );
         let c1 = ui
-            .add(egui::Slider::new(&mut pitch_deg, -89.0..=89.0).text("tilt°"))
+            .add(egui::Slider::new(&mut pitch_deg, 0.0..=360.0).text("tilt°"))
             .changed();
         let c2 = ui
             .add(egui::Slider::new(&mut yaw_deg, -180.0..=180.0).text("spin°"))

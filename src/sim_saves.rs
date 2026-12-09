@@ -344,7 +344,7 @@ impl SimState {
         self.cam = a.cam;
         self.cam_z = a.cam_z;
         self.yaw = a.yaw;
-        self.pitch = a.pitch.clamp(-view::PITCH_LIMIT, view::PITCH_LIMIT);
+        self.pitch = view::wrap_pitch(a.pitch);
         self.zoom = a.zoom.clamp(ZOOM_MIN, ZOOM_MAX);
         self.speed = a.speed.clamp(0.01, 100.0);
         self.paused = a.paused;

@@ -210,7 +210,7 @@ impl SimState {
     pub(super) fn apply_view_actions(&mut self, act: &Actions, vp: [f32; 2], b: &mut Bodies) {
         if let Some((yaw, pitch)) = act.view_angles {
             self.yaw = yaw;
-            self.pitch = pitch.clamp(-view::PITCH_LIMIT, view::PITCH_LIMIT);
+            self.pitch = view::wrap_pitch(pitch);
         }
         if let Some(f) = act.zoom_mul {
             self.zoom_at(f, [vp[0] * 0.5, vp[1] * 0.5], vp);

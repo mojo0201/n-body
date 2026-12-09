@@ -1,5 +1,8 @@
 //! Orthographic 3D view: a focus point, a yaw about the sim's z axis and a
-//! pitch (tilt) away from top-down, plus the zoom in pixels per Gm.
+//! pitch (tilt) away from top-down, plus the zoom in pixels per Gm. Pitch is
+//! an angle and wraps at ±π: the camera can pass the edge-on ("flat") view at
+//! ±π/2 and look at the system from underneath at ±π, and further turns keep
+//! going instead of stopping.
 //!
 //! With `yaw = pitch = 0` the rotation is the exact identity, so the picture
 //! is the old top-down 2D view bit for bit. View space has x to the right,
@@ -14,7 +17,26 @@ pub struct View3 {
     pub zoom: f64,
 }
 
-pub const PITCH_LIMIT: f64 = std::f64::consts::FRAC_PI_2 - 0.01;
+/// Normalise a pitch angle into `(-π, π]`.
+///
+/// Pitch is an angle, not a bounded coordinate: clamping it at ±π/2 used to
+/// stop the drag at the edge-on ("flat") view and made the region underneath
+/// the orbital plane unreachable. Wrapping keeps the same rotation matrix
+/// (`Rx` is 2π-periodic) while letting the camera pass edge-on at ±π/2 and
+/// look at the system from below at ±π.
+pub fn wrap_pitch(pitch: f64) -> f64 {
+    if !pitch.is_finite() {
+        return 0.0;
+    }
+    let two_pi = std::f64::consts::TAU;
+    let mut p = pitch % two_pi;
+    if p <= -std::f64::consts::PI {
+        p += two_pi;
+    } else if p > std::f64::consts::PI {
+        p -= two_pi;
+    }
+    p
+}
 
 /// Radians of turn per pixel of drag at the reference zoom: the view then
 /// behaves as a wheel of 200 px radius, whose rim keeps up with the cursor.
@@ -44,7 +66,7 @@ impl View3 {
         Self {
             cam,
             yaw,
-            pitch: pitch.clamp(-PITCH_LIMIT, PITCH_LIMIT),
+            pitch: wrap_pitch(pitch),
             zoom,
         }
     }
@@ -142,11 +164,12 @@ impl View3 {
     /// Turn the view: a horizontal drag spins it about z, a vertical drag
     /// tilts it. The rate follows the zoom (`rot_sensitivity`): a 180 degree
     /// turn takes roughly 310 px of drag on the widest views, 630 px at zoom
-    /// 1 and 2500 px when zoomed right into a tight pair of bodies.
+    /// 1 and 2500 px when zoomed right into a tight pair of bodies. Pitch wraps
+    /// at ±π, so a vertical drag passes edge-on and continues underneath.
     pub fn orbit_px(&mut self, dx: f64, dy: f64) {
         let k = ROT_RAD_PER_PX * rot_sensitivity(self.zoom);
         self.yaw += dx * k;
-        self.pitch = (self.pitch + dy * k).clamp(-PITCH_LIMIT, PITCH_LIMIT);
+        self.pitch = wrap_pitch(self.pitch + dy * k);
     }
 
     pub fn reset_angles(&mut self) {
@@ -237,11 +260,44 @@ mod tests {
     }
 
     #[test]
-    fn orbit_px_still_clamps_pitch() {
-        let mut v = View3::new([0.0, 0.0, 0.0], 0.0, 0.0, 1e5);
-        v.orbit_px(0.0, 1e6);
-        assert_eq!(v.pitch, PITCH_LIMIT);
-        v.orbit_px(0.0, -2e6);
-        assert_eq!(v.pitch, -PITCH_LIMIT);
+    fn orbit_px_rotates_underneath() {
+        let mut v = View3::new([0.0, 0.0, 0.0], 0.0, 0.0, ROT_REF_ZOOM);
+        // At the reference zoom a drag of π/2 / ROT_RAD_PER_PX is a quarter
+        // turn. Two quarter turns put the camera underneath the plane.
+        let quarter = std::f64::consts::FRAC_PI_2 / ROT_RAD_PER_PX;
+        v.orbit_px(0.0, quarter);
+        assert!((v.pitch - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
+        v.orbit_px(0.0, quarter);
+        assert!(
+            (v.pitch - std::f64::consts::PI).abs() < 1e-12,
+            "pitch {} is not underneath",
+            v.pitch
+        );
+        // Seen from underneath, the view direction along z is reversed.
+        assert!(v.view_dir()[2] < -0.99, "view dir {:?}", v.view_dir());
+        // A third quarter turn passes the underside pole and wraps to -π/2
+        // instead of stopping at the old ±π/2 clamp.
+        v.orbit_px(0.0, quarter);
+        assert!(
+            (v.pitch + std::f64::consts::FRAC_PI_2).abs() < 1e-12,
+            "pitch {} after 270 degrees",
+            v.pitch
+        );
+        // A full turn is top-down again.
+        let mut w = View3::new([0.0, 0.0, 0.0], 0.0, 0.0, ROT_REF_ZOOM);
+        w.orbit_px(0.0, 4.0 * quarter);
+        assert!(w.pitch.abs() < 1e-12, "full-turn pitch {}", w.pitch);
+    }
+
+    #[test]
+    fn wrap_pitch_normalises_and_guards_non_finite() {
+        use std::f64::consts::{PI, TAU};
+        assert!(wrap_pitch(0.0).abs() < 1e-15);
+        assert!((wrap_pitch(PI) - PI).abs() < 1e-15);
+        assert!((wrap_pitch(-PI) - PI).abs() < 1e-15);
+        assert!(wrap_pitch(TAU).abs() < 1e-15);
+        assert!((wrap_pitch(1.5 * PI) + 0.5 * PI).abs() < 1e-15);
+        assert_eq!(wrap_pitch(f64::NAN), 0.0);
+        assert_eq!(wrap_pitch(f64::INFINITY), 0.0);
     }
 }

@@ -1008,6 +1008,49 @@ pub fn build_comet_tails_with_positions(
     out
 }
 
+/// Minimum on-screen radius, in **pixels**, that the renderer guarantees for
+/// a body of this kind and origin. Shared with the UI overlays (the selection
+/// ring and label anchor) so they measure the same disc the sphere pipeline
+/// draws instead of the raw physical radius.
+pub fn min_screen_radius(kind: BodyKind, origin: BodyOrigin) -> f64 {
+    let rubble = origin != BodyOrigin::Spawned
+        && origin != BodyOrigin::IrregularMoon
+        && origin != BodyOrigin::MoonEmbryo;
+    match kind {
+        BodyKind::Star => 3.0,
+        BodyKind::BrownDwarf => 2.5,
+        BodyKind::WhiteDwarf => 2.0,
+        BodyKind::NeutronStar => 1.5,
+        BodyKind::BlackHole => 4.0,
+        BodyKind::Planet => {
+            if origin.has_coma() {
+                // A real nucleus is < 10 km across — sub-pixel at any
+                // zoom that also shows the tail. Keep it at 0.7 px so
+                // it reads as a bright point source, not an asteroid.
+                0.7
+            } else if rubble {
+                1.0
+            } else {
+                1.6
+            }
+        }
+        BodyKind::DwarfPlanet => {
+            if rubble {
+                1.0
+            } else {
+                1.2
+            }
+        }
+    }
+}
+
+/// Screen radius in pixels the sphere pipeline draws for a body of physical
+/// radius `r` at `zoom` (world → pixels): the physical radius, floored at
+/// [`min_screen_radius`]. `r` may be the interpolated presentation radius.
+pub fn displayed_screen_radius(kind: BodyKind, origin: BodyOrigin, r: f64, zoom: f64) -> f64 {
+    (r * zoom).max(min_screen_radius(kind, origin))
+}
+
 impl BodyInstance {
     /// Build a `BodyInstance`. The displayed radius is floored at a per-kind
     /// minimum in screen pixels so every body stays visible (black holes 4 px,
@@ -1033,38 +1076,8 @@ impl BodyInstance {
                 _pad: 0.0,
             };
         }
-        let zf = zoom.max(1e-6);
-        let rubble = origin != BodyOrigin::Spawned
-            && origin != BodyOrigin::IrregularMoon
-            && origin != BodyOrigin::MoonEmbryo;
-        let min_px: f64 = match kind {
-            BodyKind::Star => 3.0,
-            BodyKind::BrownDwarf => 2.5,
-            BodyKind::WhiteDwarf => 2.0,
-            BodyKind::NeutronStar => 1.5,
-            BodyKind::BlackHole => 4.0,
-            BodyKind::Planet => {
-                if origin.has_coma() {
-                    // A real nucleus is < 10 km across — sub-pixel at any
-                    // zoom that also shows the tail. Keep it at 0.7 px so
-                    // it reads as a bright point source, not an asteroid.
-                    0.7
-                } else if rubble {
-                    1.0
-                } else {
-                    1.6
-                }
-            }
-            BodyKind::DwarfPlanet => {
-                if rubble {
-                    1.0
-                } else {
-                    1.2
-                }
-            }
-        };
-        let world_min = min_px / zf as f64;
-        let disp_r = r.max(world_min) as f32;
+        let zf = zoom.max(1e-6) as f64;
+        let disp_r = (displayed_screen_radius(kind, origin, r, zf) / zf) as f32;
         Self {
             pos: [x as f32, y as f32, z as f32],
             radius: disp_r,
@@ -2152,8 +2165,6 @@ impl Renderer {
         self.ring_far_count = 0;
         let zoom = view.zoom;
         let cam = view.cam;
-        let mut far = Vec::new();
-        let mut near = Vec::new();
         for r in &b.rings {
             let p = r.primary;
             if p >= b.len() || b.dead[p] || !(r.r_out > 0.0) || !(r.r_in >= 0.0) {
@@ -2163,7 +2174,7 @@ impl Renderer {
                 continue; // too small to be worth a quad
             }
             let (bx, by, bz) = position_of(b, p, positions);
-            let mut inst = RingInstance {
+            let inst = RingInstance {
                 center: [
                     (bx - cam[0]) as f32,
                     (by - cam[1]) as f32,
@@ -2177,13 +2188,19 @@ impl Renderer {
                 color: r.color,
                 _pad: [0.0; 3],
             };
-            far.push(inst);
-            inst.near = 1.0;
-            near.push(inst);
+            // Far halves first; the near halves are appended below, so the
+            // caller can draw `0..ring_far_count` before the bodies and the
+            // rest after them without a depth buffer. Reusing the vector
+            // keeps this allocation-free in the steady state.
+            self.ring_scratch.push(inst);
         }
-        self.ring_far_count = far.len() as u32;
-        self.ring_scratch = far;
-        self.ring_scratch.extend(near);
+        let far_count = self.ring_scratch.len();
+        for k in 0..far_count {
+            let mut inst = self.ring_scratch[k];
+            inst.near = 1.0;
+            self.ring_scratch.push(inst);
+        }
+        self.ring_far_count = far_count as u32;
         self.ring_count = self.ring_scratch.len() as u32;
     }
 
@@ -3235,5 +3252,45 @@ mod tests {
         assert_eq!(sorted_depth, vec![5.0, 0.0, -2.0], "depths misaligned");
         // The scratch buffer holds the previous instances for reuse.
         assert_eq!(sorted.len(), 3);
+    }
+
+    /// The selection ring and label anchor use this helper; it must measure
+    /// the same disc `BodyInstance::new` draws, including the per-kind floor
+    /// and the interpolated radius.
+    #[test]
+    fn displayed_radius_matches_the_body_instance_floor() {
+        let zoom = 1.0e3;
+        let tiny = 1.0e-6;
+        let floor = min_screen_radius(BodyKind::Planet, BodyOrigin::Spawned);
+        assert_eq!(
+            displayed_screen_radius(BodyKind::Planet, BodyOrigin::Spawned, tiny, zoom),
+            floor
+        );
+        let inst = BodyInstance::new(
+            BodyKind::Planet,
+            BodyOrigin::Spawned,
+            [1.0, 1.0, 1.0],
+            0.0,
+            0.0,
+            0.0,
+            tiny,
+            zoom as f32,
+        );
+        assert!(
+            (inst.radius as f64 * zoom - floor).abs() < 1e-6 * floor,
+            "instance screen radius {} != floor {floor}",
+            inst.radius as f64 * zoom
+        );
+        // Above the floor the physical radius wins.
+        let big = 1.0;
+        assert_eq!(
+            displayed_screen_radius(BodyKind::Planet, BodyOrigin::Spawned, big, zoom),
+            big * zoom
+        );
+        // A rubble tracer has a smaller floor than a spawned planet.
+        assert!(
+            min_screen_radius(BodyKind::Planet, BodyOrigin::ImpactDebris)
+                < min_screen_radius(BodyKind::Planet, BodyOrigin::Spawned)
+        );
     }
 }
