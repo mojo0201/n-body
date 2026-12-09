@@ -278,7 +278,7 @@ fn al_supernova_kick_is_optional() {
         let mut b = Bodies::with_capacity(2);
         b.push(0.0, 0.0, 0.0, 0.0, 25.0 * M_SUN_ME, BodyKind::Star);
         b.sn_kicks = kicks;
-        become_remnant(&mut b, 0);
+        become_remnant(&mut b, 0, false);
         let v = b.vx[0].hypot(b.vy[0]);
         if kicks {
             assert!(v > 0.0, "BH kick should give velocity");
@@ -302,7 +302,7 @@ fn al_remnant_neutron_star_gets_an_id_seeded_spin() {
     b.push(0.0, 0.0, 0.0, 0.0, 12.0 * M_SUN_ME, BodyKind::Star);
     b.sn_kicks = false;
     let mut shared = b.rng.clone();
-    become_remnant(&mut b, 0);
+    become_remnant(&mut b, 0, false);
     assert_eq!(b.kind[0], BodyKind::NeutronStar);
     assert!(b.spin[0] > 0.0, "a pulsar must rotate");
     assert_eq!(
@@ -320,7 +320,7 @@ fn al_remnant_neutron_star_gets_an_id_seeded_spin() {
     let mut c = Bodies::with_capacity(1);
     c.push(0.0, 0.0, 0.0, 0.0, 30.0 * M_SUN_ME, BodyKind::Star);
     c.sn_kicks = false;
-    become_remnant(&mut c, 0);
+    become_remnant(&mut c, 0, false);
     assert_eq!(c.kind[0], BodyKind::BlackHole);
     assert_eq!(c.spin[0], 0.0, "black holes stay unspun");
 }
@@ -667,7 +667,7 @@ fn al_wd_formation_expands_orbits() {
     b.push(a0, 0.0, 0.0, v, 1.0, BodyKind::Planet);
     compute_accel(&mut b);
     let o0 = orbit_info(&b, 1, 0);
-    become_remnant(&mut b, 0);
+    become_remnant(&mut b, 0, false);
     assert_eq!(b.kind[0], BodyKind::WhiteDwarf);
     let o1 = orbit_info(&b, 1, 0);
     // m_old = 1 M☉, m_new ≈ 0.503 M☉ → a_new ≈ 2 a_old.
@@ -700,7 +700,7 @@ fn al_wd_formation_moves_satellites_with_their_parent() {
     let moon = b.push(a0 + d, 0.0, 0.0, v + vm, 0.01, BodyKind::Planet);
     compute_accel(&mut b);
     let before = orbit_info(&b, moon, p);
-    become_remnant(&mut b, 0);
+    become_remnant(&mut b, 0, false);
     let after = orbit_info(&b, moon, p);
     assert!(
         (after.semi_major / before.semi_major - 1.0).abs() < 1e-6,
@@ -727,7 +727,7 @@ fn al_wd_formation_leaves_other_systems_alone() {
     let v_circ = (G * 2.0 * M_SUN_ME / d).sqrt();
     let n = b.push(d, 0.0, 0.0, 0.5 * v_circ, M_SUN_ME, BodyKind::Star);
     let before = (b.x[n], b.y[n], b.vx[n], b.vy[n]);
-    become_remnant(&mut b, h);
+    become_remnant(&mut b, h, false);
     assert_eq!(b.kind[h], BodyKind::WhiteDwarf);
     assert_eq!(
         (b.x[n], b.y[n], b.vx[n], b.vy[n]),
@@ -754,7 +754,7 @@ fn al_wd_formation_expands_close_companion() {
     let v = (G * (m0 + m1) / d).sqrt();
     b.push(d, 0.0, 0.0, v, m1, BodyKind::Star);
     let o0 = orbit_info(&b, 1, 0);
-    become_remnant(&mut b, 0);
+    become_remnant(&mut b, 0, false);
     let o1 = orbit_info(&b, 1, 0);
     assert!(o1.bound);
     // Adiabatic invariant: a · (m_host + m_companion) is conserved.
@@ -781,7 +781,7 @@ fn al_sn_unbinds_wide_planet() {
     b.push(a0, 0.0, 0.0, v, 1.0, BodyKind::Planet);
     compute_accel(&mut b);
     b.sn_kicks = false;
-    become_remnant(&mut b, 0);
+    become_remnant(&mut b, 0, false);
     let o = orbit_info(&b, 1, 0);
     assert!(!o.bound, "wide planet should be unbound by SN");
 }

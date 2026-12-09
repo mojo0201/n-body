@@ -30,7 +30,10 @@ pub(in crate::physics) fn star_rotation_period_days(m_sun: f64, age_gyr: f64, ke
 /// down on a Gyr timescale. Remnants keep their own birth spin (`ns_birth_spin`
 /// for pulsars, zero for white dwarfs and black holes), so this only touches
 /// `Star` and `BrownDwarf`.
-fn spin_new_stellar_body(b: &mut Bodies, i: usize) {
+///
+/// Scenario builders call this from `scenarios::finish`: a star with zero spin
+/// is not a physical initial state, and the host spin feeds `tidal_dissipation`.
+pub(in crate::physics) fn spin_new_stellar_body(b: &mut Bodies, i: usize) {
     match b.kind[i] {
         BodyKind::Star => {
             let m_sun = b.m[i] / M_SUN_ME;

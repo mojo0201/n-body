@@ -605,6 +605,28 @@ fn af_silent_merge_does_not_log() {
     assert!((total_angular_momentum(&b) - l0).abs() < 1e-9);
 }
 
+/// A post-MS star swallowing a planet keeps its evolutionary clock. The old
+/// mass-weighted blend clamped the survivor to 0.99 of its **main-sequence**
+/// lifetime, so an AGB Sun that engulfed a planet at 11.2 Gyr was rolled back
+/// to ~9.9 Gyr and re-ran its whole post-MS phase.
+#[test]
+fn post_ms_star_swallowing_a_planet_keeps_its_age() {
+    let mut b = Bodies::with_capacity(2);
+    let sun = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    b.m_init[sun] = M_SUN_ME;
+    b.age_gyr[sun] = 11.2;
+    // The model's wind mass at 11.2 Gyr, with the evolved radius it implies.
+    b.set_mass(sun, 0.68 * M_SUN_ME);
+    let p = b.push(b.r[sun] * 0.5, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+    b.m_init[p] = 1.0;
+    let age = b.age_gyr[sun];
+    merge_impl(&mut b, sun, p, /*silent=*/ true);
+    assert_eq!(
+        b.age_gyr[sun], age,
+        "the star's evolutionary clock was reset by the engulfment"
+    );
+}
+
 /// A merge with out-of-plane motion and tilted spins must conserve the full
 /// angular-momentum vector, not only its z component.
 #[test]

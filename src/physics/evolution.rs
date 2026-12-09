@@ -739,7 +739,7 @@ pub(super) fn mass_transfer_step(b: &mut Bodies, dt: f64) -> bool {
         // white dwarf. Convert in place so the next step sees a WD.
         if b.m_init[d] < EVO_MASSIVE_M && b.age_gyr[d] >= t_ms && b.m[d] - floor <= 1e-9 * floor {
             b.rlof[d] = false;
-            become_remnant(b, d);
+            become_remnant(b, d, false);
             changed = true;
         }
     }
@@ -898,10 +898,16 @@ pub fn ns_birth_spin(b: &Bodies, i: usize) -> f64 {
 ///   * A neutron star keeps the core's rotation, so `ns_birth_spin` sets its
 ///     spin (born near breakup, log-uniform within the pulsar populations).
 ///     Black holes get no spin: there is no Kerr parameter to carry one.
-pub(super) fn become_remnant(b: &mut Bodies, i: usize) {
+///
+/// `eject` launches the visible planetary-nebula / supernova ejecta shell. It
+/// is false when the envelope was stripped by Roche-lobe transfer (the Algol
+/// and black-hole demos): that mass went to the companion, not into a shell.
+pub(super) fn become_remnant(b: &mut Bodies, i: usize, eject: bool) {
     mark_energy(b);
     let (kind, m_rem) = remnant_of(b.m_init[i]);
     let m_old = b.m[i];
+    let m_init_old = b.m_init[i];
+    let r_old = b.r[i];
     let before = tag(b, i);
     let (x, y) = (b.x[i], b.y[i]);
     if kind == BodyKind::WhiteDwarf {
@@ -913,10 +919,23 @@ pub(super) fn become_remnant(b: &mut Bodies, i: usize) {
     b.age_gyr[i] = 0.0;
     b.m_init[i] = b.m[i];
     b.origin[i] = BodyOrigin::Spawned;
+    // The shell stands for the whole ejected envelope, including the wind
+    // mass already lost during the giant/WR phase; the instantaneous
+    // `m_old - m_rem` is zero for a WR star whose wind has already removed
+    // everything above the remnant.
+    let lost = (m_init_old - b.m[i]).max(0.0);
+    let v_esc = (2.0 * G * b.m[i] / r_old.max(1e-9)).sqrt();
     match kind {
         BodyKind::WhiteDwarf => {
             let text = format!("{} shed its envelope and became {}", before, tag(b, i));
             b.log(EventKind::Evolve, text, x, y);
+            // The ejected envelope is a planetary nebula: launch it at the old
+            // envelope radius, just above the remnant's escape speed. A donor
+            // stripped by Roche-lobe transfer (`eject == false`) sent its
+            // envelope to the companion, not into a shell.
+            if eject {
+                dust::eject_shell(b, i, lost, r_old, 1.1 * v_esc, dust::DUST_SHELL_GRAINS);
+            }
         }
         _ => {
             let what = if kind == BodyKind::BlackHole {
@@ -926,6 +945,13 @@ pub(super) fn become_remnant(b: &mut Bodies, i: usize) {
             };
             let text = format!("{} exploded as a supernova and left a {}", before, what);
             b.log(EventKind::Evolve, text, x, y);
+            // The SN ejecta shell is compressed to a visible speed: the real
+            // ~10^4 km/s would cross the field (and the whole demo) in a
+            // fraction of a step. 5x the remnant escape speed keeps it in
+            // frame for the ~0.6 yr the scenario runs.
+            if eject {
+                dust::eject_shell(b, i, lost, r_old, 5.0 * v_esc, dust::DUST_SHELL_GRAINS);
+            }
             if b.sn_kicks {
                 // Same momentum kick for BH as for NS, so heavier
                 // remnants recoil more slowly.
@@ -1060,7 +1086,7 @@ pub(super) fn evolve_stars(b: &mut Bodies, dt: f64) {
         }
     }
     for &i in &dying {
-        become_remnant(b, i);
+        become_remnant(b, i, true);
     }
     if b.mass_transfer && mass_transfer_step(b, dt) {
         mass_changed = true;

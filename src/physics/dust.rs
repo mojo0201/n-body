@@ -30,8 +30,16 @@ fn norm3(x: f64, y: f64, z: f64) -> f64 {
 pub const DUST_GRAINS_PER_BODY: usize = 60;
 /// Hard cap per field.
 pub const DUST_MAX_GRAINS: usize = 256_000;
+/// Keep the field list inside the renderer's per-frame centre uniform
+/// (`render::MAX_DUST_FIELDS`). Must match it or the extra field's centre is
+/// silently dropped.
+const DUST_FIELD_CAP: usize = 256;
 /// Tracers emitted by one collision.
 pub const DUST_EMIT_GRAINS: usize = 80;
+/// Tracers in a stellar ejecta shell (planetary nebula or supernova). Large
+/// enough to read as a shell rather than a handful of points; small enough to
+/// stay well inside the per-field budget.
+pub const DUST_SHELL_GRAINS: usize = 800;
 /// Ejection speed of collision dust, as a fraction of local circular speed.
 pub const DUST_EJECT_FRAC: f64 = 0.15;
 /// Grain size range in micrometres (log-uniform). The blow-out size for the
@@ -511,6 +519,93 @@ pub fn deposit(
     }
     b.dust_fields = fields;
     added
+}
+
+/// Add an expanding spherical shell of tracer grains around `primary`.
+///
+/// This is the visible ejecta of a star that has just shed its envelope (a
+/// planetary nebula) or exploded (a supernova). The grains are ordinary dust
+/// tracers: massless statistically, stepped by the same `DustField::step`, and
+/// rendered as the same soft points. `lost_mass` is the ejected mass in Earth
+/// masses (the star's pre-remnant mass minus the remnant); it only scales the
+/// per-tracer weight. `speed` is the radial expansion speed in simulation
+/// units (Gm/TU); the caller picks it from the remnant's escape speed and a
+/// per-kind visual factor.
+///
+/// The shell gets its own field when the primary has none (a companion star in
+/// a multi-star system), and otherwise joins the primary's existing field.
+pub fn eject_shell(
+    b: &mut Bodies,
+    primary: usize,
+    lost_mass: f64,
+    launch_r: f64,
+    speed: f64,
+    n: usize,
+) {
+    if b.is_empty()
+        || primary >= b.len()
+        || !(lost_mass > 0.0)
+        || !(launch_r > 0.0 && launch_r.is_finite())
+        || !(speed > 0.0 && speed.is_finite())
+        || n == 0
+    {
+        return;
+    }
+    let mut fields = std::mem::take(&mut b.dust_fields);
+    let idx = if let Some(i) = fields.iter().position(|f| f.primary == primary) {
+        i
+    } else {
+        if fields.len() >= DUST_FIELD_CAP {
+            b.dust_fields = fields;
+            return;
+        }
+        fields.push(DustField {
+            primary,
+            extent_gm: (2.0 * launch_r).max(200.0),
+            grains: Vec::new(),
+            version: 0,
+        });
+        fields.len() - 1
+    };
+    let f = &mut fields[idx];
+    // Keep the shell inside the field's cull radius. The shell expands, so a
+    // field that previously only held a tight belt must grow.
+    f.extent_gm = f.extent_gm.max(2.0 * launch_r);
+    let n = n.min(DUST_MAX_GRAINS.saturating_sub(f.grains.len()));
+    if n == 0 {
+        b.dust_fields = fields;
+        return;
+    }
+    let mut rng = dust_rng(
+        b.id[primary],
+        f.version,
+        f.grains.len(),
+        lost_mass.to_bits() ^ n as u64,
+    );
+    let m_grain = lost_mass / n as f64;
+    let (px, py, pz) = (b.x[primary], b.y[primary], b.z[primary]);
+    let (pvx, pvy, pvz) = (b.vx[primary], b.vy[primary], b.vz[primary]);
+    for _ in 0..n {
+        // Uniform direction on the sphere: z uniform in [-1, 1], azimuth
+        // uniform. No shared RNG stream is touched.
+        let z = 2.0 * rng.next_f64() - 1.0;
+        let phi = rng.next_f64() * std::f64::consts::TAU;
+        let s = (1.0 - z * z).max(0.0).sqrt();
+        let (sx, sy, sz) = (s * phi.cos(), s * phi.sin(), z);
+        f.grains.push(Grain {
+            x: px + sx * launch_r,
+            y: py + sy * launch_r,
+            z: pz + sz * launch_r,
+            vx: pvx + sx * speed,
+            vy: pvy + sy * speed,
+            vz: pvz + sz * speed,
+            mass: m_grain,
+            size_um: draw_size(&mut rng),
+            ttl: f32::INFINITY,
+        });
+    }
+    f.version = f.version.wrapping_add(1);
+    b.dust_fields = fields;
 }
 
 /// (a, e, periapsis angle) of body `i` about `p`, or `None` if unbound.

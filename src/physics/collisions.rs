@@ -2050,7 +2050,15 @@ fn blend_age_and_density(b: &mut Bodies, keep: usize, kill: usize, total: f64) {
     };
     let f = (frac_age(b, keep) * b.m[keep] + frac_age(b, kill) * b.m[kill]) / total;
     b.m_init[keep] += b.m_init[kill];
-    b.age_gyr[keep] = f * star_lifetime_gyr(BodyKind::Star, b.m_init[keep]);
+    // A star swallowing a planet, a brown dwarf or a compact remnant keeps its
+    // evolutionary clock. The victim's age is not a main-sequence age and its
+    // mass is negligible. The mass-weighted blend below clamps the survivor to
+    // 0.99 of its MS lifetime, which would roll a post-MS star back to the
+    // base of the giant branch (an AGB Sun swallowing a planet lost its whole
+    // post-MS phase and re-ran it).
+    if !(b.kind[keep] == BodyKind::Star && b.kind[kill] != BodyKind::Star) {
+        b.age_gyr[keep] = f * star_lifetime_gyr(BodyKind::Star, b.m_init[keep]);
+    }
     if matches!(b.kind[keep], BodyKind::Planet | BodyKind::DwarfPlanet) {
         // Compute the iron reservoir *before* the density blend: an unset
         // `core_frac` is derived from the body's current density, and blending

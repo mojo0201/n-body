@@ -653,7 +653,7 @@ body count while building it, so its cap holds for whatever the preset contains
 
 ```
 cargo run --release --bin nbody-rust       # the app
-cargo test --lib                           # 959 unit tests
+cargo test --lib                           # 960 unit tests
 cargo test --bins                          # the 5 render-thread regressions
 cargo clippy --all-targets -- -D warnings  # what CI enforces
 scripts/ci.sh                              # the whole gate
@@ -727,8 +727,9 @@ scripts/tests.sh --all                     # the 32 ignored tests, by tier
 - **Late stellar phases (reduced).** The subgiant, red-giant, asymptotic-giant,
   red-supergiant and Wolf–Rayet labels and radius/temperature tracks exist, but
   the mass-loss rates are still the old envelope prescriptions. A supernova is
-  a kind swap (`become_remnant`), with no supernova remnant or
-  planetary nebula left behind.
+  a kind swap (`become_remnant`) followed by a compressed dust ejecta shell
+  (the planetary-nebula / supernova-remnant proxy); there is no resolved gas
+  nebula.
 - **Black dwarfs.** White dwarfs cool along the Mestel law but are never
   relabelled: the universe is ~10¹⁵ yr short of the first one, so this is a
   choice about what to call a body, not a missing formula.

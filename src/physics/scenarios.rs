@@ -224,11 +224,13 @@ pub const SCENARIOS: &[Scenario] = &[
         name: "Hot-Jupiter migration",
         description: "A giant planet spirals inward through a young star's gas disk.",
         settings: ScenarioSettings {
-            // The disc-driven decay is linear in a (tau_a ∝ a), so 3 -> 0.05 AU
-            // takes ~34 yr of simulated time. At 8x that is a ~60 s demo; the
-            // old 4x setting ran for two minutes.
-            speed: 8.0,
-            gas_disk: true,
+            // A 0.5 Myr star still has a real (age-based) gas disk: disk_level
+            // = exp(-0.5/2) = 0.78. The migration 3 -> 0.05 AU then takes
+            // ~40 yr of simulated time, so 16x gives a ~37 s demo. The forced
+            // `gas_disk` switch is not needed, and the age-based disk is the
+            // physical one.
+            speed: 16.0,
+            gas_disk: false,
             focus: Some("Giant"),
             ..ScenarioSettings::DEFAULT
         },
@@ -237,7 +239,7 @@ pub const SCENARIOS: &[Scenario] = &[
     Scenario {
         slug: "algol_transfer",
         name: "Algol-type mass transfer",
-        description: "A classic Algol-type binary: the evolved donor overflows its Roche lobe onto a main-sequence companion.",
+        description: "A compact Algol-type binary: the evolved donor overflows its Roche lobe onto a main-sequence companion.",
         settings: ScenarioSettings {
             // The envelope transfer takes ~100 days of simulated time; at
             // 0.25x (about 6 days per wall second) that is a ~17-second demo.
@@ -252,11 +254,14 @@ pub const SCENARIOS: &[Scenario] = &[
     Scenario {
         slug: "stellar_death",
         name: "Stellar death",
-        description: "A Sun-like star near the end of its life swells and sheds its envelope.",
+        description: "A Sun-like star near the end of its life swells, swallows an inner planet and sheds its envelope.",
         settings: ScenarioSettings {
             speed: 1.0,
             aging_mult: 1e8,
             focus: Some("Sun"),
+            // Frame ~2 AU so the planetary-nebula shell (launched at the AGB
+            // envelope radius, ~1.5 AU) is in view from the start.
+            focus_re: Some(2.0 * AU_KM / LEN_KM / R_EARTH_GM),
             ..ScenarioSettings::DEFAULT
         },
         build: build_stellar_death,
@@ -335,6 +340,13 @@ fn finish(b: &mut Bodies) {
     rebase_energy(b);
     b.refresh_parent_cache();
     lock_despun_planets(b);
+    // Every preset star gets its Skumanich rotation; a zero-spin scenario star
+    // is not physical and would leave the tidal model starting from rest.
+    for i in 0..b.len() {
+        if matches!(b.kind[i], BodyKind::Star | BodyKind::BrownDwarf) {
+            super::spawn::binary::spin_new_stellar_body(b, i);
+        }
+    }
     dust::init_fields(b, None);
 }
 
@@ -396,9 +408,10 @@ const MOON_IMPACT_PROTO_EARTH: f64 = 0.950_0;
 /// prograde side is chosen so the pair's angular momentum is prograde. The
 /// exact two-body contact solve measures b ≈ 0.556 (~33.8°) and ~1.14 v_esc,
 /// within the literature's 30-60° band; `impact_table` gives the canonical
-/// 45° point (b ≈ 0.7) a ~2 M_Moon disk, so a future retune can adopt it once
-/// the Moon-migration tests have run. The current point gives a ~1.17 M_Moon
-/// disk.
+/// 45° point (b ≈ 0.7) a ~2 M_Moon disk at v ≈ 1.0, but in the tilted
+/// geometry a 45° point is a v ≈ 1.49 impact with a ~1.0 M_Moon disk, so it
+/// needs a slower Theia orbit / tilt retune, not just a phase change. The
+/// current point gives a ~1.17 M_Moon disk.
 const MOON_IMPACT_EARTH_PHASE: f64 = 2.554_250;
 
 /// Theia's orbit: a Mars-class impactor on a crossing orbit, tuned for the
@@ -1478,7 +1491,7 @@ fn build_hot_jupiter(b: &mut Bodies) -> Vec<String> {
     *b = Bodies::with_capacity(8);
     let sun = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
     b.name[sun] = Some("Sun".to_string());
-    b.age_gyr[sun] = 0.005;
+    b.age_gyr[sun] = 0.0005;
     let giant = super::presets::push_orbit(b, sun, 3.0, 0.05, 318.0, 0.0);
     b.name[giant] = Some("Giant".to_string());
     finish(b);
@@ -1504,7 +1517,11 @@ fn build_algol(b: &mut Bodies) -> Vec<String> {
     // overflow grows as q falls. The transfer runs to the donor's remnant
     // floor (~0.52 M☉) and the companion ends near 1.55 M☉ — the Algol mass
     // reversal. The ~100-day transfer is a demo; the model's dynamical rate
-    // law is far above a real Algol's.
+    // law is far above a real Algol's. The 0.744 d period is the compact end
+    // of what this 1.92 R☉ subgiant supports: at 5.0 Gyr the model is already
+    // a 70 R☉ red giant, so there is no donor radius between the two that
+    // gives a 2-3 d Algol. The donor reaches the model's WD floor in the demo;
+    // a real Algol donor stays a stripped subgiant for ~10^8 yr.
     let donor_m = 1.2 * M_SUN_ME;
     let companion_m = 0.9 * M_SUN_ME;
     let donor = b.push(0.0, 0.0, 0.0, 0.0, donor_m, BodyKind::Star);
@@ -1528,6 +1545,12 @@ fn build_stellar_death(b: &mut Bodies) -> Vec<String> {
     set_star_age(b, sun, t_ms * (1.0 + EVO_POST_MS_FRAC * 0.82));
     let p = super::presets::push_orbit(b, sun, 1.2, 0.03, 1.0, 0.0);
     b.name[p] = Some("Planet".to_string());
+    // A second, inner planet is swallowed as the envelope reaches ~0.8 AU.
+    // That engulfment goes through the ordinary contact test: the star's
+    // current radius is its contact radius, so the growing AGB envelope
+    // reaches the planet.
+    let inner = super::presets::push_orbit(b, sun, 0.8, 0.03, 1.0, 0.0);
+    b.name[inner] = Some("Inner planet".to_string());
     finish(b);
     Vec::new()
 }
@@ -1544,7 +1567,7 @@ fn build_black_hole_accretion(b: &mut Bodies) -> Vec<String> {
     // first evolution step dumped the accumulated wind in one burst. With the
     // corrected mass the 222 R☉ radius overfills the lobe at 4.8 AU by ~14%,
     // deep enough to strip the envelope in a few decades (period ~1 160 d, a
-    // symbiotic X-ray binary like GX 1+4). A main-sequence donor at 0.018 AU
+    // symbiotic X-ray binary). A main-sequence donor at 0.018 AU
     // gave a huge overflow whose 2%-per-step cap detached it at once.
     let donor = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
     b.name[donor] = Some("Donor".to_string());

@@ -3252,6 +3252,13 @@ fn every_scenario_spawns_a_usable_world() {
                 "{} body {i}",
                 sc.slug
             );
+            if matches!(b.kind[i], BodyKind::Star | BodyKind::BrownDwarf) {
+                assert!(
+                    b.spin_mag(i) > 0.0,
+                    "{}: star {i} has no physical rotation",
+                    sc.slug
+                );
+            }
         }
         if let Some(name) = sc.settings.focus {
             assert!(
@@ -4142,7 +4149,7 @@ fn black_hole_scenario_feeds_the_hole() {
 }
 
 /// The hot-Jupiter demo must move its giant inward. The test deliberately
-/// leaves the forced gas disk off and relies on the 5 Myr star's natural disk,
+/// leaves the forced gas disk off and relies on the 0.5 Myr star's natural disk,
 /// so it does not toggle a process-global switch in the parallel suite.
 #[test]
 fn hot_jupiter_scenario_migrates_inward() {
@@ -4188,6 +4195,12 @@ fn stellar_death_scenario_reaches_a_remnant() {
         remnant,
         Some(BodyKind::WhiteDwarf),
         "the Sun did not reach the white-dwarf stage"
+    );
+    assert!(
+        b.dust_fields
+            .iter()
+            .any(|f| f.primary == sun && !f.grains.is_empty()),
+        "the white dwarf left no planetary-nebula shell"
     );
 }
 
@@ -4453,7 +4466,8 @@ fn black_hole_scenario_strips_the_donor() {
 }
 
 /// The stellar-death planet at 1.2 AU must survive the AGB: mass loss expands
-/// its orbit faster than the star's maximum radius.
+/// its orbit faster than the star's maximum radius. The inner planet at 0.8 AU
+/// must be engulfed by the growing envelope.
 #[test]
 fn stellar_death_scenario_planet_survives_the_agb() {
     let _mode = physical();
@@ -4462,11 +4476,17 @@ fn stellar_death_scenario_planet_survives_the_agb() {
     sc.spawn(&mut b);
     sc.apply(&mut b);
     let sun = scenario_body(&b, "Sun");
-    let planet = scenario_body(&b, "Planet");
+    let planet_id = b.id[scenario_body(&b, "Planet")];
+    let inner_id = b.id[scenario_body(&b, "Inner planet")];
     for _ in 0..60_000 {
         advance(&mut b, DT);
     }
     assert_eq!(b.kind[sun], BodyKind::WhiteDwarf, "the Sun did not die");
+    assert!(
+        b.index_of_id(inner_id).is_none(),
+        "the inner planet was not engulfed"
+    );
+    let planet = b.index_of_id(planet_id).expect("the outer planet was lost");
     let o = orbit_info(&b, planet, sun);
     let a = o.semi_major / au_in_gm();
     eprintln!(
@@ -4479,7 +4499,7 @@ fn stellar_death_scenario_planet_survives_the_agb() {
 
 /// The forced-gas-disk hot-Jupiter demo must reach the 0.05 AU cavity and
 /// circularise. This is the ignored twin of `hot_jupiter_scenario_migrates_inward`
-/// (which uses the 5 Myr star's natural, nearly-dispersed disk and only checks
+/// (which uses the 0.5 Myr star's natural disk and only checks
 /// the direction); it is ignored because it toggles the process-wide disk.
 #[test]
 #[ignore = "tier=isolated; ~1s; forced gas disk + full 3->0.05 AU migration; flips the process-global gas disk"]
@@ -4550,6 +4570,12 @@ fn supernova_scenario_reaches_a_neutron_star() {
         b.kind[star],
         BodyKind::NeutronStar,
         "the 18 M☉ progenitor did not leave a neutron star"
+    );
+    assert!(
+        b.dust_fields
+            .iter()
+            .any(|f| f.primary == star && !f.grains.is_empty()),
+        "the supernova left no ejecta shell"
     );
     assert!((1.4..=2.0).contains(&m), "NS mass {m:.3} M_sun");
     let o = orbit_info(&b, companion, star);
