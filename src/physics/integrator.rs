@@ -192,6 +192,22 @@ pub(super) fn snapshot_positions(b: &mut Bodies) {
 /// `compact`, and a collision pass earlier in the prelude may already have
 /// written to them.
 pub(super) fn drift_and_snapshot(b: &mut Bodies, dtf: f64) {
+    drift_and_snapshot_pv::<true>(b, dtf);
+}
+
+/// `drift_and_snapshot`, optionally *without* refreshing `_pv` (the velocity
+/// half of the snapshot).
+///
+/// `_pv` exists for `collisions::state_at`'s cubic Hermite, which is only
+/// reached with `chord = false` — the Yoshida path. The block stepper always
+/// calls `collision_pass_scratch(..., chord = true)`, whose `state_at` takes
+/// the exact-linear branch and never reads `_pv`, so refreshing it per
+/// sub-tick is three column writes out of twelve that nothing consumes.
+///
+/// **Coupling:** the block stepper may only pass `PV = false` while it keeps
+/// `chord = true`. `m_block_path_never_reads_the_velocity_snapshot` poisons
+/// `_pv` and fails if that ever stops holding.
+pub(super) fn drift_and_snapshot_pv<const PV: bool>(b: &mut Bodies, dtf: f64) {
     let Bodies {
         x,
         y,
@@ -214,9 +230,11 @@ pub(super) fn drift_and_snapshot(b: &mut Bodies, dtf: f64) {
         _px[i] = xi;
         _py[i] = yi;
         _pz[i] = zi;
-        _pvx[i] = vxi;
-        _pvy[i] = vyi;
-        _pvz[i] = vzi;
+        if PV {
+            _pvx[i] = vxi;
+            _pvy[i] = vyi;
+            _pvz[i] = vzi;
+        }
         x[i] = xi + vxi * dtf;
         y[i] = yi + vyi * dtf;
         z[i] = zi + vzi * dtf;
@@ -557,7 +575,11 @@ impl BlockJob {
             // for the swept collision test in the same pass. One call rather
             // than an inline loop so the operation is testable on its own and
             // the columns can be borrowed disjointly (see the helper).
-            drift_and_snapshot(b, dtf);
+            //
+            // `_pv` is deliberately not refreshed: this loop always resolves
+            // collisions with `chord = true`, whose `state_at` never reads it
+            // (`drift_and_snapshot_pv` documents the coupling).
+            drift_and_snapshot_pv::<false>(b, dtf);
 
             // The body count changes when a previous sub-tick's `collision_pass`
             // compacted `b`, or when the user edited the system while this step was

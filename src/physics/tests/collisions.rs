@@ -2058,6 +2058,78 @@ fn room_counts_live_bodies_only() {
     assert_eq!(room_with_cap(&b, 0, 100), 90);
 }
 
+/// The block stepper must never read the velocity snapshot `_pv`.
+///
+/// `_pv` exists only for `state_at`'s cubic-Hermite branch (`chord = false`,
+/// which only the Yoshida path uses). The block stepper passes `chord = true`
+/// and does not refresh `_pv` at all, because those three column writes per
+/// sub-tick are pure overhead.
+///
+/// This test poisons every `_pv` cell with NaN and drives a resolved contact
+/// through the block stepper. The Hermite weights multiply `_pv` even at
+/// `t = 0` (`0 * NaN` is NaN), so if the chord flag ever flipped the
+/// reconstructed positions would go NaN. The control run carries finite `_pv`
+/// and must stay bit-identical.
+#[test]
+fn m_block_path_never_reads_the_velocity_snapshot() {
+    fn scene() -> Bodies {
+        let mut b = Bodies::with_capacity(2);
+        // Overlapping and approaching at the sample: `pair_contact_two_body`
+        // declines at f(0) < 0 and the pass falls back to `state_at`.
+        b.push(-0.4, 0.0, 1.0, 0.0, 1.0, BodyKind::Planet);
+        b.push(0.4, 0.0, -1.0, 0.0, 1.0, BodyKind::Planet);
+        for k in 0..2 {
+            b.r[k] = 0.5;
+        }
+        b
+    }
+    // A hot body (rung > 0) makes `hot` non-empty, so the collision pass runs
+    // inside the sub-tick loop rather than being skipped.
+    fn run(b: &mut Bodies) {
+        b.rung[0] = 1;
+        let mut job = BlockJob::begin(b, DT, 1);
+        while !job.run(b, || true) {}
+    }
+
+    let mut control = scene();
+    for k in 0..2 {
+        control._pvx[k] = control.vx[k];
+        control._pvy[k] = control.vy[k];
+        control._pvz[k] = control.vz[k];
+    }
+    run(&mut control);
+
+    let mut poisoned = scene();
+    for v in [&mut poisoned._pvx, &mut poisoned._pvy, &mut poisoned._pvz] {
+        v.iter_mut().for_each(|p| *p = f64::NAN);
+    }
+    run(&mut poisoned);
+
+    assert_eq!(
+        control.len(),
+        poisoned.len(),
+        "the poisoned snapshot changed the body set"
+    );
+    for i in 0..control.len() {
+        for (a, c, name) in [
+            (control.x[i], poisoned.x[i], "x"),
+            (control.y[i], poisoned.y[i], "y"),
+            (control.z[i], poisoned.z[i], "z"),
+            (control.vx[i], poisoned.vx[i], "vx"),
+            (control.vy[i], poisoned.vy[i], "vy"),
+            (control.vz[i], poisoned.vz[i], "vz"),
+            (control.m[i], poisoned.m[i], "m"),
+            (control.spin[i], poisoned.spin[i], "spin"),
+        ] {
+            assert_eq!(
+                a.to_bits(),
+                c.to_bits(),
+                "body {i} {name}: the block stepper read the stale _pv snapshot"
+            );
+        }
+    }
+}
+
 /// A hit-and-run strips the impactor's *surface* material. For an icy body
 /// that surface is its own bulk (1 g/cc), not a fixed 3.34 g/cc mantle:
 /// subtracting mantle density from ice drove the remnant's density negative,
