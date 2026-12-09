@@ -29,6 +29,11 @@ pub(super) type TrailSample = (u64, f64, [f64; 3], [u8; 4], f64, Option<[f64; 3]
 pub(super) struct Trail {
     pub(super) history: VecDeque<(f64, [f64; 3])>,
     pub(super) color: [u8; 4],
+    /// Current drawn (interpolated) position, updated every frame. The history
+    /// is recorded at completed steps; the tip lets the drawing extend the last
+    /// segment to the body instead of waiting for the next step (which made
+    /// the trail jump forward once per step at slow playback).
+    pub(super) tip: [f64; 3],
 }
 
 pub(super) const TRAIL_MAX_POINTS: usize = 4000;
@@ -175,8 +180,12 @@ impl TrailState {
             let trail = self.history.entry(id).or_insert_with(|| Trail {
                 history: VecDeque::new(),
                 color,
+                tip: pos,
             });
             trail.color = color;
+            // The tip is the current drawn position every frame (the history
+            // append below only happens once per completed step).
+            trail.tip = pos;
             let is_new = trail.history.back().is_none_or(|&(tl, _)| t > tl + 1e-12);
 
             if is_new {
@@ -269,7 +278,68 @@ impl TrailState {
                 }
                 k = k1;
             }
+            // Leading tip: the history is only appended on a completed step,
+            // so at slow playback its newest point is the state the planet is
+            // already leaving. Extend the last segment to the current drawn
+            // position (updated every frame) so the trail stays glued to the
+            // body instead of jumping forward once per step.
+            let (t_tip_from, p_tip_from) = trail.history[n - 1];
+            let d2 = (trail.tip[0] - p_tip_from[0]).powi(2)
+                + (trail.tip[1] - p_tip_from[1]).powi(2)
+                + (trail.tip[2] - p_tip_from[2]).powi(2);
+            if d2 > 1e-20 && out.len() + 2 <= TRAIL_MAX_VERTS {
+                let a = alpha(t_tip_from);
+                out.push(OrbitVertex {
+                    pos: rel(p_tip_from),
+                    color: [rgb[0], rgb[1], rgb[2], a],
+                });
+                out.push(OrbitVertex {
+                    pos: rel(trail.tip),
+                    color: [rgb[0], rgb[1], rgb[2], 200],
+                });
+            }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample(t: f64, pos: [f64; 3]) -> Vec<TrailSample> {
+        vec![(1u64, t, pos, [255, 0, 0, 255], f64::INFINITY, None)]
+    }
+
+    /// The history is appended at completed steps (the position at the start
+    /// of the new interpolation pair), while the drawn position moves between
+    /// them. `build_vertices` must extend the last segment to that live tip;
+    /// without it the trail's leading edge jumps forward once per step.
+    #[test]
+    fn tip_segment_follows_the_interpolated_position() {
+        let mut state = TrailState::new();
+        state.update(&sample(0.0, [0.0, 0.0, 0.0]));
+        // A completed step: the history sample is the `from` state.
+        state.update(&sample(1.0, [0.0, 0.0, 0.0]));
+        // A later frame in the same step: the interpolated drawn position.
+        state.update(&sample(1.0, [0.5, 0.0, 0.0]));
+        let verts = state.build_vertices([0.0, 0.0, 0.0]);
+        assert!(verts.len() >= 2, "no trail vertices");
+        let last = verts.last().unwrap();
+        assert!(
+            (last.pos[0] - 0.5).abs() < 1e-6,
+            "the trail tip is at {:?}, not the interpolated 0.5",
+            last.pos
+        );
+        // Without interpolation the tip equals the newest history point and
+        // the extra segment is not emitted.
+        state.update(&sample(2.0, [1.0, 0.0, 0.0]));
+        let verts = state.build_vertices([0.0, 0.0, 0.0]);
+        let last = verts.last().unwrap();
+        assert!((last.pos[0] - 1.0).abs() < 1e-6);
+        let n_before = verts.len();
+        state.update(&sample(2.0, [1.0, 0.0, 0.0]));
+        let verts = state.build_vertices([0.0, 0.0, 0.0]);
+        assert_eq!(verts.len(), n_before, "a zero-length tip must be skipped");
     }
 }

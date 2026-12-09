@@ -2,6 +2,25 @@
 
 use super::*;
 
+/// Camera target for the followed body: its id and drawn position, or `None`
+/// when the selection is missing or stale. Split from `update_follow` so a
+/// caller that already borrows the presentation view can compute the owned
+/// target first and mutate the camera after that borrow ends. The bounds check
+/// is mandatory: this runs on the render thread after a bulk delete compacted
+/// the arrays, and a panic here takes the app down.
+fn follow_target(
+    b: &Bodies,
+    selected_idx: Option<usize>,
+    positions: Option<&nbody_rust::present::RenderPositions<'_>>,
+) -> Option<(u64, [f64; 3])> {
+    let i = selected_idx.filter(|&i| i < b.len())?;
+    let pos = match positions {
+        Some(p) => p.get(i),
+        None => [b.x[i], b.y[i], b.z[i]],
+    };
+    Some((b.id[i], pos))
+}
+
 impl SimState {
     /// Everything a redraw does while it holds the bodies lock: replay, UI,
     /// actions, camera, orbit lines and the render instances.
@@ -39,11 +58,9 @@ impl SimState {
             ui_state.diag.maybe_sample(&b);
         }
 
-        let view_info = self.make_view_info(shared, vp, gfx.egui_ctx.pixels_per_point(), b.len());
         // Presentation-only: at 0.01x a physics step takes ~0.42 s, so draw
         // between the last two completed states instead of showing a freeze
-        // followed by a jump. Updated *before* the UI so every overlay position
-        // (labels, selection ring, spin axes) matches the rendered scene.
+        // followed by a jump.
         self.presentation.update(
             &b,
             self.speed * SPEED_SCALE,
@@ -51,8 +68,16 @@ impl SimState {
             replaying.is_some(),
             shared.mid_step.load(Ordering::Acquire),
         );
+        let target = {
+            let p = self.presentation.view(&b);
+            follow_target(&b, selected_idx, p.as_ref())
+        };
+        self.apply_follow(target);
+        // Take the view again for the UI: `RenderPositions` is a cheap
+        // borrowed view of the same snapshot pair.
+        let positions = self.presentation.view(&b);
+        let view_info = self.make_view_info(shared, vp, gfx.egui_ctx.pixels_per_point(), b.len());
         let full_output = {
-            let positions = self.presentation.view(&b);
             gfx.egui_ctx.run_ui(raw_input, |ui| {
                 actions = ui::draw(ui, ui_state, &view_info, &b, positions.as_ref());
             })
@@ -76,6 +101,15 @@ impl SimState {
         // The actions may have replaced or edited the world; take the overlay
         // again for the camera, trails and renderer.
         let positions = self.presentation.view(&b);
+        // Re-resolve the selection after the actions: a multi-delete compacts
+        // the arrays, so the pre-action index can point past the new length
+        // (or at a different body). `update_follow` also bounds-checks, but
+        // resolving here keeps the camera on the right body for the frame.
+        let selected_idx = self.selected.and_then(|id| b.index_of_id(id));
+        if self.selected.is_some() && selected_idx.is_none() {
+            self.selected = None;
+            self.follow = false;
+        }
         // After `view`, so the camera follows what is actually drawn rather than
         // the live columns (see `update_follow`).
         self.update_follow(&b, selected_idx, positions.as_ref());
@@ -215,14 +249,18 @@ impl SimState {
         selected_idx: Option<usize>,
         positions: Option<&nbody_rust::present::RenderPositions<'_>>,
     ) {
+        let target = follow_target(b, selected_idx, positions);
+        self.apply_follow(target);
+    }
+
+    /// Apply a camera target computed from the presentation overlay. Split
+    /// from `update_follow` so a caller that is already borrowing the
+    /// presentation view can compute the owned target first and mutate the
+    /// camera after that borrow ends.
+    pub(super) fn apply_follow(&mut self, target: Option<(u64, [f64; 3])>) {
         if self.follow {
-            match selected_idx {
-                Some(i) => {
-                    let id = b.id[i];
-                    let new_pos = match positions {
-                        Some(p) => p.get(i),
-                        None => [b.x[i], b.y[i], b.z[i]],
-                    };
+            match target {
+                Some((id, new_pos)) => {
                     self.follow_smooth = Some((id, new_pos));
                     self.cam = [new_pos[0], new_pos[1]];
                     self.cam_z = new_pos[2];
@@ -461,5 +499,30 @@ mod tests {
             sim.is_busy(false, true),
             "egui asked for an immediate repaint"
         );
+    }
+
+    /// A bulk delete compacts the arrays. Following a body whose old index is
+    /// now out of range must drop follow mode, not index past the end of the
+    /// body arrays (this ran on the render thread and panicked the app).
+    #[test]
+    fn p_following_a_body_survives_a_multi_delete() {
+        let mut sim = SimState::new();
+        let mut b = Bodies::with_capacity(4);
+        for k in 0..4 {
+            b.push(k as f64, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+        }
+        let last = b.id[3];
+        sim.selected = Some(last);
+        sim.follow = true;
+        let stale = b.index_of_id(last);
+        assert_eq!(stale, Some(3));
+        // Delete two lower-index bodies: the selected body survives and moves
+        // to index 1, but the caller still holds the pre-action index 3.
+        let ids = [b.id[0], b.id[1]];
+        sim.apply_multi_edit(&mut b, &ids, Edit::Delete);
+        assert_eq!(b.len(), 2);
+        sim.update_follow(&b, stale, None);
+        assert!(!sim.follow, "a stale index must drop follow mode");
+        assert!(sim.follow_smooth.is_none());
     }
 }
