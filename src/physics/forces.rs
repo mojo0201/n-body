@@ -42,16 +42,44 @@ pub(super) const GW_REL_V2_MIN: f64 = 1e-6;
 /// `j == i` branch through the hot loop. This is the canonical serial
 /// path: its fp order defines what the parallel variants must reproduce.
 pub(super) fn force_direct_on(b: &Bodies, i: usize) -> (f64, f64, f64, f64) {
-    let (mut sx, mut sy, mut sz, mut s_max, mut w_max) = (0.0, 0.0, 0.0, 0.0f64, 0.0f64);
+    force_direct_on_lim::<true>(b, i)
+}
+
+/// `force_direct_on` with the step-size limiter optional at compile time.
+///
+/// `LIMITER = false` removes the per-pair `s_max`/`w_max` work (about a dozen
+/// flops per pair) and the `sqrt`-based `dt_limit` entirely. The accelerations
+/// are bit-identical either way: the limiter only reads values the force term
+/// already computes, and it never feeds back into the sum.
+///
+/// The returned `dtl` is `f64::INFINITY` when `LIMITER = false` — a sentinel,
+/// not a step limit. Callers that ask for no limiter must not store it:
+/// `eval_forces_with_lim` skips the `dtl` scatter, which is safe because the
+/// only consumers (`assign_rungs` and the block stepper's `next_rung`) are
+/// always preceded by a `LIMITER = true` evaluation (see the note on
+/// `compute_accel_opt`).
+pub(super) fn force_direct_on_lim<const LIMITER: bool>(
+    b: &Bodies,
+    i: usize,
+) -> (f64, f64, f64, f64) {
+    let (mut sx, mut sy, mut sz) = (0.0, 0.0, 0.0);
+    let (mut s_max, mut w_max) = (0.0f64, 0.0f64);
     for (lo, hi) in direct_bounds(i, b.len()) {
-        let c = force_direct_range(b, i, lo..hi);
+        let c = force_direct_range_lim::<LIMITER>(b, i, lo..hi);
         sx += c.0;
         sy += c.1;
         sz += c.2;
-        s_max = s_max.max(c.3);
-        w_max = w_max.max(c.4);
+        if LIMITER {
+            s_max = s_max.max(c.3);
+            w_max = w_max.max(c.4);
+        }
     }
-    (sx, sy, sz, dt_limit(s_max, w_max))
+    let dt = if LIMITER {
+        dt_limit(s_max, w_max)
+    } else {
+        f64::INFINITY
+    };
+    (sx, sy, sz, dt)
 }
 
 /// Chunk bounds over `[0, n) \ {i}` in ascending order. The serial and
@@ -88,12 +116,25 @@ pub(super) fn force_direct_range(
     i: usize,
     range: std::ops::Range<usize>,
 ) -> (f64, f64, f64, f64, f64) {
+    force_direct_range_lim::<true>(b, i, range)
+}
+
+/// `force_direct_range` with the step-size limiter optional at compile time;
+/// see `force_direct_on_lim` for the contract. Both kernels take the flag as
+/// a `const` parameter so the unused `s`/`w` lanes and the `vx`/`vy`/`vz`
+/// loads feeding them disappear from the generated code.
+#[inline]
+pub(super) fn force_direct_range_lim<const LIMITER: bool>(
+    b: &Bodies,
+    i: usize,
+    range: std::ops::Range<usize>,
+) -> (f64, f64, f64, f64, f64) {
     #[cfg(target_arch = "x86_64")]
     if avx2_available() {
         // SAFETY: `avx2_available()` confirms the CPU implements AVX2.
-        return unsafe { force_direct_range_avx2(b, i, range) };
+        return unsafe { force_direct_range_avx2::<LIMITER>(b, i, range) };
     }
-    force_direct_range_scalar(b, i, range)
+    force_direct_range_scalar_lim::<LIMITER>(b, i, range)
 }
 
 /// Scalar reference kernel for one contiguous slab of the j-loop.
@@ -103,6 +144,15 @@ pub(super) fn force_direct_range(
 /// it is the definition the AVX2 kernel must reproduce value-for-value.
 #[inline]
 pub(super) fn force_direct_range_scalar(
+    b: &Bodies,
+    i: usize,
+    range: std::ops::Range<usize>,
+) -> (f64, f64, f64, f64, f64) {
+    force_direct_range_scalar_lim::<true>(b, i, range)
+}
+
+#[inline]
+pub(super) fn force_direct_range_scalar_lim<const LIMITER: bool>(
     b: &Bodies,
     i: usize,
     range: std::ops::Range<usize>,
@@ -142,13 +192,15 @@ pub(super) fn force_direct_range_scalar(
         sx += f * dx;
         sy += f * dy;
         sz += f * dz;
-        let s = (mi + mj) * inv;
-        let dvx = vxs[k] - vxi;
-        let dvy = vys[k] - vyi;
-        let dvz = vzs[k] - vzi;
-        let w = (dvx * dvx + dvy * dvy + dvz * dvz) * inv * d;
-        s_max = s_max.max(s);
-        w_max = w_max.max(w);
+        if LIMITER {
+            let s = (mi + mj) * inv;
+            let dvx = vxs[k] - vxi;
+            let dvy = vys[k] - vyi;
+            let dvz = vzs[k] - vzi;
+            let w = (dvx * dvx + dvy * dvy + dvz * dvz) * inv * d;
+            s_max = s_max.max(s);
+            w_max = w_max.max(w);
+        }
     }
     (sx, sy, sz, s_max, w_max)
 }
@@ -218,7 +270,7 @@ fn hmax4(v: std::arch::x86_64::__m256d) -> f64 {
 /// `sqrt`/`div` latency that makes the scalar loop the profile's top cost.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
-unsafe fn force_direct_range_avx2(
+unsafe fn force_direct_range_avx2<const LIMITER: bool>(
     b: &Bodies,
     i: usize,
     range: std::ops::Range<usize>,
@@ -287,19 +339,21 @@ unsafe fn force_direct_range_avx2(
             sy = _mm256_add_pd(sy, _mm256_mul_pd(f, dy));
             sz = _mm256_add_pd(sz, _mm256_mul_pd(f, dz));
 
-            let s = _mm256_mul_pd(_mm256_add_pd(mi_v, m), inv);
-            let dvx = _mm256_sub_pd(vx, vxi_v);
-            let dvy = _mm256_sub_pd(vy, vyi_v);
-            let dvz = _mm256_sub_pd(vz, vzi_v);
-            // ((dvx² + dvy²) + dvz²) · inv · d
-            let dv2 = _mm256_add_pd(
-                _mm256_add_pd(_mm256_mul_pd(dvx, dvx), _mm256_mul_pd(dvy, dvy)),
-                _mm256_mul_pd(dvz, dvz),
-            );
-            let w = _mm256_mul_pd(_mm256_mul_pd(dv2, inv), d);
-            // Every operand is finite (d² >= SOFT2), so these are exact maxima.
-            s_max = _mm256_max_pd(s_max, s);
-            w_max = _mm256_max_pd(w_max, w);
+            if LIMITER {
+                let s = _mm256_mul_pd(_mm256_add_pd(mi_v, m), inv);
+                let dvx = _mm256_sub_pd(vx, vxi_v);
+                let dvy = _mm256_sub_pd(vy, vyi_v);
+                let dvz = _mm256_sub_pd(vz, vzi_v);
+                // ((dvx² + dvy²) + dvz²) · inv · d
+                let dv2 = _mm256_add_pd(
+                    _mm256_add_pd(_mm256_mul_pd(dvx, dvx), _mm256_mul_pd(dvy, dvy)),
+                    _mm256_mul_pd(dvz, dvz),
+                );
+                let w = _mm256_mul_pd(_mm256_mul_pd(dv2, inv), d);
+                // Every operand is finite (d² >= SOFT2), so these are exact maxima.
+                s_max = _mm256_max_pd(s_max, s);
+                w_max = _mm256_max_pd(w_max, w);
+            }
             k += 4;
         }
 
@@ -321,13 +375,15 @@ unsafe fn force_direct_range_avx2(
             sx_t += f * dx;
             sy_t += f * dy;
             sz_t += f * dz;
-            let s = (mi + mj) * inv;
-            let dvx = *vxs.get_unchecked(k) - vxi;
-            let dvy = *vys.get_unchecked(k) - vyi;
-            let dvz = *vzs.get_unchecked(k) - vzi;
-            let w = (dvx * dvx + dvy * dvy + dvz * dvz) * inv * d;
-            s_max_t = s_max_t.max(s);
-            w_max_t = w_max_t.max(w);
+            if LIMITER {
+                let s = (mi + mj) * inv;
+                let dvx = *vxs.get_unchecked(k) - vxi;
+                let dvy = *vys.get_unchecked(k) - vyi;
+                let dvz = *vzs.get_unchecked(k) - vzi;
+                let w = (dvx * dvx + dvy * dvy + dvz * dvz) * inv * d;
+                s_max_t = s_max_t.max(s);
+                w_max_t = w_max_t.max(w);
+            }
             k += 1;
         }
         (sx_t, sy_t, sz_t, s_max_t, w_max_t)
@@ -344,6 +400,17 @@ unsafe fn force_direct_range_avx2(
 /// not in completion order. That ordered fold is what keeps the sum
 /// bit-identical to the serial path across every thread count.
 pub(super) fn force_direct_on_parallel(b: &Bodies, i: usize) -> (f64, f64, f64, f64) {
+    force_direct_on_parallel_lim::<true>(b, i)
+}
+
+/// `force_direct_on_parallel` with the step-size limiter optional at compile
+/// time; see `force_direct_on_lim`. The chunk boundaries (and therefore the
+/// summation order) are the same either way, so the accelerations are
+/// bit-identical to the `LIMITER = true` path.
+pub(super) fn force_direct_on_parallel_lim<const LIMITER: bool>(
+    b: &Bodies,
+    i: usize,
+) -> (f64, f64, f64, f64) {
     let n = b.len();
 
     // Enumerate the same chunk bounds `direct_bounds` yields, but from the
@@ -361,21 +428,29 @@ pub(super) fn force_direct_on_parallel(b: &Bodies, i: usize) -> (f64, f64, f64, 
                 let lo = i + 1 + (k - head) * DIRECT_CHUNK;
                 (lo, (lo + DIRECT_CHUNK).min(n))
             };
-            force_direct_range(b, i, lo..hi)
+            force_direct_range_lim::<LIMITER>(b, i, lo..hi)
         })
         .collect();
 
     // Fold in emission order. rayon::reduce would give a different
     // reduction tree and a different last-ULP result.
-    let (mut sx, mut sy, mut sz, mut s_max, mut w_max) = (0.0, 0.0, 0.0, 0.0f64, 0.0f64);
+    let (mut sx, mut sy, mut sz) = (0.0, 0.0, 0.0);
+    let (mut s_max, mut w_max) = (0.0f64, 0.0f64);
     for c in chunks {
         sx += c.0;
         sy += c.1;
         sz += c.2;
-        s_max = s_max.max(c.3);
-        w_max = w_max.max(c.4);
+        if LIMITER {
+            s_max = s_max.max(c.3);
+            w_max = w_max.max(c.4);
+        }
     }
-    (sx, sy, sz, dt_limit(s_max, w_max))
+    let dt = if LIMITER {
+        dt_limit(s_max, w_max)
+    } else {
+        f64::INFINITY
+    };
+    (sx, sy, sz, dt)
 }
 
 /// Serial pairwise (symmetric) direct sum, used below `PAR_DIRECT_MIN`.
@@ -550,7 +625,13 @@ pub(super) fn compute_accel_direct_sym_impl<const LIMITER: bool>(b: &mut Bodies)
 
 /// Recompute forces on the given active set, building a tree if needed.
 pub(super) fn eval_forces(b: &mut Bodies, active: &[u32]) {
-    eval_forces_with(b, active, None);
+    eval_forces_lim::<true>(b, active);
+}
+
+/// `eval_forces` with the step-size limiter optional at compile time; see
+/// `eval_forces_with_lim`.
+pub(super) fn eval_forces_lim<const LIMITER: bool>(b: &mut Bodies, active: &[u32]) {
+    eval_forces_with_lim::<LIMITER>(b, active, None);
 }
 
 /// Core force evaluator. Chooses between tree and direct paths and, for
@@ -579,6 +660,22 @@ pub(super) fn eval_forces(b: &mut Bodies, active: &[u32]) {
 ///   4. **across-active parallel**  (everything else)
 ///                    — plenty of active bodies; split the outer loop.
 pub(super) fn eval_forces_with(b: &mut Bodies, active: &[u32], tree: Option<&Tree>) {
+    eval_forces_with_lim::<true>(b, active, tree);
+}
+
+/// `eval_forces_with` with the step-size limiter optional at compile time.
+///
+/// `LIMITER = false` does not write `b.dtl` (the kernels return an infinity
+/// sentinel instead of a limit). That is only legal for callers whose step
+/// size is not read before the next `LIMITER = true` evaluation: the Yoshida
+/// path, where the final sub-step of every `advance` refreshes `dtl` before
+/// `assign_rungs` reads it. The block stepper must keep `LIMITER = true` —
+/// `next_rung` consumes `dtl` on every sub-tick.
+pub(super) fn eval_forces_with_lim<const LIMITER: bool>(
+    b: &mut Bodies,
+    active: &[u32],
+    tree: Option<&Tree>,
+) {
     let n = b.len();
     if active.is_empty() {
         return;
@@ -633,9 +730,9 @@ pub(super) fn eval_forces_with(b: &mut Bodies, active: &[u32], tree: Option<&Tre
             out.extend(active.iter().map(|&i| {
                 let i = i as usize;
                 if b.rung[i] > 0 {
-                    force_direct_on(bb, i)
+                    force_direct_on_lim::<LIMITER>(bb, i)
                 } else {
-                    tree_ref.accel_for(bb, i)
+                    tree_ref.accel_for_lim::<LIMITER>(bb, i)
                 }
             }));
         } else {
@@ -644,40 +741,47 @@ pub(super) fn eval_forces_with(b: &mut Bodies, active: &[u32], tree: Option<&Tre
                 .map(|&i| {
                     let i = i as usize;
                     if b.rung[i] > 0 {
-                        force_direct_on(bb, i)
+                        force_direct_on_lim::<LIMITER>(bb, i)
                     } else {
-                        tree_ref.accel_for(bb, i)
+                        tree_ref.accel_for_lim::<LIMITER>(bb, i)
                     }
                 })
                 .collect_into_vec(&mut out);
         }
     } else if active.len() * n < PAR_WORK_MIN {
         // Tiny: dispatch would cost more than the work.
-        out.extend(active.iter().map(|&i| force_direct_on(b, i as usize)));
+        out.extend(
+            active
+                .iter()
+                .map(|&i| force_direct_on_lim::<LIMITER>(b, i as usize)),
+        );
     } else if active.len() < threads && n >= 2 * DIRECT_CHUNK {
         // Few active bodies, long j-loops: split each body's loop.
         let bb: &Bodies = b;
         out.extend(
             active
                 .iter()
-                .map(|&i| force_direct_on_parallel(bb, i as usize)),
+                .map(|&i| force_direct_on_parallel_lim::<LIMITER>(bb, i as usize)),
         );
     } else {
         // Plenty of active bodies: split over active.
         let bb: &Bodies = b;
         active
             .par_iter()
-            .map(|&i| force_direct_on(bb, i as usize))
+            .map(|&i| force_direct_on_lim::<LIMITER>(bb, i as usize))
             .collect_into_vec(&mut out);
     }
 
-    // Scatter results back to the bodies they belong to.
+    // Scatter results back to the bodies they belong to. `dtl` is only
+    // meaningful when the limiter actually ran (see the fn docs).
     for (k, &i) in active.iter().enumerate() {
         let i = i as usize;
         b.ax[i] = out[k].0;
         b.ay[i] = out[k].1;
         b.az[i] = out[k].2;
-        b.dtl[i] = out[k].3;
+        if LIMITER {
+            b.dtl[i] = out[k].3;
+        }
     }
     // Hand the buffer back so the next call reuses its allocation.
     b.fx_out = out;
@@ -695,9 +799,16 @@ pub fn compute_accel(b: &mut Bodies) {
     compute_accel_opt(b, true);
 }
 
-/// `compute_accel`, optionally without refreshing the step-size limiter `dtl`
-/// (small systems only; larger ones always refresh it). Accelerations are
-/// bit-identical either way.
+/// `compute_accel`, optionally without refreshing the step-size limiter `dtl`.
+///
+/// Accelerations are bit-identical either way; only `dtl` is affected. With
+/// `limiter = false` the column is not written at all (the kernels return an
+/// infinity sentinel instead of a limit), so such a call is only legal when
+/// the next reader is preceded by a `limiter = true` evaluation. That holds
+/// for the Yoshida path: its last sub-step of every `advance` refreshes `dtl`
+/// before `assign_rungs` reads it. The block stepper never takes this path —
+/// `next_rung` consumes `dtl` on every sub-tick — and always passes `true`
+/// through `eval_forces_with`.
 pub(super) fn compute_accel_opt(b: &mut Bodies, limiter: bool) {
     let n = b.len();
     if n == 0 {
@@ -716,7 +827,11 @@ pub(super) fn compute_accel_opt(b: &mut Bodies, limiter: bool) {
         let mut all = std::mem::take(&mut b.fx_all);
         all.clear();
         all.extend(0..n as u32);
-        eval_forces(b, &all);
+        if limiter {
+            eval_forces_lim::<true>(b, &all);
+        } else {
+            eval_forces_lim::<false>(b, &all);
+        }
         b.fx_all = all;
     }
 

@@ -159,10 +159,27 @@ impl Tree {
     /// dynamical time and the pair crossing time over all accepted nodes.
     #[inline]
     pub(super) fn accel_for(&self, b: &Bodies, i: usize) -> (f64, f64, f64, f64) {
+        self.accel_for_lim::<true>(b, i)
+    }
+
+    /// `accel_for` with the step-size limiter optional at compile time.
+    ///
+    /// `LIMITER = false` stops the walk from reading the target body's mass
+    /// and velocity and returns `f64::INFINITY` instead of a limit (a
+    /// sentinel — see `force_direct_on_lim`). The acceleration is
+    /// bit-identical: the limiter only observes values the force term already
+    /// computes.
+    #[inline]
+    pub(super) fn accel_for_lim<const LIMITER: bool>(
+        &self,
+        b: &Bodies,
+        i: usize,
+    ) -> (f64, f64, f64, f64) {
         let xi = b.x[i];
         let yi = b.y[i];
         let zi = b.z[i];
-        // Source mass for the step limiter: the same column the force uses.
+        // Source mass and velocity for the step limiter: the same columns the
+        // direct kernels use. Dead when `LIMITER` is false.
         let mi = gmass(b, i);
         let vxi = b.vx[i];
         let vyi = b.vy[i];
@@ -234,21 +251,23 @@ impl Tree {
                 sy += f * dy;
                 sz += f * dz;
 
-                // 1/t_dyn² / G = (mi + mj) / d³
-                let s = (mi + n.m) * inv;
-                if s > s_max {
-                    s_max = s;
-                }
+                if LIMITER {
+                    // 1/t_dyn² / G = (mi + mj) / d³
+                    let s = (mi + n.m) * inv;
+                    if s > s_max {
+                        s_max = s;
+                    }
 
-                if leaf {
-                    let j = n.body as usize;
-                    let dvx = b.vx[j] - vxi;
-                    let dvy = b.vy[j] - vyi;
-                    let dvz = b.vz[j] - vzi;
-                    // v² / d²
-                    let w = (dvx * dvx + dvy * dvy + dvz * dvz) * inv_d2;
-                    if w > w_max {
-                        w_max = w;
+                    if leaf {
+                        let j = n.body as usize;
+                        let dvx = b.vx[j] - vxi;
+                        let dvy = b.vy[j] - vyi;
+                        let dvz = b.vz[j] - vzi;
+                        // v² / d²
+                        let w = (dvx * dvx + dvy * dvy + dvz * dvz) * inv_d2;
+                        if w > w_max {
+                            w_max = w;
+                        }
                     }
                 }
             } else {
@@ -266,7 +285,12 @@ impl Tree {
                 }
             }
         }
-        (sx, sy, sz, dt_limit(s_max, w_max))
+        let dt = if LIMITER {
+            dt_limit(s_max, w_max)
+        } else {
+            f64::INFINITY
+        };
+        (sx, sy, sz, dt)
     }
 }
 

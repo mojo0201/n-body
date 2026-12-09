@@ -474,6 +474,61 @@ fn am_parallel_boundary_indices() {
 }
 
 // ===========================================================================
+// am — limiter-free force evaluation
+// ===========================================================================
+
+/// Skipping the step limiter must change nothing but `dtl`.
+///
+/// The Yoshida path evaluates forces three times per sub-step but consumes
+/// `dtl` only from the last one, so the first two can run the `LIMITER = false`
+/// kernels (the per-pair `s_max`/`w_max` work is roughly a third of the direct
+/// sum's arithmetic). This pins that contract in three parts:
+///
+///   1. the accelerations are **bit-identical** to the full evaluation;
+///   2. `dtl` is not written at all — a poisoned column survives untouched,
+///      which is what proves the skip is real and not just an equivalent write;
+///   3. a subsequent `LIMITER = true` call restores exactly the reference
+///      limits, so the next `assign_rungs` sees the same rungs.
+///
+/// `n = 200` takes the parallel direct sum (≥ `PAR_DIRECT_MIN`), `n = 700`
+/// takes the Barnes–Hut tree (≥ `BH_THRESHOLD`); both have bodies fast enough
+/// for `needs_pn`, so the post-Newtonian pass is inside the comparison too.
+#[test]
+fn am_skipping_the_limiter_changes_nothing_but_dtl() {
+    const POISON: f64 = -123.0;
+    for &n in &[200usize, 700] {
+        let mut full = solar_disc(n, 11);
+        compute_accel(&mut full);
+        let (ax, ay, az) = (full.ax.clone(), full.ay.clone(), full.az.clone());
+        let dtl = full.dtl.clone();
+
+        let mut fast = solar_disc(n, 11);
+        fast.dtl.iter_mut().for_each(|d| *d = POISON);
+        compute_accel_opt(&mut fast, false);
+
+        for i in 0..n {
+            assert_eq!(fast.ax[i].to_bits(), ax[i].to_bits(), "n={n} body {i} ax");
+            assert_eq!(fast.ay[i].to_bits(), ay[i].to_bits(), "n={n} body {i} ay");
+            assert_eq!(fast.az[i].to_bits(), az[i].to_bits(), "n={n} body {i} az");
+            assert_eq!(
+                fast.dtl[i].to_bits(),
+                POISON.to_bits(),
+                "n={n} body {i}: limiter=false must not write dtl"
+            );
+        }
+
+        compute_accel_opt(&mut fast, true);
+        for i in 0..n {
+            assert_eq!(
+                fast.dtl[i].to_bits(),
+                dtl[i].to_bits(),
+                "n={n} body {i}: the limiter-on pass must reproduce the reference dtl"
+            );
+        }
+    }
+}
+
+// ===========================================================================
 // am — eval_forces_with: dispatch and subset semantics
 // ===========================================================================
 
