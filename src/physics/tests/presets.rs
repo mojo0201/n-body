@@ -8,15 +8,18 @@
 //! "library silently shrank".
 //!
 //! The expensive `#[ignore]`d tests include: `moon_stays_bound_and_parented`
-//! (10 000 integration steps over the full solar preset, ~544 s),
+//! (5 000 integration steps over the full solar preset, ~272 s),
 //! `every_preset_spawns_and_runs` (every preset 100 steps, ~40 s, including
 //! the full solar preset's belts, comets and rings),
-//! `moon_impact_staged_path_reaches_a_lunar_moon` (60 release + 1200 accretion
-//! + completion, ~103 s), `moon_impact_natural_assembly_reaches_a_canonical_moon`
+//! `spawn_solar_systems_respects_max_bodies` (256 copies of the Solar preset,
+//! ~96 s), `moon_impact_staged_path_reaches_a_lunar_moon` (60 release + 1200
+//! accretion + completion, ~103 s), `moon_impact_natural_assembly_reaches_a_canonical_moon`
 //! (the full gas phase, ~46 s), and `hot_jupiter_scenario_reaches_the_cavity`
 //! (the forced 3 -> 0.05 AU migration, ~1 s). Each test's
 //! `#[ignore = "tier=...; ~Ns; why"]` tag says which tier it belongs to; run
-//! them with `scripts/tests.sh --tier soak` (or `--grep presets`).
+//! them with `scripts/tests.sh --tier soak` (the Moon-assembly and hot-Jupiter
+//! tests flip the gas disk and live in `isolated`; `--all` runs both tiers,
+//! and `--grep presets` filters either selection).
 //!
 //! One test (`every_preset_spawns_and_runs`) requires `parse_body_kind`
 //! in `presets.rs` to accept every `kind` the JSONs use; an unknown kind

@@ -598,10 +598,10 @@ fn am_eval_forces_single_body() {
 /// build.
 #[test]
 fn am_eval_forces_uses_provided_tree() {
-    let n = 2000usize;
-    if n < BH_THRESHOLD {
-        return; // no tree below the threshold; nothing to test here
-    }
+    // One body past the threshold, so the tree path is selected: a change to
+    // `BH_THRESHOLD` moves this test with it instead of switching it off.
+    let n = BH_THRESHOLD + 1;
+    assert!(n >= BH_THRESHOLD, "the tree path needs n >= BH_THRESHOLD");
     let mut b = solar_disc(n, 4);
     // rung 0 = cold = tree path (see `eval_forces_with`).
     b.rung.iter_mut().for_each(|r| *r = 0);
@@ -645,10 +645,10 @@ fn am_eval_forces_uses_provided_tree() {
 /// spawner or to tidal dissipation.
 #[test]
 fn am_eval_forces_splits_by_rung_not_by_active_set_size() {
-    let n = 2000usize;
-    if n < BH_THRESHOLD {
-        return;
-    }
+    // One body past the threshold: a threshold change moves the test with it
+    // rather than turning it into a silent no-op.
+    let n = BH_THRESHOLD + 1;
+    assert!(n >= BH_THRESHOLD, "the tree path needs n >= BH_THRESHOLD");
     let mut b = solar_disc(n, 6);
     b.rung.iter_mut().for_each(|r| *r = 0);
     b.rung[0] = 3; // body 0 hot, the rest cold
@@ -683,10 +683,10 @@ fn am_eval_forces_splits_by_rung_not_by_active_set_size() {
 /// bodies costs more than the exact sum. A supplied tree is ignored.
 #[test]
 fn am_eval_forces_below_threshold_never_uses_a_tree() {
-    let n = 500usize;
-    if n >= BH_THRESHOLD {
-        return;
-    }
+    // One body below the threshold, so the direct path is selected: the test
+    // follows `BH_THRESHOLD` instead of silently returning if it moves.
+    let n = BH_THRESHOLD - 1;
+    assert!(n < BH_THRESHOLD, "this test needs n below BH_THRESHOLD");
     let mut b = solar_disc(n, 5);
     b.rung.iter_mut().for_each(|r| *r = 0);
     let tree = Tree::build(&b);

@@ -41,8 +41,6 @@ fn a_debris_conserves_everything() {
     assert_conserved(s0, &b);
 }
 
-// Append to src/physics/tests/conservation.rs or a Barnes-Hut test file (group `l_`).
-
 /// A tree built at the start of a block must still give the right force on a
 /// close pair after the bodies have moved. Earth moves about 0.27 Gm per step,
 /// which is most of the Earth-Moon distance (0.38 Gm).

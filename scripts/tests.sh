@@ -18,7 +18,7 @@
 #               force-changing global (the gas disk) or saturate every core, so
 #               they cannot share the unit run. Every push. ~65 s.
 #   population  statistics over N spawn draws (rates, IMF, diversity, stability
-#               limits). Every physics push, nightly, on demand. ~16 min.
+#               limits). Every physics push, nightly, on demand. ~17 min.
 #   soak        long-horizon and full-preset integration (drift, lunar
 #               stability, Moon assembly, the 256k-body cluster). Every physics
 #               push, weekly, on demand. ~14 min.
@@ -181,15 +181,23 @@ run_tier() {
 # Time every unit test and report the ones over `--max` seconds. The unit tier
 # has a budget — no single test may run away — and nothing else enforces it:
 # the suite grew to 229 s one 10-second test at a time before this existed.
-# The default is 10 s because the slowest legitimate unit test is ~6 s; the
+# The default is 10 s because the slowest legitimate unit test is ~9 s; the
 # audit exists to catch the 90-second kind that used to hide here.
 audit() {
     local max=${1:-10}
-    local listed name t0 t1
+    local listed ignored name t0 t1
     listed=$(cargo test --lib --quiet --locked -- --list 2>/dev/null | sed 's/: test$//')
     if [ -z "$listed" ]; then
         echo "FAIL: --audit could not list the unit tests" >&2
         return 1
+    fi
+    # `--list` also lists the `#[ignore]`d tests, but the per-test run below
+    # passes no `--ignored`, so they are skipped (and would be timed as a
+    # ~0.2 s no-op). Subtract them: the budget is for the unit tier only.
+    ignored=$(cargo test --lib --quiet --locked -- --ignored --list 2>/dev/null |
+        sed 's/: test$//' | sort)
+    if [ -n "$ignored" ]; then
+        listed=$(comm -23 <(printf '%s\n' "$listed" | sort) <(printf '%s\n' "$ignored"))
     fi
     local -a rows=()
     echo "== audit: timing $(printf '%s\n' "$listed" | wc -l) unit tests =="
@@ -199,8 +207,10 @@ audit() {
         t1=$(date +%s%N)
         rows+=("$(( (t1 - t0) / 1000000 )) $name") # milliseconds
     done <<< "$listed"
-    printf '%s\n' "${rows[@]}" | sort -rn | head -20 |
-        awk '{ printf "%6.2f s  %s\n", $1 / 1000, $2 }'
+    # No `head` in this pipeline: with `set -o pipefail` it closes the pipe on
+    # `sort`, which then dies of SIGPIPE (141) before the budget check runs.
+    printf '%s\n' "${rows[@]}" | sort -rn |
+        awk 'NR <= 20 { printf "%6.2f s  %s\n", $1 / 1000, $2 }'
     local over
     over=$(printf '%s\n' "${rows[@]}" | awk -v m="$max" '$1 > m * 1000' | wc -l)
     if [ "$over" -ne 0 ]; then

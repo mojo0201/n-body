@@ -2368,15 +2368,6 @@ fn s_moons_spawn_around_giants() {
     assert_eq!(unbound, 0, "{unbound} of {total_moons} moons unbound");
 }
 
-#[test]
-fn s_body_count_with_moons_never_exceeds_ceiling() {
-    for seed in 0..100u128 {
-        let mut b = Bodies::with_capacity(100);
-        spawn_system(&mut b, 100, seed);
-        assert!(b.len() <= 100, "seed {}: {} bodies", seed, b.len());
-    }
-}
-
 /// Giants are spawned at 4–15 AU (`GIANT_A_MIN`), so a 50–318 M⊕ planet
 /// inside 4 AU can only come from the hot/warm-Jupiter channel. That channel
 /// is a few percent of systems by design; this test guards that it exists and

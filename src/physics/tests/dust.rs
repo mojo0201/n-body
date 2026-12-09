@@ -224,9 +224,12 @@ fn evolve_noop_when_no_fields() {
 /// the renderer would redraw unchanged data.
 #[test]
 fn evolve_noop_when_step_not_multiple() {
-    if DUST_STEP_INTERVAL <= 1 {
-        return; // every step is a multiple, no gating to test
-    }
+    const {
+        assert!(
+            DUST_STEP_INTERVAL > 1,
+            "the dust step gating this test pins needs an interval > 1"
+        )
+    };
     let mut b = Bodies::with_capacity(0);
     spawn_solar_system(&mut b);
     b.stats.steps = 1;
@@ -311,6 +314,13 @@ fn small_grains_are_blown_out() {
     for k in 0..5000 {
         f.step(&b, DT * DUST_STEP_INTERVAL as f64);
         if f.grains.is_empty() {
+            // Escaping the field is the success path, but *when* it happens
+            // is physics: the analytic escape time at this radius is ~2 600
+            // steps (see the doc comment). An instant cull is a bug too.
+            assert!(
+                (1_500..=4_000).contains(&k),
+                "grain escaped after {k} steps; the analytic escape is ~2 600"
+            );
             return;
         }
         let r = f.grains[0].x.hypot(f.grains[0].y);

@@ -30,6 +30,7 @@ and are never carried by `copy_from`.
 ## Determinism
 
 - Spawning is seeded; adding a random draw to an existing path changes every system generated after it.
+- `XorShift::new(0)` aliases `new(1)` (the folded zero state is clamped to 1), so seed 0 is not a distinct stream and a `0..N` loop draws one duplicate; a test that needs N distinct streams must start at 1. Pinned by `rng::tests::seed_zero_aliases_seed_one`.
 - New features use a private RNG derived from the object (e.g. a hash of the body id), not the main stream. A draw that is no longer needed is still consumed to preserve numbering (`spawn_trojan` throws away its node longitude but keeps taking it).
 - Joint architecture is calibrated where the channels meet: `spawn_ms_frame` draws the chain and giant channels independently, then a private-stream prior (`P_KEEP_CHAIN_MULTI_GIANT`) suppresses the chain-inside-packed-multi-giant overlap. `joint_architecture_matrix_matches_literature` pins the matrix; retune constants there rather than adding draws to the main stream.
 - New sub-populations are private-stream channels layered on the same frame: ultra-short-period planets (`P_USP`, 0.2–1 d, 0.5–3 M⊕, suppressed in circumbinary frames via `Frame::p_type` and around hot Jupiters) and Jupiter-family comets (`spawn_jupiter_family_comets`, 3–6 AU, e 0.2–0.6, only leftover body budget). A USP occupies a planet slot (`max_planets_here` is reduced by one) and pushes the chain's inner edge clear of it.
@@ -141,6 +142,6 @@ These are known approximations, not accidents; a change needs the compensating w
 
 ## Tests
 
-- One module per area under `src/physics/tests/` (998 headless tests; 19 `#[ignore]`d and slow).
+- One module per area under `src/physics/tests/` (998 headless tests: 966 unit + 32 `#[ignore]`d across the isolated/population/soak tiers).
 - The physical/accelerated switch is process-global: flip it in a test only through the `SimMode` guard (`src/physics/tests/shared.rs`), which serialises and restores it on drop.
 - Add regression tests next to the code they pin (forces, orbits, spawn, presets, save); the fuzz smoke test is the canonical place for broad no-panic checks.

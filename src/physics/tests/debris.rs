@@ -501,20 +501,17 @@ fn comet_sublimate_no_comets_is_noop() {
 }
 
 #[test]
-fn comet_sublimate_requires_icy_class() {
-    // Only Icy comets sublimate. Rocky (non-Icy) comets are inert
-    // regardless of distance to the host. Skip if the default class
-    // happens to already be Icy — the invariant under test is the
-    // *non-Icy* case.
+fn comet_sublimate_leaves_a_non_icy_comet_inert() {
+    // Only Icy comets sublimate. A rocky comet is inert regardless of its
+    // distance to the host. The class is set explicitly: relying on the
+    // default class made this test silently vacuous the day it became Icy.
     let mut b = Bodies::with_capacity(4);
     let _sun = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
     let au = au_in_gm();
     let c = b.push(0.1 * au, 0.0, 0.0, 0.0, 1e-5, BodyKind::Planet);
     b.origin[c] = BodyOrigin::Comet;
+    b.class[c] = BodyClass::Rocky;
     b.imm[c] = 0.0;
-    if b.class[c] == BodyClass::Icy {
-        return;
-    }
     let m_before = b.m[c];
     comet_sublimate(&mut b, 1.0);
     assert_eq!(b.m[c], m_before);

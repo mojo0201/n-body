@@ -14,17 +14,18 @@
 //! `TAU` is written fully qualified (`std::f64::consts::TAU`) below, matching
 //! the existing style here; the bare name is not in scope via the globs.
 //!
-//! Ten `#[ignore]`d tests here each run 200–4 000 full `spawn_system` draws
-//! (`g_ic_primary_mix_realistic`, `g_ic_primary_diversity`,
-//! `g_ic_hot_jupiter_rate`, `g_ic_imf_median_mass`,
+//! Thirteen `#[ignore]`d tests here: twelve run 200–4 000 full `spawn_system`
+//! draws (`g_ic_random_architecture_sane`, `g_ic_primary_mix_realistic`,
+//! `g_ic_primary_diversity`, `g_ic_hot_jupiter_rate`, `g_ic_imf_median_mass`,
 //! `hierarchical_stars_respect_stability_limit`,
 //! `spawn_triples_and_quadruples_exist`, `s_evolved_remnants_produce_debris`,
 //! `spawn_bd_binaries_exist`,
-//! `spawn_locks_hot_planets_and_leaves_distant_ones_free`, and
-//! `inclined_s_type_pair_survives_early_evolution`). A draw is not cheap — it
-//! runs the early-evolution integrator — so they carry `tier=population`
-//! (the inclined pair is `isolated`). Run them with
-//! `scripts/tests.sh --tier population`.
+//! `spawn_locks_hot_planets_and_leaves_distant_ones_free`,
+//! `spawn_never_exceeds_body_count`, and
+//! `inclined_s_type_pair_survives_early_evolution`), and `t_multi_system_ring`
+//! spawns three Solar-System presets. A draw is not cheap — it runs the
+//! early-evolution integrator — so they carry `tier=population` (the inclined
+//! pair is `isolated`). Run them with `scripts/tests.sh --tier population`.
 
 use super::super::*;
 use super::shared::*;
@@ -37,7 +38,12 @@ use super::shared::*;
 /// and — across a sample — belts in the majority of systems. A failure means
 /// either the count ceiling is broken, or belt spawning regressed below its
 /// physical occurrence rate.
+///
+/// Ignored because 200 draws each run the early-evolution integrator (~16 s);
+/// a cheap fixture cannot see a 64 % belt-occurrence rate, and the unit tier
+/// keeps the body-count ceiling in `random_systems_never_exceed_body_count`.
 #[test]
+#[ignore = "tier=population; ~16s; 200 draws, each a full early-evolution integration; belt occurrence and the body cap"]
 fn g_ic_random_architecture_sane() {
     // `debris_belt_occurrence_fraction` is ~0.80 for an old Sun-like star
     // (0.90 at birth), but a belt is also *depleted* (hot-Jupiter
@@ -798,7 +804,11 @@ fn j_columns_stay_aligned_across_push_compact_and_copy() {
 /// velocity for the ring's summed mutual potential, so the ring is in
 /// equilibrium: a failure means `ring_sum` or `ring_slot` is wrong, and the
 /// cluster collapses or flies apart.
+///
+/// Ignored because the fixture is three full Solar-System presets (~6 000
+/// bodies); a three-body stand-in cannot exercise `ring_sum`/`ring_slot`.
 #[test]
+#[ignore = "tier=population; ~10s; three Solar-System presets (~6 000 bodies) advanced 50 steps"]
 fn t_multi_system_ring() {
     let mut b = Bodies::with_capacity(32);
     let (_radius, ranges) = spawn_solar_systems_impl(&mut b, 3);
@@ -1693,10 +1703,11 @@ fn mean_anomaly_sampling_is_uniform_in_time() {
 
 /// `body_count` is a strict ceiling for `spawn_system`: a sparse system may
 /// under-fill it, but no path (belts, comets, background debris, moons) may
-/// exceed it.
+/// exceed it. Twenty draws keep the unit tier fast; the population twin
+/// `spawn_never_exceeds_body_count` covers seeds 200–400.
 #[test]
 fn random_systems_never_exceed_body_count() {
-    for seed in 0..200u128 {
+    for seed in 0..20u128 {
         let mut b = Bodies::with_capacity(100);
         spawn_system(&mut b, 100, seed);
         assert!(b.len() <= 100, "seed {}: {} bodies", seed, b.len());
@@ -2275,11 +2286,17 @@ fn sample_primary_bd_mass_skews_low() {
     );
 }
 
-/// Redundant safeguard alongside `random_systems_never_exceed_body_count`;
-/// kept as a distinct seed range so the two together cover 400 seeds.
+/// The second half of the body-count census:
+/// `random_systems_never_exceed_body_count` covers seeds 0–19 in the unit
+/// tier, and this runs seeds 200–400, where the belt, comet and moon channels
+/// draw a different architecture mix.
+///
+/// Ignored because 200 draws each run the early-evolution integrator (~42 s);
+/// one draw is not a cheap fixture.
 #[test]
+#[ignore = "tier=population; ~42s; 200 spawns (seeds 200-400, a heavier architecture mix), each a full early-evolution integration; saturates the rayon pool"]
 fn spawn_never_exceeds_body_count() {
-    for seed in 0..200u128 {
+    for seed in 200..400u128 {
         let mut b = Bodies::with_capacity(100);
         spawn_system(&mut b, 100, seed);
         assert!(b.len() <= 100, "seed {}: {} bodies", seed, b.len());

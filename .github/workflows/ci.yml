@@ -17,7 +17,7 @@ env:
   # and CI builds alike, and this pre-installs the same version so the compiler
   # and the `rust-cache` key match. Pinning is what stops a Rust release from
   # turning `main` red without a code change: run #43 died inside the gate after
-  # 3m51s on the day's `stable` — too early for the test suite, which needs 229 s
+  # 3m51s on the day's `stable` — too early for the test suite, which needs ~30 s
   # on 12 cores — while clippy, rustdoc and both suites are clean on 1.99.1.
   RUST_VERSION: "1.99.1"
   # `.cargo/config.toml` builds with `-C target-cpu=native`, which is right for
@@ -36,7 +36,7 @@ jobs:
     # binary-target suites, the isolated tier, a release build of every bin, the
     # headless CLI contract, the example build and sweep.sh's format. See
     # scripts/ci.sh. The population and soak tiers live in physics.yml.
-    # 75 min: measured on 12 cores the lib suite takes 229 s and the bin suite
+    # 75 min: measured on 12 cores the lib suite takes ~30 s and the bin suite
     # 227 s (mostly building the rlib and the test harness), and the runner has
     # 4 vCPUs and rebuilds the workspace crates every run (`rust-cache` caches
     # dependencies only), so a legitimate run is easily 35-60 min.

@@ -98,6 +98,10 @@ impl XorShift {
     ///   the stream; seeds that agree in their lane-wise XOR collide. Using
     ///   the full seed would require a wider state, which would break the
     ///   stream-stability contract above.
+    /// * Seed 0 aliases seed 1: the clamp maps the folded zero state to 1,
+    ///   so `new(0)` and `new(1)` emit the same stream. A `0..N` seed loop
+    ///   therefore draws one duplicate, and a test that needs N distinct
+    ///   streams must start at 1.
     #[inline]
     pub fn new(seed: u128) -> Self {
         let s =
@@ -123,5 +127,38 @@ impl XorShift {
     #[inline]
     pub fn next_f64(&mut self) -> f64 {
         (self.next_u32() as f64) * (1.0 / 4_294_967_296.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// AGENTS.md: `next_u32`'s exact bit sequence is part of the
+    /// reproducibility contract. Every seeded system in the suite is
+    /// identified by it, so a change here re-baselines the whole spawn
+    /// census — the failure message is the reminder, not the diff.
+    #[test]
+    fn next_u32_output_is_pinned() {
+        let mut r = XorShift::new(42);
+        assert_eq!(
+            [r.next_u32(), r.next_u32(), r.next_u32()],
+            [0x99e1_ef7c, 0x72c3_2b8a, 0xda3b_32c0],
+            "next_u32 changed: every seeded system is now different"
+        );
+    }
+
+    /// `new` clamps the folded state to non-zero, so seed 0 aliases seed 1.
+    /// Pinned so that a future "fix" is a conscious re-baseline rather than
+    /// an accident: the spawn tests start their seed loops at 0.
+    #[test]
+    fn seed_zero_aliases_seed_one() {
+        let mut a = XorShift::new(0);
+        let mut b = XorShift::new(1);
+        assert_eq!(
+            a.next_u32(),
+            b.next_u32(),
+            "the zero-state clamp must keep seed 0 aliased to seed 1"
+        );
     }
 }

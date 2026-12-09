@@ -3,9 +3,9 @@ name: Physics tiers
 # The expensive half of the suite, split by trigger:
 #
 #   population  statistics over N spawn draws (rates, IMF, diversity, stability
-#               limits). ~16 min on 12 cores.
+#               limits). ~17 min on 12 cores.
 #   soak        long-horizon and full-preset integration (drift, lunar
-#               stability, Moon assembly, the 256k-body cluster). ~19 min on
+#               stability, Moon assembly, the 256k-body cluster). ~14 min on
 #               12 cores.
 #
 # Both jobs run in parallel on their own runner, so a physics change costs
@@ -57,7 +57,7 @@ jobs:
     # `scripts/tests.sh --tier population`: statistics over N spawn draws.
     if: github.event_name != 'workflow_dispatch' || inputs.tier != 'soak'
     runs-on: ubuntu-24.04
-    # ~16 min on 12 cores; the 4-vCPU runner rebuilds the workspace and is
+    # ~17 min on 12 cores; the 4-vCPU runner rebuilds the workspace and is
     # 2-3x slower per test.
     timeout-minutes: 90
     concurrency:
@@ -130,7 +130,11 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          scripts/tests.sh --audit 2>&1 | tee "$RUNNER_TEMP/audit.log"
+          # 30 s, not the 10 s local default: this runner has 4 vCPUs and is
+          # 2-3x slower per test (see the population job's note), so 10 s would
+          # flag the slowest legitimate unit test (~8.8 s on 12 cores). 30 s
+          # still catches the 90-second kind this job exists for.
+          scripts/tests.sh --audit --max 30 2>&1 | tee "$RUNNER_TEMP/audit.log"
       - name: Keep the audit
         if: failure()
         uses: actions/upload-artifact@v7

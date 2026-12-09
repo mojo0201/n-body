@@ -652,11 +652,11 @@ body count while building it, so its cap holds for whatever the preset contains
 
 ```
 cargo run --release --bin nbody-rust       # the app
-cargo test --lib                           # 968 unit tests
+cargo test --lib                           # 966 unit tests
 cargo test --bins                          # the 5 render-thread regressions
 cargo clippy --all-targets -- -D warnings  # what CI enforces
 scripts/ci.sh                              # the whole gate
-scripts/tests.sh --all                     # the 29 ignored tests, by tier
+scripts/tests.sh --all                     # the 32 ignored tests, by tier
 ```
 
 - The tests live in `src/physics/tests/`, one module per area: forces and the
@@ -674,16 +674,16 @@ scripts/tests.sh --all                     # the 29 ignored tests, by tier
   a stale `Cargo.lock` fails the gate instead of being rewritten on the runner.
   `.github/workflows/ci.yml` runs it on every push to `main` and every pull
   request.
-- Twenty-nine tests are `#[ignore]`d, in three tiers that each declare
+- Thirty-two tests are `#[ignore]`d, in three tiers that each declare
   themselves in their own reason (`#[ignore = "tier=…; ~Ns; why"]`;
   `scripts/tests.sh` derives the lists from those tags). The **isolated** tier
   (~65 s) is the cheap cases that cannot share the unit run: they flip the
   process-global gas disk or saturate every core. The **population** tier
-  (~16 min) is the spawner as a population — rates, IMF, primary diversity,
+  (~17 min) is the spawner as a population — rates, IMF, primary diversity,
   stability limits, belt fractions — over hundreds to thousands of
   `spawn_system` draws, each of which runs the early-evolution integrator. The
   **soak** tier (~14 min) is long-horizon and full-preset integration: the solar
-  preset over 500 steps (energy drift, fuzz conservation), 10 000 steps to keep
+  preset over 500 steps (energy drift, fuzz conservation), 5 000 steps to keep
   the Moon bound to Earth, the Moon assembly paths, the 256 000-body cluster, and
   the stellar-evolution smoke test. `scripts/ci.sh` runs the isolated tier on
   every push; `.github/workflows/physics.yml` runs population and soak in
