@@ -14,7 +14,7 @@
 //! `spawn_solar_systems_respects_max_bodies` (256 copies of the Solar preset,
 //! ~96 s), `moon_impact_staged_path_reaches_a_lunar_moon` (60 release + 1200
 //! accretion + completion, ~120 s), `moon_impact_natural_assembly_reaches_a_canonical_moon`
-//! (the full gas phase, ~61 s), and `hot_jupiter_scenario_reaches_the_cavity`
+//! (the full gas phase, ~78 s), and `hot_jupiter_scenario_reaches_the_cavity`
 //! (the forced 3 -> 0.05 AU migration, ~1 s). Each test's
 //! `#[ignore = "tier=...; ~Ns; why"]` tag says which tier it belongs to; run
 //! them with `scripts/tests.sh --tier soak` (the Moon-assembly and hot-Jupiter
@@ -3644,12 +3644,12 @@ fn moon_disk_condenses_over_steps() {
 /// seeded embryo and no sub-grid completion, so this smoke checks the outcome
 /// the natural path must deliver within the early gas window: a bound lunar-
 /// scale satellite on a low-eccentricity orbit, an emergent ~4 h Earth day,
-/// and mass conservation. This 6000-step smoke (1.7 yr) reaches ~0.87 M_Moon at
-/// ~5.3 R_E; the full gas-era calibration lives in
-/// `examples/check_moon_natural.rs` (measured 0.87 M_Moon at 4.71 R_E, e 0.01,
+/// and mass conservation. This 6000-step smoke (1.7 yr) reaches ~1.06 M_Moon at
+/// ~3.3 R_E; the full gas-era calibration lives in
+/// `examples/check_moon_natural.rs` (measured 1.09 M_Moon at 3.22 R_E, e 0.013,
 /// after the live-path inner-edge guard).
 #[test]
-#[ignore = "tier=isolated; ~20s; natural Moon assembly smoke (6 000 live-disk steps); saturates the rayon pool"]
+#[ignore = "tier=isolated; ~16s; natural Moon assembly smoke (6 000 live-disk steps); saturates the rayon pool"]
 fn moon_impact_natural_assembly_smoke() {
     let _mode = physical();
     let sc = find_scenario("moon_impact").unwrap();
@@ -4046,7 +4046,7 @@ fn moon_impact_staged_path_reaches_a_lunar_moon() {
     );
     let day = spin_period_s(&b, earth) / 3600.0;
     // The post-impact day is emergent. The 45° staged realisation measured here
-    // is 3.49 h (the live gas-end path is 3.90 h); the old 5.0 ± 0.5 window was
+    // is 3.49 h (the live gas-end path is 4.19 h); the old 5.0 ± 0.5 window was
     // tied to the earlier 33.8° grazing impact and its ejecta realisation. The
     // physical check is a several-hour day, not a 24 h one.
     assert!((3.0..=5.5).contains(&day), "Earth's day is {day:.2} h");
@@ -4297,15 +4297,17 @@ fn moon_impact_matches_the_canonical_geometry() {
 
 /// The full gas-phase natural Moon assembly. The live path must not strand the
 /// Moon inside the disk's inner edge (the old run spiralled to 1.76 R⊕); the
-/// live-path guard re-places it at 3.2 R⊕ while the gas lasts. Measured at the
-/// 45° gas end: 0.87 M_Moon at 4.71 R⊕, e 0.01, Earth day 3.90 h, 0.23 M_Moon
-/// of bound leftovers. This is a production-resolution result, not a converged
-/// one: at 2× fragment resolution the same run gives 0.58 M_Moon at 6.58 R⊕
-/// with 0.61 M_Moon of bound leftovers (`MOON_RESOLUTION=2` on the calibration
-/// harness), and at 4× it assembles no Moon at all, so no feasible resolution is
-/// converged; this test pins the only viable production calibration.
+/// live-path guard re-places it at 3.2 R⊕ while the gas lasts. The clump-scale
+/// collision/drag radii (`collisions::collision_radius`) keep the sub-clump
+/// debris at the physical clump scale. Measured at the 45° gas end: 1.09 M_Moon
+/// at 3.22 R⊕, e 0.013, Earth day 4.19 h, 0.52 M_Moon of bound leftovers. This
+/// is the clump-scale result, not a converged one: at 2× fragment resolution the
+/// same run gives 0.956 M_Moon at 3.40 R⊕ with 0.785 M_Moon of bound leftovers
+/// (`MOON_RESOLUTION=2` on the calibration harness), and at 4× it assembles no
+/// Moon at all, so no feasible resolution is converged; this test pins the only
+/// viable production calibration.
 #[test]
-#[ignore = "tier=isolated; ~61s; full gas-phase Moon assembly (54 000 live-disk steps); saturates the rayon pool"]
+#[ignore = "tier=isolated; ~78s; full gas-phase Moon assembly (54 000 live-disk steps); saturates the rayon pool"]
 fn moon_impact_natural_assembly_reaches_a_canonical_moon() {
     let _mode = physical();
     let sc = find_scenario("moon_impact").unwrap();

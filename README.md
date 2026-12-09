@@ -574,10 +574,11 @@ drag, the disk's satellite torque and pebble accretion over the disk's gas
 lifetime. A live-path guard keeps the assembling Moon at/above the disk's inner
 edge (3.2 R⊕) while the gas lasts; after that the outcome is fixed. The tuned
 encounter is the canonical 45° impact (b ≈ 0.707, ~1.12 v_esc, a ~166-day
-approach). Measured at the production disk resolution: ~0.87 lunar at ~4.7 R⊕,
-e ≈ 0.01, ~0.23 lunar still bound in outer clumps, with an emergent ~3.9 h
-Earth day. The assembly is not fully converged; the resolution uncertainty is
-documented in `src/physics/AGENTS.md`. At 0.25× the
+approach). Measured at the clump resolution: ~1.09 lunar at ~3.2 R⊕, e ≈ 0.013,
+~0.52 lunar still bound in outer clumps, with an emergent ~4.2 h Earth day.
+The assembly is not fully converged (a 2× sub-clump run gives 0.96 lunar, a 4×
+one none); the resolution uncertainty is documented in `src/physics/AGENTS.md`.
+At 0.25× the
 disk phase takes several minutes; raise the speed when you want it to move
 faster. Stellar aging is frozen at 4.5 Gyr so the Sun does not evolve during
 the approach.

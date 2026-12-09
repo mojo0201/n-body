@@ -369,8 +369,17 @@ pub(super) fn disk_drag(b: &mut Bodies, dt: f64) {
             dvy - vaz * cy / cn,
             dvz - vaz * cz / cn,
         );
-        // Exact exponential decay of the offset from the gas velocity.
-        let tau = (DRAG_TAU_STEPS * DT * (b.r[i] / DRAG_REF_R)).max(1e-9);
+        // Exact exponential decay of the offset from the gas velocity. The
+        // gas-phase rubble is dragged as clumps of at least `MOON_CLUMP_MASS`;
+        // using the sub-clump tracer radius would give finer resolutions a
+        // stronger drag (τ ∝ r) and change the disk's migration. At the
+        // production fragment mass the two radii are equal.
+        let drag_r = if b.moon_seed.is_some() {
+            b.r[i]
+        } else {
+            b.r[i].max(super::moon_clump_radius())
+        };
+        let tau = (DRAG_TAU_STEPS * DT * (drag_r / DRAG_REF_R)).max(1e-9);
         let f = (-dt / tau).exp();
         let daz = (vaz_target - vaz) * (1.0 - f);
         let mut kx = ex * (f - 1.0) + daz * cx / cn;

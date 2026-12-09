@@ -40,8 +40,36 @@ pub(super) fn impact_offset(b: &Bodies, i: usize, j: usize) -> f64 {
 /// Convenience wrapper that computes `rr = r_i + r_j` internally. Prefer
 /// `pair_hit_rr` inside a broad-phase loop, where `rr` can be cached.
 pub(super) fn pair_hit(b: &Bodies, i: usize, j: usize, sweep: bool) -> bool {
-    let rr = b.contact_r(i) + b.contact_r(j);
+    let rr = collision_radius(b, i) + collision_radius(b, j);
     pair_hit_rr(b, i, j, rr, sweep)
+}
+
+/// Collision-detection radius for a body. In a live circumplanetary disk the
+/// resolved rubble fragments are tracers of clumps of at least
+/// `MOON_CLUMP_MASS`; their capture radius is the clump radius, not the
+/// (possibly sub-clump) tracer radius. Outside the gas phase, for the staged
+/// test path, or for bodies that are not disk rubble, this is the ordinary
+/// contact radius. The production disk includes sub-clump debris, so the
+/// floor also re-pins the production outcome (the 1× assembly moves from
+/// 0.87 to 1.09 M_Moon); finer tracers keep the same clump-scale rate.
+pub(super) fn collision_radius(b: &Bodies, i: usize) -> f64 {
+    let r = b.contact_r(i);
+    // The staged test path keeps its pre-clump collision rules: its escapees
+    // are pinned by a conservation test, and the clump floor otherwise lets
+    // the completion consume them.
+    if b.moon_seed.is_some() {
+        return r;
+    }
+    if !(b.disk_gas_until.is_finite() && b.time < b.disk_gas_until) || !b.origin[i].is_rubble() {
+        return r;
+    }
+    let Some(h) = b.parent_cache.get(i).copied().flatten() else {
+        return r;
+    };
+    if h >= b.len() || b.dead[h] || !matches!(b.kind[h], BodyKind::Planet | BodyKind::DwarfPlanet) {
+        return r;
+    }
+    r.max(super::moon_clump_radius())
 }
 
 /// Swept-sphere overlap test for a supplied contact radius `rr = r_i + r_j`.
@@ -434,7 +462,7 @@ pub(super) fn find_collisions_into(
 
     if n < HASH_THRESHOLD {
         radii.clear();
-        radii.extend((0..n).map(|i| b.contact_r(i)));
+        radii.extend((0..n).map(|i| collision_radius(b, i)));
         for i in 0..n {
             if b.dead[i] {
                 continue;
@@ -460,7 +488,7 @@ pub(super) fn find_collisions_into(
         if b.dead[i] {
             continue;
         }
-        let ri = b.contact_r(i);
+        let ri = collision_radius(b, i);
         radii[i] = ri;
         if ri > max_cr {
             max_cr = ri;
@@ -574,7 +602,7 @@ pub(super) fn find_collisions_hot_into(
     // Too few hot bodies to amortise a hash table.
     if nl < HOT_GRID_MIN {
         radii.clear();
-        radii.extend(live.iter().map(|&i| b.contact_r(i)));
+        radii.extend(live.iter().map(|&i| collision_radius(b, i)));
         for (a, &i) in live.iter().enumerate() {
             let ri = radii[a];
             for (k, &j) in live[a + 1..].iter().enumerate() {
@@ -591,7 +619,7 @@ pub(super) fn find_collisions_hot_into(
     let mut max_cr = 0.0f64;
     let mut max_disp_sq = 0.0f64;
     for (a, &i) in live.iter().enumerate() {
-        let ri = b.contact_r(i);
+        let ri = collision_radius(b, i);
         radii[a] = ri;
         if ri > max_cr {
             max_cr = ri;
@@ -778,7 +806,7 @@ fn build_cold_index(b: &Bodies, s: &mut ColdScan, n: usize) {
     let mut max_cr = 0.0f64;
     for i in 0..n {
         if !b.dead[i] {
-            max_cr = max_cr.max(b.contact_r(i));
+            max_cr = max_cr.max(collision_radius(b, i));
         }
     }
     s.idx_cell = (2.0 * max_cr).max(1e-4);
@@ -787,7 +815,7 @@ fn build_cold_index(b: &Bodies, s: &mut ColdScan, n: usize) {
     s.idx_max_r = s
         .cold
         .iter()
-        .map(|&j| b.contact_r(j))
+        .map(|&j| collision_radius(b, j))
         .fold(0.0f64, f64::max);
     s.idx_small = s.live_hot.len().saturating_mul(s.cold.len()) <= HOT_SCAN_MAX;
     s.idx_valid = true;
@@ -823,7 +851,7 @@ fn build_cold_index(b: &Bodies, s: &mut ColdScan, n: usize) {
     );
     let radii = &mut s.idx_radii;
     radii.clear();
-    radii.extend(s.cold.iter().map(|&j| b.contact_r(j)));
+    radii.extend(s.cold.iter().map(|&j| collision_radius(b, j)));
     let start = &mut s.idx_start;
     start.clear();
     start.resize(table + 1, 0);
@@ -903,7 +931,7 @@ pub(super) fn hot_vs_cold_into(
         let sorted = &s.idx_sorted;
         for &i in &s.live_hot {
             let (xi, yi) = (b.x[i], b.y[i]);
-            let ri = b.contact_r(i);
+            let ri = collision_radius(b, i);
             let dx = xi - b._px[i];
             let dy = yi - b._py[i];
             let dz = b.z[i] - b._pz[i];
@@ -1052,11 +1080,13 @@ pub(super) fn collision_pass_scratch(
         .then(|| (total_mass(b), momentum3(b)));
     let mut hits = std::mem::take(&mut scratch.hits);
     hits.clear();
-    hits.extend(
-        pairs
-            .iter()
-            .map(|&(i, j)| (contact_time(b, i, j, b.contact_r(i) + b.contact_r(j)), i, j)),
-    );
+    hits.extend(pairs.iter().map(|&(i, j)| {
+        (
+            contact_time(b, i, j, collision_radius(b, i) + collision_radius(b, j)),
+            i,
+            j,
+        )
+    }));
     hits.sort_by(|a, c| a.0.total_cmp(&c.0).then(a.1.cmp(&c.1)).then(a.2.cmp(&c.2)));
     let mut touched = std::mem::take(&mut scratch.touched);
     touched.clear();
@@ -1069,7 +1099,8 @@ pub(super) fn collision_pass_scratch(
         if t > 0.0 && t < 1.0 && (touched[i] || touched[j]) {
             t = 1.0;
         }
-        if !pair_hit(b, i, j, true) {
+        let rr = collision_radius(b, i) + collision_radius(b, j);
+        if !pair_hit_rr(b, i, j, rr, true) {
             continue;
         }
         // A pair that overlaps *at the sample* and is separating was already
@@ -1079,9 +1110,8 @@ pub(super) fn collision_pass_scratch(
         // from paying an O(n²) energy sum every sub-tick. A swept hit
         // (`t > 0`) is not skipped: at the sample it is past the contact point,
         // but at `t` it is still approaching.
-        if t <= 0.0 && pair_hit(b, i, j, false) {
+        if t <= 0.0 && pair_hit_rr(b, i, j, rr, false) {
             let (rvx, rvy, rvz) = (b.vx[j] - b.vx[i], b.vy[j] - b.vy[i], b.vz[j] - b.vz[i]);
-            let rr = b.contact_r(i) + b.contact_r(j);
             let (nx, ny, nz) = contact_normal(
                 b.x[j] - b.x[i],
                 b.y[j] - b.y[i],
@@ -1113,7 +1143,6 @@ pub(super) fn collision_pass_scratch(
         // the swept chord is a straight line, but the last approach is a
         // strongly curved hyperbolic arc. The Hermite/chord remains the
         // fallback for rubble and for a degenerate solve.
-        let rr = b.contact_r(i) + b.contact_r(j);
         let two_body = if t > 0.0 && is_impact_body(b.kind[i]) && is_impact_body(b.kind[j]) {
             pair_contact_two_body(b, i, j, rr, dt)
         } else {
@@ -2242,7 +2271,7 @@ pub(super) fn collide(
     }
     let (rvx, rvy, rvz) = (b.vx[j] - b.vx[i], b.vy[j] - b.vy[i], b.vz[j] - b.vz[i]);
     let vrel = (rvx * rvx + rvy * rvy + rvz * rvz).sqrt();
-    let rr = (b.contact_r(i) + b.contact_r(j)).max(1e-6);
+    let rr = (collision_radius(b, i) + collision_radius(b, j)).max(1e-6);
     let mtot = b.m[i] + b.m[j];
     let ratio = vrel / (2.0 * G * mtot / rr).sqrt();
     let bb = (impact_offset(b, i, j) / rr).clamp(0.0, 1.0);

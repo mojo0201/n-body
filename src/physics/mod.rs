@@ -891,6 +891,18 @@ pub const DISK_PLANET_HOST_MIN: f64 = 0.3;
 /// the disk is resolved finely enough that the largest initial fragment is only
 /// a modest seed rather than most of the Moon.
 pub const DISK_FRAGMENT_MASS: f64 = 5e-5;
+
+/// Physical clump mass the resolved disk tracers represent. The production
+/// fragment mass is at this scale; finer tracers are sub-clump samples and
+/// must keep the clump collision and drag radii, not their own. See
+/// `collisions::collision_radius` and `disk_drag`.
+pub const MOON_CLUMP_MASS: f64 = 5e-5;
+
+/// Radius of a [`MOON_CLUMP_MASS`] clump at the mantle density.
+pub(super) fn moon_clump_radius() -> f64 {
+    static R: OnceLock<f64> = OnceLock::new();
+    *R.get_or_init(|| radius_from_density(MOON_CLUMP_MASS, MANTLE_DENSITY_GCC))
+}
 /// Cap on the number of resolved disk fragments per host is
 /// `FRAG_COUNT_MAX_PLANET`; the disk is always resolved from the impact's own
 /// mass and the free slot budget (`collisions::room`), never gated on the
