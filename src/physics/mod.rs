@@ -900,6 +900,35 @@ pub const DISK_FRAGMENT_MIN_COUNT: usize = 240;
 /// disk is resolved into several hundred bodies (still inside the O(n²)
 /// collision broad phase, `BH_THRESHOLD` is 600).
 pub const FRAG_COUNT_MAX_PLANET: usize = 512;
+
+/// Test-only overrides for [`DISK_FRAGMENT_MASS`] and
+/// [`FRAG_COUNT_MAX_PLANET`] (0 = use the constant). The Moon calibration
+/// harness sets them through `tests::shared::DiskResolution` for its
+/// fragment-resolution study; production never writes them.
+pub(crate) static DISK_FRAGMENT_MASS_OVERRIDE: AtomicU64 = AtomicU64::new(0);
+pub(crate) static FRAG_COUNT_MAX_PLANET_OVERRIDE: AtomicU64 = AtomicU64::new(0);
+
+/// Resolved-disk fragment mass, honouring the test-only override.
+#[inline]
+pub(crate) fn disk_fragment_mass() -> f64 {
+    let bits = DISK_FRAGMENT_MASS_OVERRIDE.load(AtomicOrdering::Relaxed);
+    if bits == 0 {
+        DISK_FRAGMENT_MASS
+    } else {
+        f64::from_bits(bits)
+    }
+}
+
+/// Per-event planet-fragment cap, honouring the test-only override.
+#[inline]
+pub(crate) fn frag_count_max_planet() -> usize {
+    let n = FRAG_COUNT_MAX_PLANET_OVERRIDE.load(AtomicOrdering::Relaxed);
+    if n == 0 {
+        FRAG_COUNT_MAX_PLANET
+    } else {
+        n as usize
+    }
+}
 /// Minimum post-impact disk-accretion window before the live Moon completion:
 /// the staged `MoonDiskTiming::PHYSICAL` accretion budget (8 000 steps ≈ 2.3 yr).
 /// The resolved fragments stay visible and evolve for this window; completing

@@ -1,5 +1,6 @@
 //! Helpers shared by the test modules.
 
+use super::super::pebble::PEBBLE_STOKES_OVERRIDE;
 use super::super::*;
 
 /// Two overlapping planets, with a given relative speed ratio and impact
@@ -397,6 +398,49 @@ impl DiskDragMode {
             _lock: lock,
             previous,
         }
+    }
+}
+
+/// Test-only fragment-resolution override: the per-fragment mass and the
+/// per-event planet-fragment cap. Production uses the constants; the Moon
+/// calibration harness's `MOON_RESOLUTION` sets this for its convergence
+/// study and restores them on drop. Run such studies with `--exact` so no
+/// other test shares the process.
+pub(super) struct DiskResolution;
+
+impl DiskResolution {
+    pub(super) fn set(fragment_mass: f64, max_count: usize) -> Self {
+        DISK_FRAGMENT_MASS_OVERRIDE.store(
+            fragment_mass.to_bits(),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        FRAG_COUNT_MAX_PLANET_OVERRIDE
+            .store(max_count as u64, std::sync::atomic::Ordering::Relaxed);
+        Self
+    }
+}
+
+impl Drop for DiskResolution {
+    fn drop(&mut self) {
+        DISK_FRAGMENT_MASS_OVERRIDE.store(0, std::sync::atomic::Ordering::Relaxed);
+        FRAG_COUNT_MAX_PLANET_OVERRIDE.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Test-only pebble-Stokes override; see `pebble::pebble_stokes`. Same
+/// `--exact` caveat as [`DiskResolution`].
+pub(super) struct PebbleStokes;
+
+impl PebbleStokes {
+    pub(super) fn set(st: f64) -> Self {
+        PEBBLE_STOKES_OVERRIDE.store(st.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        Self
+    }
+}
+
+impl Drop for PebbleStokes {
+    fn drop(&mut self) {
+        PEBBLE_STOKES_OVERRIDE.store(0, std::sync::atomic::Ordering::Relaxed);
     }
 }
 

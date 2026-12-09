@@ -14,7 +14,7 @@
 //! Driver: `scripts/moon-calibrate.sh --grid` (or `--case`/`--assembly`).
 
 use super::super::*;
-use super::shared::{DiskDragMode, physical};
+use super::shared::{DiskDragMode, DiskResolution, PebbleStokes, physical};
 
 const LUNAR: f64 = 0.0123;
 
@@ -118,6 +118,27 @@ fn moon_calibration_search() {
     let _mode = physical();
     let _drag = DiskDragMode::set(true);
     set_gas_disk(false);
+    // C1/C2 test-only overrides: `MOON_RESOLUTION=2` halves the fragment mass
+    // and doubles the per-event cap; `MOON_STOKES` sweeps the pebble Stokes
+    // number. Both default to the production values and are restored on drop.
+    let resolution = std::env::var("MOON_RESOLUTION")
+        .ok()
+        .and_then(|s| s.parse::<f64>().ok())
+        .unwrap_or(1.0)
+        .max(0.25);
+    let _res = if (resolution - 1.0).abs() > 1e-9 {
+        Some(DiskResolution::set(
+            DISK_FRAGMENT_MASS / resolution,
+            ((FRAG_COUNT_MAX_PLANET as f64) * resolution).round() as usize,
+        ))
+    } else {
+        None
+    };
+    let stokes = std::env::var("MOON_STOKES")
+        .ok()
+        .and_then(|s| s.parse::<f64>().ok());
+    let _st = stokes.map(PebbleStokes::set);
+    let st_used = stokes.unwrap_or(0.04);
     let base = scenarios::MoonImpactParams::BASELINE;
     // `MOON_PROTO` lets the calibration move the proto-Earth (the present
     // Earth+Moon total is 1.0123 M⊕, so the realistic proto is ~0.91).
@@ -218,7 +239,7 @@ fn moon_calibration_search() {
     let warnings = scenarios::build_moon_impact_params(&mut b, params(phase));
     if !warnings.is_empty() {
         println!(
-            "MOON,assembly,{a:.4},{e:.4},{tilt:.2},{m:.4},{phase:.7},0,none,none,0,0,none,{proto:.4}"
+            "MOON,assembly,{a:.4},{e:.4},{tilt:.2},{m:.4},{phase:.7},0,none,none,0,0,none,{proto:.4},{resolution:.2},{st_used:.3}"
         );
         return;
     }
@@ -230,7 +251,7 @@ fn moon_calibration_search() {
     }
     let Some(rec) = b.last_impact else {
         println!(
-            "MOON,assembly,{a:.4},{e:.4},{tilt:.2},{m:.4},{phase:.7},0,none,none,0,0,none,{proto:.4}"
+            "MOON,assembly,{a:.4},{e:.4},{tilt:.2},{m:.4},{phase:.7},0,none,none,0,0,none,{proto:.4},{resolution:.2},{st_used:.3}"
         );
         return;
     };
@@ -274,7 +295,7 @@ fn moon_calibration_search() {
         _ => (f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN),
     };
     println!(
-        "MOON,assembly,{a:.4},{e:.4},{tilt:.2},{m:.4},{phase:.7},{min:.6},{:.4},{:.4},{:.1},{:.4},{:?},{lunar:.4},{a_re:.3},{ecc:.4},{day:.2},{obl:.1},{left:.4},{proto:.4}",
+        "MOON,assembly,{a:.4},{e:.4},{tilt:.2},{m:.4},{phase:.7},{min:.6},{:.4},{:.4},{:.1},{:.4},{:?},{lunar:.4},{a_re:.3},{ecc:.4},{day:.2},{obl:.1},{left:.4},{proto:.4},{resolution:.2},{st_used:.3}",
         rec.b_contact,
         rec.ratio,
         impact_days,

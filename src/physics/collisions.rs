@@ -2827,9 +2827,10 @@ fn impact_outcome(
     // mass can actually pay for, and remaining body-slot budget (+1 for
     // the survivor).
     let n_disk = if planet_disk {
-        ((m_disk / DISK_FRAGMENT_MASS).round() as usize)
-            .clamp(DISK_FRAGMENT_MIN_COUNT, FRAG_COUNT_MAX_PLANET)
-            .min((m_ejected / DISK_FRAGMENT_MASS) as usize)
+        let frag_mass = disk_fragment_mass();
+        ((m_disk / frag_mass).round() as usize)
+            .clamp(DISK_FRAGMENT_MIN_COUNT, frag_count_max_planet())
+            .min((m_ejected / frag_mass) as usize)
     } else {
         0
     };

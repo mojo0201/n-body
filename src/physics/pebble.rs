@@ -16,6 +16,22 @@ use super::*;
 /// path's Moon grows ~1 % over 5 000 steps; the 10-year gas lifetime then ends
 /// with the sub-grid completion, which supplies the lunar end state.
 const PEBBLE_STOKES: f64 = 0.04;
+
+/// Test-only override for [`PEBBLE_STOKES`] (0 = default). The Moon
+/// calibration harness sweeps it through `tests::shared::PebbleStokes`.
+pub(crate) static PEBBLE_STOKES_OVERRIDE: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+/// Pebble Stokes number, honouring the test-only override.
+#[inline]
+pub(crate) fn pebble_stokes() -> f64 {
+    let bits = PEBBLE_STOKES_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed);
+    if bits == 0 {
+        PEBBLE_STOKES
+    } else {
+        f64::from_bits(bits)
+    }
+}
 const PEBBLE_ETA: f64 = 1e-4;
 const PEBBLE_FEED_HILL: f64 = 3.0;
 const PEBBLE_TRACER_FLOOR: f64 = 1e-7;
@@ -136,11 +152,12 @@ pub(super) fn pebble_accretion(b: &mut Bodies, dt: f64) {
     }
     let sigma = m_zone / (std::f64::consts::TAU * rs * width);
     let vk = (G * m_host / rs).sqrt();
-    let v_rel = 2.0 * PEBBLE_STOKES * PEBBLE_ETA * vk / (1.0 + PEBBLE_STOKES * PEBBLE_STOKES);
+    let st = pebble_stokes();
+    let v_rel = 2.0 * st * PEBBLE_ETA * vk / (1.0 + st * st);
     if !(v_rel > 0.0) {
         return;
     }
-    let r_acc = r_hill * (PEBBLE_STOKES / 0.1).cbrt();
+    let r_acc = r_hill * (st / 0.1).cbrt();
     // Isolation scale for a satellite in a circumplanetary disk: the mass of
     // its own 3-Hill-radius feeding annulus, `2π r · 2·(3 r_H) · Σ`. This
     // grows with the satellite (unlike a planetary-disk isolation mass, which
