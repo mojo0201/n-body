@@ -18,8 +18,8 @@ Build and run:
 
 Test:
 
-- `cargo test --lib` — 981 headless tests; 17 are `#[ignore]`d.
-- `scripts/ci-slow.sh` — the 17 ignored slow tests, run serially, ~30 min. Use before a release or when touching the spawner, early-evolution, or moon code.
+- `cargo test --lib` — 998 headless tests; 19 are `#[ignore]`d.
+- `scripts/ci-slow.sh` — the 19 ignored slow tests, run serially, ~29 min. Use before a release or when touching the spawner, early-evolution, or moon code.
 - `scripts/ci.sh` — the whole gate: clippy, rustfmt, unit tests, release headless, CLI contract, examples build, sweep.sh format. Run before pushing.
 
 Lint and format:

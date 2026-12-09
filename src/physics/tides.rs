@@ -239,6 +239,144 @@ pub fn corotation_spin(b: &Bodies, host: usize, child: usize, a_gm: f64) -> f64 
     inertia_factor(b.kind[child]) * b.m[child] * b.r[child] * b.r[child] * n
 }
 
+/// Put body `i` into synchronous rotation with its orbit about `host`.
+///
+/// A body assembled inside a circumplanetary disk is expected to be in (or
+/// near) synchronous rotation. The lock is load-bearing for both Moon paths:
+/// `tides` raises a tide on the child by the parent, and a *sub*-synchronous
+/// child (the lazy 24 h day `tidal_dissipation` gives a zero-spin planet) makes
+/// that term drag the orbit inward. The staged `MoonEmbryo` and the live path's
+/// named rubble "Moon" both need this.
+pub(super) fn set_synchronous_spin(b: &mut Bodies, i: usize, host: usize) {
+    let (dx, dy, dz) = (b.x[i] - b.x[host], b.y[i] - b.y[host], b.z[i] - b.z[host]);
+    let r = dx.hypot(dy).hypot(dz);
+    if !(r > 0.0) {
+        return;
+    }
+    let mu = G * (b.m[host] + b.m[i]);
+    let period_s = std::f64::consts::TAU * (r * r * r / mu).sqrt() * time_unit_s();
+    let spin = spin_for_period(b.kind[i], b.m[i], b.r[i], period_s);
+    // Along the orbital angular momentum, so the rotation is prograde.
+    let (hx, hy, hz) = (
+        dy * b.vz[i] - dz * b.vy[i],
+        dz * b.vx[i] - dx * b.vz[i],
+        dx * b.vy[i] - dy * b.vx[i],
+    );
+    let hn = hx.hypot(hy).hypot(hz);
+    if hn > 0.0 {
+        b.set_spin_vec(i, [spin * hx / hn, spin * hy / hn, spin * hz / hn]);
+    }
+}
+
+/// Put body `sat` on a circular, prograde orbit about `host` in its current
+/// orbital plane, optionally re-placing it at `target_r` (Gm).
+///
+/// This is the sub-grid "the gas disk delivers the Moon at its inner edge"
+/// operation shared by the staged Moon completion and the live-path guard.
+/// Conservation and bookkeeping:
+///
+/// * the relative velocity is set to the circular value and the host takes the
+///   opposite momentum, so linear momentum is kept;
+/// * a position move is shared by the pair in proportion to mass, so the pair's
+///   centre of mass is kept (the host's own orbit shifts only by
+///   `m_sat/m_host` of the move);
+/// * the pair-relative angular momentum difference is handed to the host's
+///   spin, the sub-grid stand-in for the disk's torque (the same convention as
+///   `circularise_moon` in `scenarios.rs`);
+/// * the satellite is put into synchronous rotation.
+///
+/// The caller owns the energy ledger (`mark_energy`/`settle_energy`).
+pub(super) fn circularise_about(
+    b: &mut Bodies,
+    host: usize,
+    sat: usize,
+    target_r: Option<f64>,
+) -> bool {
+    if host >= b.len() || sat >= b.len() || host == sat || b.dead[host] || b.dead[sat] {
+        return false;
+    }
+    let (mx, my, mz) = (
+        b.x[sat] - b.x[host],
+        b.y[sat] - b.y[host],
+        b.z[sat] - b.z[host],
+    );
+    let r0 = mx.hypot(my).hypot(mz);
+    if !(r0 > 0.0) {
+        return false;
+    }
+    let (dvx, dvy, dvz) = (
+        b.vx[sat] - b.vx[host],
+        b.vy[sat] - b.vy[host],
+        b.vz[sat] - b.vz[host],
+    );
+    // Prograde circular direction in the satellite's current orbital plane.
+    let (hx, hy, hz) = (
+        my * dvz - mz * dvy,
+        mz * dvx - mx * dvz,
+        mx * dvy - my * dvx,
+    );
+    let hn = hx.hypot(hy).hypot(hz);
+    if !(hn > 0.0) {
+        return false;
+    }
+    let (uhx, uhy, uhz) = (hx / hn, hy / hn, hz / hn);
+    let (rx, ry, rz) = (mx / r0, my / r0, mz / r0);
+    let (cx, cy, cz) = (
+        uhy * rz - uhz * ry,
+        uhz * rx - uhx * rz,
+        uhx * ry - uhy * rx,
+    );
+    let cn = cx.hypot(cy).hypot(cz);
+    if !(cn > 0.0) {
+        return false;
+    }
+    let l_before = super::collisions::pair_rel_l_vec(b, host, sat);
+    // Re-place the satellite (and only the mass-ratio part of the host) so the
+    // pair's centre of mass is preserved.
+    let r1 = match target_r {
+        Some(t) if t.is_finite() && t > r0 => t,
+        _ => r0,
+    };
+    if r1 > r0 {
+        let s = r1 / r0 - 1.0;
+        let (sx, sy, sz) = (mx * s, my * s, mz * s);
+        let ratio = b.m[sat] / b.m[host].max(1e-30);
+        b.x[sat] += sx;
+        b.y[sat] += sy;
+        b.z[sat] += sz;
+        b._px[sat] = b.x[sat];
+        b._py[sat] = b.y[sat];
+        b._pz[sat] = b.z[sat];
+        b.x[host] -= sx * ratio;
+        b.y[host] -= sy * ratio;
+        b.z[host] -= sz * ratio;
+        b._px[host] = b.x[host];
+        b._py[host] = b.y[host];
+        b._pz[host] = b.z[host];
+    }
+    let v_circ = (G * (b.m[host] + b.m[sat]) / r1).sqrt();
+    let (tx, ty, tz) = (v_circ * cx / cn, v_circ * cy / cn, v_circ * cz / cn);
+    let (kx, ky, kz) = (tx - dvx, ty - dvy, tz - dvz);
+    b.vx[sat] += kx;
+    b.vy[sat] += ky;
+    b.vz[sat] += kz;
+    let ratio = b.m[sat] / b.m[host].max(1e-30);
+    b.vx[host] -= kx * ratio;
+    b.vy[host] -= ky * ratio;
+    b.vz[host] -= kz * ratio;
+    set_synchronous_spin(b, sat, host);
+    let l_after = super::collisions::pair_rel_l_vec(b, host, sat);
+    b.add_spin_vec(
+        host,
+        [
+            l_before[0] - l_after[0],
+            l_before[1] - l_after[1],
+            l_before[2] - l_after[2],
+        ],
+    );
+    true
+}
+
 /// Tidal despinning time of `child` by `host`, in Gyr.
 ///
 /// The equilibrium tide exerts the torque `N = (3/2)(k₂/Q) G M_h² R⁵ / a⁶`

@@ -192,6 +192,9 @@ impl SimState {
             physics::set_gas_disk(run.gas_disk);
             physics::set_disk_drag(run.disk_drag);
             physics::set_physical_mode(run.physical_mode);
+            if let Some(v) = run.sn_kicks {
+                self.sn_kicks = v;
+            }
             b.sn_kicks = self.sn_kicks;
             self.speed = run.speed;
             self.aging_mult = run.aging_mult;

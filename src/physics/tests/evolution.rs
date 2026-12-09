@@ -187,6 +187,26 @@ fn al_giant_phase_is_bright_large_and_cool() {
     assert!((after.luminosity / before.luminosity - 1.0).abs() < 1e-2);
 }
 
+/// A post-MS star's radius must follow its **initial/core** mass, not the
+/// current envelope mass: a Roche-lobe donor that has lost a fifth of its mass
+/// keeps the radius that lets the transfer continue (the Algol mass reversal).
+#[test]
+fn al_post_ms_radius_follows_the_initial_mass() {
+    let m = M_SUN_ME;
+    let t_ms = star_lifetime_gyr(BodyKind::Star, m);
+    let age = t_ms * (1.0 + EVO_POST_MS_FRAC * 0.25);
+    let full = star_state(m, m, age).radius_gm;
+    let stripped = star_state(m, m * 0.8, age).radius_gm;
+    assert!(
+        (full / stripped - 1.0).abs() < 1e-9,
+        "post-MS radius changed with the current mass: {full} vs {stripped}"
+    );
+    // The main-sequence branch still uses the current mass.
+    let ms = star_state(m, m * 0.8, t_ms * 0.5).radius_gm;
+    let ms_full = star_state(m, m, t_ms * 0.5).radius_gm;
+    assert!(ms < ms_full, "MS radius should follow the current mass");
+}
+
 // ---------------------------------------------------------------------------
 // Remnant formation — one test per mass regime
 // ---------------------------------------------------------------------------

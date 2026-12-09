@@ -223,6 +223,68 @@ pub(super) fn disk_satellite_torque(b: &mut Bodies, dt: f64) {
     }
 }
 
+/// Keep the live (non-staged) Moon outside the circumplanetary disk's inner
+/// edge and in synchronous rotation while the gas lasts.
+///
+/// The live impact names its nucleus inside the resolved disk, but a later
+/// merger can drop the assembled Moon inside the disk's inner edge (measured:
+/// 3.9 → 1.9 R⊕), where the disk can no longer feed it and the parent's tide on
+/// a sub-synchronous body drags it further in. The staged path handles both
+/// with its `moon_r0` restore and `set_synchronous_spin`; this is the
+/// live-path equivalent. It is sub-grid and only runs while the circumplanetary
+/// gas exists.
+pub(super) fn live_moon_guard(b: &mut Bodies) {
+    if !disk_drag_enabled()
+        || b.moon_seed.is_some()
+        || b.origin.contains(&BodyOrigin::MoonEmbryo)
+        || !(b.time < b.disk_gas_until)
+    {
+        return;
+    }
+    let Some(moon) = (0..b.len())
+        .find(|&i| !b.dead[i] && b.name[i].as_deref() == Some("Moon") && b.origin[i].is_rubble())
+    else {
+        return;
+    };
+    let Some(host) = b.parent_cache.get(moon).copied().flatten() else {
+        return;
+    };
+    if host >= b.len() || b.dead[host] || !is_planet_kind(b.kind[host]) {
+        return;
+    }
+    let o = orbit_info(b, moon, host);
+    if !o.bound || !o.semi_major.is_finite() || o.semi_major <= 0.0 {
+        return;
+    }
+    let target = super::scenarios::MOON_DISK_R_MIN_RE * R_EARTH_GM;
+    if o.semi_major < target {
+        // The disk's inner edge — just outside the fluid Roche limit — is the
+        // floor the gas drag and the disk torque deliver the Moon to. Re-place
+        // it there rather than let a merger's momentum leave it inside, where
+        // the disk cannot feed it and the tide taps it in.
+        mark_energy(b);
+        let moved = super::tides::circularise_about(b, host, moon, Some(target));
+        settle_energy(b);
+        if moved && o.dist < 0.99 * target {
+            let (x, y) = (b.x[host], b.y[host]);
+            b.log(
+                EventKind::Evolve,
+                format!(
+                    "Moon re-placed at the disk's inner edge ({:.1} R_E)",
+                    target / R_EARTH_GM
+                ),
+                x,
+                y,
+            );
+        }
+    } else if b.spin_mag(moon) < 0.9 * super::tides::corotation_spin(b, host, moon, o.semi_major) {
+        // A merger leaves the Moon spinning; a body assembled in the disk is
+        // synchronous. A sub-synchronous Moon is dragged inward by the parent's
+        // tide, so lock it while the gas is still present.
+        super::tides::set_synchronous_spin(b, moon, host);
+    }
+}
+
 /// Drag every rubble body inside a planet's Hill sphere toward the circular
 /// velocity about its host.
 ///

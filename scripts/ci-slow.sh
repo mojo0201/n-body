@@ -12,7 +12,7 @@
 # carry the preset's belts, comets and rings, and the dev profile is already
 # opt-level 2, so a release build does not make them cheaper.
 #
-# Total ~1802 s (~30 min) for all seventeen, measured end to end on a 12-core
+# Total ~1741 s (~29 min) for all nineteen, measured end to end on a 12-core
 # box with --test-threads=1; the per-test values in the table below are
 # single-test runs, so they sum to ~1802 s, the difference being process
 # startup and teardown. The spawn tests grew by ~200 s in total when each star
@@ -36,7 +36,7 @@
 #
 # Every one of these saturates the cores through rayon's global pool, so
 # running them concurrently oversubscribes the machine and takes far longer
-# than the ~28 min they need back to back.
+# than the ~29 min they need back to back.
 #
 # Deliberately NOT part of scripts/ci.sh: the default gate stays fast enough to
 # run on every change. Exits non-zero if any ignored test fails.
@@ -54,7 +54,9 @@ TESTS=(
     "physics::tests::spawn::g_ic_imf_median_mass:33"
     "physics::tests::presets::moon_stays_bound_and_parented:544"
     "physics::tests::presets::moon_impact_staged_path_reaches_a_lunar_moon:103"
-    "physics::tests::presets::moon_impact_natural_assembly_smoke:120"
+    "physics::tests::presets::moon_impact_natural_assembly_smoke:12"
+    "physics::tests::presets::moon_impact_natural_assembly_reaches_a_canonical_moon:46"
+    "physics::tests::presets::hot_jupiter_scenario_reaches_the_cavity:1"
     "physics::tests::presets::every_preset_spawns_and_runs:40"
     "physics::tests::evolution::smoke_evolution_runs_without_panic:282"
     "physics::tests::evolution::al_spawned_ages_within_universe_age:25"

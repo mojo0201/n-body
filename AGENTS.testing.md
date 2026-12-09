@@ -8,9 +8,9 @@ cases, see `AGENTS.test-authoring.md`.
 
 ## Commands
 
-- `cargo test --lib` — 981 tests; 17 are `#[ignore]`d. Five binary-level regressions (`world_replaced` drops the job in flight; a playing replay keeps the frame loop awake; `pick` resolves the body under the cursor; a bulk delete cannot leave follow mode on a stale index; the trail tip follows the interpolated position) run under `cargo test --bins`.
+- `cargo test --lib` — 998 tests; 19 are `#[ignore]`d. Five binary-level regressions (`world_replaced` drops the job in flight; a playing replay keeps the frame loop awake; `pick` resolves the body under the cursor; a bulk delete cannot leave follow mode on a stale index; the trail tip follows the interpolated position) run under `cargo test --bins`.
 - `cargo test --lib physics::tests::<module>::<name>` — one test.
-- `scripts/ci-slow.sh` — the 17 slow tests, each in its own process, timed
+- `scripts/ci-slow.sh` — the 19 slow tests, each in its own process, timed
   against a recorded table (~30 min). Each saturates the rayon pool, so never
   run them concurrently. The script also fails if its list has drifted from the
   crate's actual `#[ignore]` set, so a renamed or newly ignored test cannot go

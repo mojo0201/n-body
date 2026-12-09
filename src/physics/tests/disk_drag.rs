@@ -5,7 +5,7 @@
 //! rate so only the drag circularises anything.
 
 use super::super::*;
-use super::shared::{DiskDragMode, momentum, physical};
+use super::shared::{DiskDragMode, mass, momentum, physical};
 
 /// A Sun, a 1 M⊕ planet at 1 AU, and one moonlet of mass 1e-4 on an orbit of
 /// eccentricity `e` with semi-major axis `a_re` planet radii.
@@ -302,5 +302,64 @@ fn d_satellite_torque_books_energy_without_opening_the_ledger() {
         (px1 - px0).abs() < 1e-14 * (1.0 + px0.abs())
             && (py1 - py0).abs() < 1e-14 * (1.0 + py0.abs()),
         "satellite torque changed the linear momentum: ({px0}, {py0}) -> ({px1}, {py1})"
+    );
+}
+
+/// The live-path guard must re-place a Moon that has fallen inside the disk's
+/// inner edge, keep linear momentum and the system COM, and lock the Moon into
+/// synchronous rotation. This is the piece that stops the natural assembly from
+/// stranding the Moon at 1.76 R⊕.
+#[test]
+fn live_moon_guard_raises_the_moon_to_the_disk_edge() {
+    let _mode = physical();
+    let _drag = DiskDragMode::set(true);
+    let au = au_in_gm();
+    let mut b = Bodies::with_capacity(8);
+    let sun = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let v_earth = (G * b.m[sun] / au).sqrt();
+    let earth = b.push(au, 0.0, 0.0, v_earth, 0.95, BodyKind::Planet);
+    b.name[earth] = Some("Earth".to_string());
+    // A 0.01 M⊕ Moon at 1.9 R⊕ about Earth, circular, prograde.
+    let a0 = 1.9 * R_EARTH_GM;
+    let v_moon = (G * (b.m[earth] + 0.01) / a0).sqrt();
+    let moon = b.push(au + a0, 0.0, 0.0, v_earth + v_moon, 0.01, BodyKind::Planet);
+    b.name[moon] = Some("Moon".to_string());
+    b.origin[moon] = BodyOrigin::ImpactDebris;
+    b.bulk_density[moon] = 3.34;
+    b.r[moon] = radius_from_density(b.m[moon], 3.34);
+    b.disk_gas_until = 10.0;
+    b.refresh_parent_cache();
+    assert_eq!(b.parent_cache[moon], Some(earth));
+    let o0 = orbit_info(&b, moon, earth);
+    assert!(
+        o0.semi_major < 3.0 * R_EARTH_GM,
+        "test setup: Moon starts at {:.2} R_E",
+        o0.semi_major / R_EARTH_GM
+    );
+    let (px0, py0) = momentum(&b);
+    let com0 = (0..b.len()).map(|i| b.m[i] * b.x[i]).sum::<f64>() / mass(&b);
+    super::super::disk_drag::live_moon_guard(&mut b);
+    let o1 = orbit_info(&b, moon, earth);
+    let a1 = o1.semi_major / R_EARTH_GM;
+    assert!(
+        o1.bound && (3.1..=3.3).contains(&a1),
+        "the guard left the Moon at {a1:.2} R_E"
+    );
+    let (px1, py1) = momentum(&b);
+    let scale = 1.0 + px0.abs() + py0.abs();
+    assert!(
+        (px1 - px0).abs() < 1e-12 * scale && (py1 - py0).abs() < 1e-12 * scale,
+        "the guard changed linear momentum"
+    );
+    let com1 = (0..b.len()).map(|i| b.m[i] * b.x[i]).sum::<f64>() / mass(&b);
+    assert!(
+        (com1 - com0).abs() < 1e-12 * (1.0 + com0.abs()),
+        "the guard changed the system COM"
+    );
+    let spin = spin_period_s(&b, moon);
+    let orbit = o1.period * time_unit_s();
+    assert!(
+        (spin / orbit - 1.0).abs() < 0.01,
+        "the live Moon is not synchronous: spin {spin:.0} s vs orbit {orbit:.0} s"
     );
 }

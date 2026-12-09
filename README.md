@@ -558,22 +558,24 @@ type, planet count and age; selecting a row shows its reference, mass,
 metallicity, moons, companions and belts, with a **Load system** button. The
 Solar System keeps its dedicated spawn path.
 
-Below it, **Scenarios** offers five curated experiments: a Moon-forming giant
+Below it, **Scenarios** offers eight curated experiments: a Moon-forming giant
 impact, hot-Jupiter migration in a gas disk, Algol-type mass transfer, the late
-life of a Sun-like star, and accretion onto a 10 M☉ black hole. Loading one
+life of a Sun-like star, accretion onto a 10 M☉ black hole, a core-collapse
+supernova, a packed giant-planet instability and a stellar flyby. Loading one
 also sets the speed, star-aging multiplier, gas-disk / disk-drag / mass-transfer
-switches and camera focus that make the process visible, and opens the scenario
-paused. The Moon-forming impact frames Earth and Theia together (the encounter
-happens 1 AU from the camera otherwise) and then leaves the speed, zoom and
-pause entirely to the user. The impact produces the circumplanetary disk
-directly: several hundred resolved fragments appear on their orbits at the
+/ SN-kick switches and camera focus that make the process visible, and opens the
+scenario paused. The Moon-forming impact frames Earth and Theia together (the
+encounter happens 1 AU from the camera otherwise) and then leaves the speed,
+zoom and pause entirely to the user. The impact produces the circumplanetary
+disk directly: several hundred resolved fragments appear on their orbits at the
 contact step and assemble the Moon through their own gas-phase coagulation, gas
 drag, the disk's satellite torque and pebble accretion over the disk's gas
-lifetime. Nothing tops the Moon up or re-places its orbit; the outcome measured
-on the live path is ~0.9 lunar at ~3.7 R⊕, e ≈ 0.01, on a prograde disk, with
-an emergent ~5.5 h Earth day. At 0.25× the disk phase takes several minutes;
-raise the speed when you want it to move faster. Stellar aging is frozen at
-4.5 Gyr so the Sun does not evolve during the approach.
+lifetime. A live-path guard keeps the assembling Moon at/above the disk's inner
+edge (3.2 R⊕) while the gas lasts; after that the outcome is fixed. Measured gas
+end: ~0.84 lunar at ~3.2 R⊕, e ≈ 0.01, ~0.55 lunar still bound in outer
+clumps, with an emergent ~5.9 h Earth day. At 0.25× the disk phase takes
+several minutes; raise the speed when you want it to move faster. Stellar aging
+is frozen at 4.5 Gyr so the Sun does not evolve during the approach.
 
 Any JSON file dropped into `user_presets/` appears in the same library with a
 **user** badge; parse errors appear as red rows instead of stopping the app.
@@ -650,10 +652,10 @@ body count while building it, so its cap holds for whatever the preset contains
 
 ```
 cargo run --release --bin nbody-rust       # the app
-cargo test --lib                           # 981 headless tests
+cargo test --lib                           # 998 headless tests
 cargo clippy --all-targets -- -D warnings  # what CI enforces
 scripts/ci.sh                              # the whole gate
-scripts/ci-slow.sh                         # the 17 slow tests, ~30 min
+scripts/ci-slow.sh                         # the 19 slow tests, ~29 min
 ```
 
 - The tests live in `src/physics/tests/`, one module per area: forces and the
@@ -667,12 +669,12 @@ scripts/ci-slow.sh                         # the 17 slow tests, ~30 min
   headless CLI contract (`--n 0` → exit 2, `--min-ratio` fail/pass, `--json`,
   `--quiet --json` prints exactly one line, a `--solar` smoke run), builds every
   example, and checks `scripts/sweep.sh`'s TSV shape.
-- Seventeen tests are `#[ignore]`d: together they take ~30 min serially, and each
+- Nineteen tests are `#[ignore]`d: together they take ~29 min serially, and each
   saturates every core while it runs, so they cannot share the machine with
   anything else. Six are spawn-statistics sweeps running 1 000–4 000 full
   `spawn_system` draws (each draw runs the early-evolution integrator), one
   integrates the solar preset 10 000 steps to keep the Moon bound to Earth, and
-  ten are long integration/smoke runs — the solar preset with its belts,
+  twelve are long integration/smoke runs — the solar preset with its belts,
   comets and rings over 500 steps (energy drift, fuzz conservation),
   500–1 000-system spawn sweeps, the full preset sweep, the stellar-evolution
   smoke test, and the two Moon paths (the staged test rig and the live natural

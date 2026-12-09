@@ -7,12 +7,14 @@
 //! checks below are what catch "JSON was added but never wired in" and
 //! "library silently shrank".
 //!
-//! Three `#[ignore]`d tests: `moon_stays_bound_and_parented` runs 10 000
-//! integration steps over the full solar preset (~544 s),
-//! `every_preset_spawns_and_runs` steps every preset 100 times (~40 s),
-//! including the full solar preset's belts, comets and rings, and
-//! `moon_impact_staged_path_reaches_a_lunar_moon` runs the app's 60-step disk
-//! release plus the 1200-step accretion and completion (~13 s). Run them with:
+//! The expensive `#[ignore]`d tests include: `moon_stays_bound_and_parented`
+//! (10 000 integration steps over the full solar preset, ~544 s),
+//! `every_preset_spawns_and_runs` (every preset 100 steps, ~40 s, including
+//! the full solar preset's belts, comets and rings),
+//! `moon_impact_staged_path_reaches_a_lunar_moon` (60 release + 1200 accretion
+//! + completion, ~103 s), `moon_impact_natural_assembly_reaches_a_canonical_moon`
+//! (the full gas phase, ~46 s), and `hot_jupiter_scenario_reaches_the_cavity`
+//! (the forced 3 -> 0.05 AU migration, ~1 s). Run them with:
 //!     cargo test --lib physics::tests::presets -- --ignored
 //!
 //! One test (`every_preset_spawns_and_runs`) requires `parse_body_kind`
@@ -3338,6 +3340,11 @@ fn scenario_apply_sets_the_expected_physics_state() {
             sc.slug
         );
         assert_eq!(
+            run.sn_kicks, sc.settings.sn_kicks,
+            "{} SN-kick override",
+            sc.slug
+        );
+        assert_eq!(
             b.mass_transfer, sc.settings.mass_transfer,
             "{} Bodies::mass_transfer",
             sc.slug
@@ -3417,8 +3424,8 @@ fn moon_impact_renames_the_founder_at_the_collision() {
 /// Before the two-body contact solve, the chord + post-step velocity spread
 /// this encounter by 7.6 % (b = 0.570 at `DT` vs 0.613 at `DT/2`).
 /// `pair_contact_two_body` now solves the contact from the relative orbit, so
-/// the residual is the approach's physical sensitivity: b = 0.6263 vs 0.6257
-/// (0.1 %), ratio 1.0683 vs 1.0713, contact speed 42.91 vs 43.03 Gm/TU. The
+/// the residual is the approach's physical sensitivity: the tuned point gives
+/// b = 0.5556 at both steps, ratio 1.1404, contact speed 45.81 Gm/TU. The
 /// 10 % bound remains a gross-error guard for the Hermite/chord fallback.
 #[test]
 fn moon_impact_contact_geometry_is_step_convergent() {
@@ -3622,8 +3629,10 @@ fn moon_disk_condenses_over_steps() {
 /// seeded embryo and no sub-grid completion, so this smoke checks the outcome
 /// the natural path must deliver within the early gas window: a bound lunar-
 /// scale satellite on a low-eccentricity orbit, an emergent ~5 h Earth day,
-/// and mass conservation. The full gas-era calibration lives in
-/// `examples/check_moon_natural.rs` (measured ~0.91 M_Moon at 3.7 R_E, e 0.01).
+/// and mass conservation. This 6000-step smoke (1.7 yr) reaches ~0.54 M_Moon at
+/// ~3.9 R_E; the full gas-era calibration lives in
+/// `examples/check_moon_natural.rs` (measured 0.84 M_Moon at 3.2 R_E, e 0.01,
+/// after the live-path inner-edge guard).
 #[test]
 #[ignore = "natural Moon assembly smoke; ~2 min (6 000 live-disk steps)"]
 fn moon_impact_natural_assembly_smoke() {
@@ -3695,7 +3704,7 @@ fn moon_impact_natural_assembly_smoke() {
     );
 }
 
-/// Saving during the formation must not run the physical ~95-year accretion on
+/// Saving during the formation must not run the staged ~2.3-year accretion on
 /// the UI thread: `finish_moon_seed` collapses the stage to its end state
 /// (release + completion) in a handful of calls.
 #[test]
@@ -4216,5 +4225,397 @@ fn user_preset_loading_is_checked_and_reports_errors() {
     assert!(
         load_user_presets_from(&dir).0.is_empty(),
         "missing folder is not an error"
+    );
+}
+
+/// The tuned encounter must stay at the canonical late giant impact: a
+/// ~159-day approach, a 30-60° contact, 1.0-1.2 v_esc, a 1-2 lunar disk, a
+/// ~5 h post-impact day and an obliquity derived from the impact L.
+#[test]
+fn moon_impact_matches_the_canonical_geometry() {
+    let _mode = physical();
+    let sc = find_scenario("moon_impact").unwrap();
+    let mut b = Bodies::with_capacity(0);
+    sc.spawn(&mut b);
+    let _ = sc.apply(&mut b);
+    let founder_id = b.id[scenario_body(&b, "Proto-Earth")];
+    let mut steps = 0;
+    while b.stats.impacts == 0 && steps < 20_000 {
+        advance(&mut b, DT);
+        steps += 1;
+    }
+    assert!(b.stats.impacts > 0, "Theia missed the proto-Earth");
+    let r = b.last_impact.expect("impact record");
+    let days = b.time * time_unit_s() / 86_400.0;
+    assert!((150.0..=170.0).contains(&days), "approach {days:.1} d");
+    assert!((0.50..=0.62).contains(&r.b_contact), "b {}", r.b_contact);
+    assert!((1.0..=1.2).contains(&r.ratio), "v/v_esc {}", r.ratio);
+    let disk_lunar = r.m_disk / LUNAR;
+    assert!(
+        (0.7..=2.0).contains(&disk_lunar),
+        "disk {disk_lunar:.3} lunar"
+    );
+    let earth = b
+        .index_of_id(founder_id)
+        .expect("the founder was destroyed");
+    let day = spin_period_s(&b, earth) / 3600.0;
+    assert!((4.0..=6.0).contains(&day), "post-impact day {day:.2} h");
+    let pole = b.pole[earth].expect("the impact must set the pole");
+    let obl = pole[2].clamp(-1.0, 1.0).acos().to_degrees();
+    assert!((5.0..=40.0).contains(&obl), "obliquity {obl:.1} deg");
+    let l = b.last_impact_l_dir;
+    let dot = pole[0] * l[0] + pole[1] * l[1] + pole[2] * l[2];
+    assert!(
+        dot.abs() > 0.99,
+        "the pole is not aligned with the impact L"
+    );
+}
+
+/// The full gas-phase natural Moon assembly. The live path must not strand the
+/// Moon inside the disk's inner edge (the old run spiralled to 1.76 R⊕); the
+/// live-path guard re-places it at 3.2 R⊕ while the gas lasts. Measured at the
+/// gas end: 0.84 M_Moon at 3.23 R⊕, e 0.01, Earth day 5.95 h, 0.55 M_Moon of
+/// bound leftovers.
+#[test]
+#[ignore = "full gas-phase Moon assembly; ~2 min (59 000 live-disk steps)"]
+fn moon_impact_natural_assembly_reaches_a_canonical_moon() {
+    let _mode = physical();
+    let sc = find_scenario("moon_impact").unwrap();
+    let mut b = Bodies::with_capacity(0);
+    sc.spawn(&mut b);
+    let run = sc.apply(&mut b);
+    let _drag = DiskDragMode::set(run.disk_drag);
+    let mut steps = 0;
+    while b.stats.impacts == 0 && steps < 20_000 {
+        advance(&mut b, DT);
+        steps += 1;
+    }
+    assert!(
+        b.stats.impacts > 0,
+        "Theia never produced a disruptive impact"
+    );
+    let gas_end = b.disk_gas_until;
+    while b.time < gas_end && steps < 200_000 {
+        advance(&mut b, DT);
+        steps += 1;
+    }
+    b.refresh_parent_cache();
+    let earth = scenario_body(&b, "Earth");
+    let moon = scenario_body(&b, "Moon");
+    let o = orbit_info(&b, moon, earth);
+    let lunar = b.m[moon] / LUNAR;
+    let day = spin_period_s(&b, earth) / 3600.0;
+    eprintln!(
+        "gas-end assembly: {lunar:.3} lunar at {:.2} R_E, e {:.3}, Earth day {day:.2} h, {steps} steps",
+        o.semi_major / R_EARTH_GM,
+        o.ecc
+    );
+    assert!(o.bound, "the assembled Moon is unbound");
+    assert_eq!(b.parent_cache[moon], Some(earth), "the Moon left Earth");
+    let a_re = o.semi_major / R_EARTH_GM;
+    assert!((3.0..=5.0).contains(&a_re), "Moon at {a_re:.2} R_E");
+    assert!((0.75..=1.10).contains(&lunar), "Moon {lunar:.3} lunar");
+    assert!(o.ecc < 0.05, "Moon e {:.3}", o.ecc);
+    assert!((4.5..=6.5).contains(&day), "Earth day {day:.2} h");
+    let bound_left: f64 = (0..b.len())
+        .filter(|&i| {
+            !b.dead[i]
+                && i != moon
+                && b.origin[i] == BodyOrigin::ImpactDebris
+                && orbit_info(&b, i, earth).bound
+        })
+        .map(|i| b.m[i])
+        .sum();
+    assert!(
+        bound_left < 0.6 * LUNAR,
+        "leftover bound disk {:.3} lunar",
+        bound_left / LUNAR
+    );
+}
+
+/// The Algol donor must transfer its envelope all the way to the mass reversal:
+/// with the post-MS radius anchored on the initial mass, the donor strips to its
+/// remnant floor (~0.52 M☉) while the companion grows past it (~1.55 M☉).
+#[test]
+fn algol_scenario_reverses_the_mass_ratio() {
+    let _mode = physical();
+    let sc = find_scenario("algol_transfer").unwrap();
+    let mut b = Bodies::with_capacity(0);
+    sc.spawn(&mut b);
+    sc.apply(&mut b);
+    for _ in 0..1_500 {
+        advance(&mut b, DT);
+    }
+    let donor = scenario_body(&b, "Donor");
+    let companion = scenario_body(&b, "Companion");
+    let (md, mc) = (b.m[donor] / M_SUN_ME, b.m[companion] / M_SUN_ME);
+    eprintln!(
+        "Algol after transfer: donor {md:.3} M_sun ({:?}), companion {mc:.3} M_sun",
+        b.kind[donor]
+    );
+    assert_eq!(b.stats.merges, 0, "the pair merged instead of transferring");
+    assert!(
+        md < mc,
+        "the mass ratio did not reverse: {md:.3} vs {mc:.3}"
+    );
+    assert!(md < 0.6, "the donor was not stripped: {md:.3} M_sun");
+    assert!(mc > 1.4, "the companion gained too little: {mc:.3} M_sun");
+    assert_eq!(
+        b.kind[donor],
+        BodyKind::WhiteDwarf,
+        "the stripped donor is not a WD"
+    );
+    assert!(
+        b.events
+            .iter()
+            .any(|e| e.text.contains("began transferring mass")),
+        "no transfer event"
+    );
+}
+
+/// The black-hole builder must start at the model's own mass-age relation. The
+/// old build wrote a 1 M☉ donor at 11.2 Gyr (the model's 0.68 M☉), so the first
+/// evolution step dumped 0.32 M☉ and detached the pair.
+#[test]
+fn black_hole_scenario_starts_at_the_model_mass() {
+    let _mode = physical();
+    let sc = find_scenario("black_hole_accretion").unwrap();
+    let mut b = Bodies::with_capacity(0);
+    sc.spawn(&mut b);
+    sc.apply(&mut b);
+    let donor = scenario_body(&b, "Donor");
+    let hole = b
+        .kind
+        .iter()
+        .position(|k| *k == BodyKind::BlackHole)
+        .expect("no black hole");
+    let m0 = b.m[donor] / M_SUN_ME;
+    assert!((m0 - 0.682).abs() < 0.01, "donor {m0:.4} M_sun at 11.2 Gyr");
+    let sep = ((b.x[hole] - b.x[donor]).powi(2)
+        + (b.y[hole] - b.y[donor]).powi(2)
+        + (b.z[hole] - b.z[donor]).powi(2))
+    .sqrt();
+    let rl = roche_lobe_radius(sep, b.m[donor], b.m[hole]);
+    let x = (b.r[donor] - rl) / b.r[donor];
+    assert!(
+        (0.10..=0.18).contains(&x),
+        "initial overflow {:.2} %",
+        100.0 * x
+    );
+    advance(&mut b, DT);
+    let after = b.m[donor] / M_SUN_ME;
+    // The first step may transfer ~2.6e-5 M☉ through the (deep) Roche
+    // overflow, but it must not dump the 0.32 M☉ wind burst the old 1 M☉
+    // donor produced.
+    assert!(
+        (after - m0).abs() < 1e-3,
+        "the first step changed the donor: {m0:.6} -> {after:.6} M_sun"
+    );
+}
+
+/// The black-hole demo must strip the donor to its remnant floor in a demo
+/// lifetime. Measured: a 0.503 M☉ WD and a 10.09 M☉ hole after ~11.4 yr.
+#[test]
+fn black_hole_scenario_strips_the_donor() {
+    let _mode = physical();
+    let sc = find_scenario("black_hole_accretion").unwrap();
+    let mut b = Bodies::with_capacity(0);
+    sc.spawn(&mut b);
+    sc.apply(&mut b);
+    let hole = b
+        .kind
+        .iter()
+        .position(|k| *k == BodyKind::BlackHole)
+        .expect("no black hole");
+    let hole0 = b.m[hole] / M_SUN_ME;
+    for _ in 0..40_000 {
+        advance(&mut b, DT);
+    }
+    let donor = scenario_body(&b, "Donor");
+    let gain = b.m[hole] / M_SUN_ME - hole0;
+    eprintln!(
+        "BH after 11.4 yr: donor {:.3} M_sun ({:?}), BH gain {gain:.4} M_sun",
+        b.m[donor] / M_SUN_ME,
+        b.kind[donor]
+    );
+    assert!((0.05..=0.20).contains(&gain), "BH gain {gain:.4} M_sun");
+    assert!(
+        b.kind[donor] == BodyKind::WhiteDwarf || b.m[donor] < 0.55 * M_SUN_ME,
+        "the donor was not stripped"
+    );
+}
+
+/// The stellar-death planet at 1.2 AU must survive the AGB: mass loss expands
+/// its orbit faster than the star's maximum radius.
+#[test]
+fn stellar_death_scenario_planet_survives_the_agb() {
+    let _mode = physical();
+    let sc = find_scenario("stellar_death").unwrap();
+    let mut b = Bodies::with_capacity(0);
+    sc.spawn(&mut b);
+    sc.apply(&mut b);
+    let sun = scenario_body(&b, "Sun");
+    let planet = scenario_body(&b, "Planet");
+    for _ in 0..60_000 {
+        advance(&mut b, DT);
+    }
+    assert_eq!(b.kind[sun], BodyKind::WhiteDwarf, "the Sun did not die");
+    let o = orbit_info(&b, planet, sun);
+    let a = o.semi_major / au_in_gm();
+    eprintln!(
+        "post-AGB planet: a {a:.3} AU, e {:.3}, bound {}",
+        o.ecc, o.bound
+    );
+    assert!(o.bound, "the planet was ejected");
+    assert!((1.4..=1.8).contains(&a), "planet a {a:.3} AU");
+}
+
+/// The forced-gas-disk hot-Jupiter demo must reach the 0.05 AU cavity and
+/// circularise. This is the ignored twin of `hot_jupiter_scenario_migrates_inward`
+/// (which uses the 5 Myr star's natural, nearly-dispersed disk and only checks
+/// the direction); it is ignored because it toggles the process-wide disk.
+#[test]
+#[ignore = "forced gas disk + full 3->0.05 AU migration; ~140k steps"]
+fn hot_jupiter_scenario_reaches_the_cavity() {
+    let _mode = physical();
+    set_gas_disk(true);
+    let sc = find_scenario("hot_jupiter_migration").unwrap();
+    let mut b = Bodies::with_capacity(0);
+    sc.spawn(&mut b);
+    sc.apply(&mut b);
+    let sun = 0;
+    let giant = scenario_body(&b, "Giant");
+    for _ in 0..140_000 {
+        advance(&mut b, DT);
+    }
+    let o = orbit_info(&b, giant, sun);
+    set_gas_disk(false);
+    let a = o.semi_major / au_in_gm();
+    eprintln!("hot Jupiter: a {a:.4} AU, e {:.4}", o.ecc);
+    assert!((0.04..=0.06).contains(&a), "giant at {a:.4} AU");
+    assert!(o.ecc < 0.01, "giant e {:.4}", o.ecc);
+}
+
+/// Every scenario description must stay short enough for the Generate panel,
+/// and the Moon description must not regrow into its old paragraph.
+#[test]
+fn scenario_descriptions_stay_short() {
+    assert_eq!(all_scenarios().len(), 8, "scenario count");
+    for sc in all_scenarios() {
+        let n = sc.description.chars().count();
+        assert!(n <= 260, "{} description is {n} chars", sc.slug);
+        assert!(
+            !sc.description.contains('\n'),
+            "{} description has a newline",
+            sc.slug
+        );
+    }
+    let moon = find_scenario("moon_impact").unwrap();
+    assert!(
+        moon.description.chars().count() <= 220,
+        "the Moon description regrew to {} chars",
+        moon.description.chars().count()
+    );
+}
+
+/// The core-collapse demo must reach a neutron star and eject its 50 AU
+/// companion (the 14.8 -> 1.67 M☉ loss is impulsive for the pair).
+#[test]
+fn supernova_scenario_reaches_a_neutron_star() {
+    let _mode = physical();
+    let sc = find_scenario("core_collapse_supernova").unwrap();
+    let mut b = Bodies::with_capacity(0);
+    sc.spawn(&mut b);
+    let run = sc.apply(&mut b);
+    assert_eq!(run.sn_kicks, Some(true));
+    b.sn_kicks = true;
+    let star = scenario_body(&b, "Progenitor");
+    let companion = scenario_body(&b, "Companion");
+    for _ in 0..6_000 {
+        advance(&mut b, DT);
+    }
+    let m = b.m[star] / M_SUN_ME;
+    eprintln!(
+        "supernova: remnant {:?} {m:.3} M_sun, companion {:?}",
+        b.kind[star], b.kind[companion]
+    );
+    assert_eq!(
+        b.kind[star],
+        BodyKind::NeutronStar,
+        "the 18 M☉ progenitor did not leave a neutron star"
+    );
+    assert!((1.4..=2.0).contains(&m), "NS mass {m:.3} M_sun");
+    let o = orbit_info(&b, companion, star);
+    assert!(
+        !o.bound,
+        "the companion stayed bound: a {:.1} AU, e {:.3}",
+        o.semi_major / au_in_gm(),
+        o.ecc
+    );
+}
+
+/// The packed three-giant chain must scatter within a few orbits: at least one
+/// giant's semi-major axis changes by >10 %, or it is ejected/merged.
+#[test]
+fn giant_instability_scenario_scatters() {
+    let _mode = physical();
+    let sc = find_scenario("giant_instability").unwrap();
+    let mut b = Bodies::with_capacity(0);
+    sc.spawn(&mut b);
+    sc.apply(&mut b);
+    let sun = scenario_body(&b, "Sun");
+    let names = ["Giant A", "Giant B", "Giant C"];
+    let initial: Vec<f64> = names
+        .iter()
+        .map(|n| orbit_info(&b, scenario_body(&b, n), sun).semi_major)
+        .collect();
+    for _ in 0..40_000 {
+        advance(&mut b, DT);
+    }
+    let mut scattered = false;
+    for (k, name) in names.iter().enumerate() {
+        match b
+            .name
+            .iter()
+            .position(|n| n.as_deref() == Some(name))
+            .filter(|&i| !b.dead[i])
+        {
+            Some(i) => {
+                let o = orbit_info(&b, i, sun);
+                if !o.bound || (o.semi_major / initial[k] - 1.0).abs() > 0.10 {
+                    scattered = true;
+                }
+            }
+            // A merged giant is also a scattering outcome.
+            None => scattered = true,
+        }
+    }
+    assert!(scattered, "the chain did not scatter in 11.4 yr");
+}
+
+/// A 1 M☉ hyperbolic flyby must unbind the 40 AU giant (or at least leave it
+/// on a strongly changed, > 50 AU orbit).
+#[test]
+fn stellar_flyby_scenario_strips_the_giant() {
+    let _mode = physical();
+    let sc = find_scenario("stellar_flyby").unwrap();
+    let mut b = Bodies::with_capacity(0);
+    sc.spawn(&mut b);
+    sc.apply(&mut b);
+    let sun = scenario_body(&b, "Sun");
+    let giant = scenario_body(&b, "Giant");
+    for _ in 0..10_000 {
+        advance(&mut b, DT);
+    }
+    let o = orbit_info(&b, giant, sun);
+    let a = o.semi_major / au_in_gm();
+    eprintln!(
+        "flyby: giant a {a:.2} AU, e {:.3}, bound {}",
+        o.ecc, o.bound
+    );
+    assert!(
+        !o.bound || a > 50.0 || o.ecc > 0.5,
+        "the flyby left the giant unchanged: a {a:.1} AU, e {:.3}",
+        o.ecc
     );
 }

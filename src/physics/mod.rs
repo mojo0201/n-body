@@ -1311,7 +1311,12 @@ pub fn specific_energy_j_per_kg() -> f64 {
 /// and hence its gas lifetime.
 pub(super) fn shock_temperature(e_heat: f64, m_tot: f64, t0: f64) -> f64 {
     let dt = e_heat.max(0.0) / m_tot.max(1e-30) * specific_energy_j_per_kg() / SPECIFIC_HEAT_ROCKY;
-    (t0 + dt).clamp(t0, 20_000.0)
+    // `t0` can already be at (or a float step above) the 20 000 K cap from a
+    // previous shock, so clamp against `min(t0, cap)`: a plain
+    // `clamp(t0, 20_000.0)` panics when float drift leaves t0 slightly above
+    // the cap (the giant-instability scattering scenario hit it).
+    let lo = t0.min(20_000.0);
+    (t0 + dt).clamp(lo, 20_000.0)
 }
 
 /// Gas lifetime of a disk in years. The base is the ~10 yr protolunar-disk

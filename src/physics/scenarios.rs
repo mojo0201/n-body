@@ -18,6 +18,9 @@ pub struct ScenarioSettings {
     pub paused: bool,
     pub gas_disk: bool,
     pub mass_transfer: bool,
+    /// Supernova kicks (`Bodies::sn_kicks`). `None` keeps the app's current
+    /// setting; `Some` forces it (the core-collapse demo needs the kick).
+    pub sn_kicks: Option<bool>,
     pub physical_mode: bool,
     /// Body name to select and follow, if present.
     pub focus: Option<&'static str>,
@@ -27,7 +30,7 @@ pub struct ScenarioSettings {
     /// needs its own framing.
     pub focus_re: Option<f64>,
     /// A second body to keep in frame with `focus`. The Moon-forming scenario
-    /// starts with the Proto-Earth and Theia ~0.26 AU apart; a `focus_re`
+    /// starts with the Proto-Earth and Theia ~0.9 AU apart; a `focus_re`
     /// close-up would show the founder alone for the whole approach. The pair
     /// fit is the only automatic camera action: the user zooms and changes
     /// speed afterwards. The founder is renamed Earth at the impact, but the
@@ -45,9 +48,9 @@ pub struct ScenarioSettings {
     /// amount of spin angular momentum to the pair and must be retuned.
     pub proto_earth_day_hours: Option<f64>,
     /// Keep the stars at their scenario age for the whole run. The Moon-forming
-    /// scenario needs it: its ~159-day approach and multi-year disk phase would
-    /// otherwise age the Sun at the app's default 1 Gyr per time unit, so the
-    /// Moon would form around an evolved star.
+    /// scenario sets it so the Sun stays at 4.5 Gyr regardless of the app's
+    /// aging multiplier: the default multiplier is already real time, but a
+    /// long high-speed disk phase is easier to trust when the clock is pinned.
     pub freeze_aging: bool,
 }
 
@@ -61,6 +64,7 @@ impl ScenarioSettings {
         paused: true,
         gas_disk: false,
         mass_transfer: false,
+        sn_kicks: None,
         // Scenarios are curated physics demonstrations, not arcade runs:
         // accelerated tides/PR can circularize an impactor or a tight binary
         // before the process being demonstrated happens. The UI checkbox still
@@ -102,13 +106,13 @@ impl Scenario {
     /// This is the single place that turns `ScenarioSettings` into simulation
     /// state. Load and Reset both call it, so the two paths cannot drift (the
     /// old code applied the evolution rate before the aging multiplier, which
-    /// silently dropped `stellar_death`'s 1e6).
+    /// silently dropped `stellar_death`'s 1e8).
     ///
-    /// The two process-wide switches (`gas_disk`, `physical_mode`) are returned
-    /// rather than applied here, so library tests can call this without racing
-    /// the rest of the suite. The app applies them after the call; they are not
-    /// restored when the user leaves the scenario, and the Advanced checkboxes
-    /// keep showing their current values.
+    /// The process-wide switches (`gas_disk`, `physical_mode`) and the optional
+    /// `sn_kicks` override are returned rather than applied here, so library
+    /// tests can call this without racing the rest of the suite. The app applies
+    /// them after the call; they are not restored when the user leaves the
+    /// scenario, and the Advanced checkboxes keep showing their current values.
     pub fn apply(&self, b: &mut Bodies) -> ScenarioRun {
         let s = &self.settings;
         b.mass_transfer = s.mass_transfer;
@@ -147,6 +151,7 @@ impl Scenario {
             aging_mult,
             paused: s.paused,
             mass_transfer: s.mass_transfer,
+            sn_kicks: s.sn_kicks,
             gas_disk: s.gas_disk,
             physical_mode: s.physical_mode,
             focus: s.focus,
@@ -165,6 +170,8 @@ pub struct ScenarioRun {
     pub aging_mult: f64,
     pub paused: bool,
     pub mass_transfer: bool,
+    /// `None` = keep the app's current setting; `Some` = force it.
+    pub sn_kicks: Option<bool>,
     /// Process-wide switch the app must apply with `set_gas_disk`.
     pub gas_disk: bool,
     /// Process-wide switch the app must apply with `set_physical_mode`.
@@ -186,7 +193,7 @@ pub const SCENARIOS: &[Scenario] = &[
     Scenario {
         slug: "moon_impact",
         name: "Moon-forming impact",
-        description: "Proto-Earth–Theia giant impact with Theia's orbit inclined about the Sun–encounter line. The camera opens framed on both bodies; you choose the speed, zoom and pause. The ~159-day approach ends in a single contact step that throws off the debris ring; the relative velocity carries an out-of-plane component, so the disk plane and Earth's obliquity are derived from the impact's angular momentum. The surviving protoplanet is renamed Earth, and the resolved circumplanetary disk grows the Moon by pebble accretion over its gas lifetime. Raise the speed for the long disk phase.",
+        description: "Theia strikes the proto-Earth on an inclined, ~159-day approach. The impact throws off a circumplanetary disk that assembles the Moon while the gas lasts; raise the speed for the disk phase.",
         settings: ScenarioSettings {
             // Theia falls in over ~150 days. At 0.25x (about 6 days per wall
             // second) that is a 25-second approach. The app does not change the
@@ -229,7 +236,9 @@ pub const SCENARIOS: &[Scenario] = &[
         name: "Algol-type mass transfer",
         description: "A classic Algol-type binary: the evolved donor overflows its Roche lobe onto a main-sequence companion.",
         settings: ScenarioSettings {
-            speed: 1.0,
+            // The envelope transfer takes ~100 days of simulated time; at
+            // 0.25x (about 6 days per wall second) that is a ~17-second demo.
+            speed: 0.25,
             mass_transfer: true,
             focus: Some("Donor"),
             ..ScenarioSettings::DEFAULT
@@ -260,6 +269,41 @@ pub const SCENARIOS: &[Scenario] = &[
             ..ScenarioSettings::DEFAULT
         },
         build: build_black_hole_accretion,
+    },
+    Scenario {
+        slug: "core_collapse_supernova",
+        name: "Core-collapse supernova",
+        description: "An 18 M☉ star ends its life in a supernova, leaving a neutron star and ejecting a wide companion.",
+        settings: ScenarioSettings {
+            speed: 1.0,
+            aging_mult: 1e5,
+            sn_kicks: Some(true),
+            focus: Some("Progenitor"),
+            ..ScenarioSettings::DEFAULT
+        },
+        build: build_core_collapse_supernova,
+    },
+    Scenario {
+        slug: "giant_instability",
+        name: "Giant-planet instability",
+        description: "Three packed giants scatter onto eccentric orbits.",
+        settings: ScenarioSettings {
+            speed: 4.0,
+            focus: Some("Giant A"),
+            ..ScenarioSettings::DEFAULT
+        },
+        build: build_giant_instability,
+    },
+    Scenario {
+        slug: "stellar_flyby",
+        name: "Stellar flyby",
+        description: "A passing star throws a wide-orbit giant onto a highly eccentric orbit.",
+        settings: ScenarioSettings {
+            speed: 0.25,
+            focus: Some("Giant"),
+            ..ScenarioSettings::DEFAULT
+        },
+        build: build_stellar_flyby,
     },
 ];
 
@@ -310,7 +354,7 @@ const MOON_DISK_TRACERS: usize = 120;
 /// the fluid Roche limit (~2.9 R⊕ at 3.34 g/cm³), and the outer edge is the
 /// canonical ~8 R⊕: the embryo at 3.5-5.5 R⊕ sweeps it and the finished Moon
 /// stays at the canonical 3-5 R⊕ instead of being stranded wide.
-const MOON_DISK_R_MIN_RE: f64 = 3.2;
+pub(super) const MOON_DISK_R_MIN_RE: f64 = 3.2;
 const MOON_DISK_R_MAX_RE: f64 = 8.0;
 
 /// Bulk density of the disk in g/cm³: Earth-mantle material, which is what a
@@ -336,19 +380,23 @@ const MOON_IMPACT_PROTO_EARTH: f64 = 0.950_0;
 
 /// Earth's orbital phase at t = 0, tuned for the grazing giant impact. The
 /// prograde side is chosen so the pair's angular momentum is prograde. The
-/// exact two-body contact solve measures b ≈ 0.63 (~39°) and ~1.07 v_esc,
-/// within the literature's 30-60° range; `impact_table` gives the canonical
+/// exact two-body contact solve measures b ≈ 0.556 (~33.8°) and ~1.14 v_esc,
+/// within the literature's 30-60° band; `impact_table` gives the canonical
 /// 45° point (b ≈ 0.7) a ~2 M_Moon disk, so a future retune can adopt it once
-/// the Moon-migration tests have run.
+/// the Moon-migration tests have run. The current point gives a ~1.17 M_Moon
+/// disk.
 const MOON_IMPACT_EARTH_PHASE: f64 = 2.554_250;
 
-/// Theia's orbit: a Mars-mass impactor on a crossing orbit, tuned for the
-/// canonical ~1.0-1.1 v_esc encounter (Canup 2004).
+/// Theia's orbit: a Mars-class impactor on a crossing orbit, tuned for the
+/// canonical ~1.0-1.1 v_esc encounter (Canup 2004). These are the planar
+/// targeting base's elements; the tilted encounter re-propagates Theia from
+/// the contact state and its actual osculating orbit is a ≈ 1.139 AU,
+/// e ≈ 0.215.
 const MOON_IMPACT_THEIA_A_AU: f64 = 1.1;
 const MOON_IMPACT_THEIA_E: f64 = 0.16;
 
-/// Step budget for the staged Moon-forming disk. The physical default is the
-/// canonical ~1-year disk condensation and ~95-year N-body accretion; the
+/// Step budget for the staged Moon-forming disk. The physical default is a
+/// 60-step release (~6 days) and 8 000 accretion steps (~2.3 years); the
 /// compressed budget keeps the fast tests quick.
 #[derive(Clone, Copy, Debug)]
 pub struct MoonDiskTiming {
@@ -766,35 +814,6 @@ fn trim_moon_debris(
     claimed
 }
 
-/// Put a disk body into synchronous rotation with its orbit about `host`.
-///
-/// This is physical — a body assembled inside a circumplanetary disk is
-/// expected to be in (or near) synchronous rotation — and it is load-bearing
-/// for the scenario: `tides` raises a tide on the child by the parent, and with
-/// the child's spin at zero that term reads a body slower than its orbit and
-/// drags the orbit *inward*. The assembled Moon would spiral into Earth within
-/// a few years instead of receding.
-fn set_synchronous_spin(b: &mut Bodies, i: usize, host: usize) {
-    let (dx, dy, dz) = (b.x[i] - b.x[host], b.y[i] - b.y[host], b.z[i] - b.z[host]);
-    let r = dx.hypot(dy).hypot(dz);
-    if !(r > 0.0) {
-        return;
-    }
-    let mu = G * (b.m[host] + b.m[i]);
-    let period_s = std::f64::consts::TAU * (r * r * r / mu).sqrt() * time_unit_s();
-    let spin = spin_for_period(b.kind[i], b.m[i], b.r[i], period_s);
-    // Along the orbital angular momentum, so the rotation is prograde.
-    let (hx, hy, hz) = (
-        dy * b.vz[i] - dz * b.vy[i],
-        dz * b.vx[i] - dx * b.vz[i],
-        dx * b.vy[i] - dy * b.vx[i],
-    );
-    let hn = hx.hypot(hy).hypot(hz);
-    if hn > 0.0 {
-        b.set_spin_vec(i, [spin * hx / hn, spin * hy / hn, spin * hz / hn]);
-    }
-}
-
 /// Advance the staged Moon disk by one base physics step. The first
 /// `steps_total` calls release the embryo/tracers; the next `accrete_total`
 /// let the N-body disk accrete; the final call merges the leftover bound
@@ -876,7 +895,7 @@ pub fn moon_condense(b: &mut Bodies) {
                 let m = b.m[i] + slice;
                 b.set_mass(i, m);
                 b.m_init[i] = m;
-                set_synchronous_spin(b, i, earth);
+                super::tides::set_synchronous_spin(b, i, earth);
             }
         } else {
             let i = push_disk_spec(b, earth, &seed.normal, &seed.embryo, slice);
@@ -891,7 +910,7 @@ pub fn moon_condense(b: &mut Bodies) {
                 }
             }
             b.origin[i] = BodyOrigin::MoonEmbryo;
-            set_synchronous_spin(b, i, earth);
+            super::tides::set_synchronous_spin(b, i, earth);
             seed.embryo_id = Some(b.id[i]);
         }
 
@@ -948,7 +967,7 @@ pub fn moon_condense(b: &mut Bodies) {
 
 // The staged disk's gas lifetime is `super::disk_gas_years` (the same
 // mass/vapour scaling as the live path). The drag's sub-Keplerian headwind is
-// the gas, and letting it act for the whole ~95-year accretion window drains
+// the gas, and letting it act for the whole ~2.3-year accretion window drains
 // the disk in days and then drags the assembled Moon into Earth through
 // dynamical friction (measured: the Moon falls in at ~60 years).
 
@@ -987,7 +1006,8 @@ fn find_moon_body(b: &Bodies) -> Option<usize> {
 /// The completion's merges conserve momentum but can leave the Moon on a very
 /// eccentric orbit (measured e ≈ 0.26, and a variant that plunges into Earth on
 /// the next step). The gas disk damps that within a few orbits, so this is the
-/// same sub-grid approximation the rest of the completion makes.
+/// same sub-grid approximation the rest of the completion makes. The mechanics
+/// live in `tides::circularise_about`, shared with the live-path Moon guard.
 fn circularise_moon(b: &mut Bodies, earth_id: u64) {
     let Some(earth) = b.index_of_id(earth_id) else {
         return;
@@ -998,66 +1018,8 @@ fn circularise_moon(b: &mut Bodies, earth_id: u64) {
     if moon == earth {
         return;
     }
-    let (dx, dy, dz) = (
-        b.x[moon] - b.x[earth],
-        b.y[moon] - b.y[earth],
-        b.z[moon] - b.z[earth],
-    );
-    let r = dx.hypot(dy).hypot(dz);
-    if !(r > 0.0) {
-        return;
-    }
-    let (dvx, dvy, dvz) = (
-        b.vx[moon] - b.vx[earth],
-        b.vy[moon] - b.vy[earth],
-        b.vz[moon] - b.vz[earth],
-    );
-    // Prograde circular direction in the Moon's current orbital plane.
-    let (hx, hy, hz) = (
-        dy * dvz - dz * dvy,
-        dz * dvx - dx * dvz,
-        dx * dvy - dy * dvx,
-    );
-    let hn = hx.hypot(hy).hypot(hz);
-    if !(hn > 0.0) {
-        return;
-    }
-    let (rx, ry, rz) = (dx / r, dy / r, dz / r);
-    let (uhx, uhy, uhz) = (hx / hn, hy / hn, hz / hn);
-    let (cx, cy, cz) = (
-        uhy * rz - uhz * ry,
-        uhz * rx - uhx * rz,
-        uhx * ry - uhy * rx,
-    );
-    let cn = cx.hypot(cy).hypot(cz);
-    if !(cn > 0.0) {
-        return;
-    }
-    let v_circ = (G * (b.m[earth] + b.m[moon]) / r).sqrt();
-    let (tx, ty, tz) = (v_circ * cx / cn, v_circ * cy / cn, v_circ * cz / cn);
-    let (kx, ky, kz) = (tx - dvx, ty - dvy, tz - dvz);
     mark_energy(b);
-    // Keep the pair-relative L: the circularisation and the Moon's synchronous
-    // spin both change it, and the difference belongs in Earth's spin (the
-    // sub-grid stand-in for the gas disk's torque).
-    let l_before = super::collisions::pair_rel_l_vec(b, earth, moon);
-    b.vx[moon] += kx;
-    b.vy[moon] += ky;
-    b.vz[moon] += kz;
-    let ratio = b.m[moon] / b.m[earth];
-    b.vx[earth] -= kx * ratio;
-    b.vy[earth] -= ky * ratio;
-    b.vz[earth] -= kz * ratio;
-    set_synchronous_spin(b, moon, earth);
-    let l_after = super::collisions::pair_rel_l_vec(b, earth, moon);
-    b.add_spin_vec(
-        earth,
-        [
-            l_before[0] - l_after[0],
-            l_before[1] - l_after[1],
-            l_before[2] - l_after[2],
-        ],
-    );
+    super::tides::circularise_about(b, earth, moon, None);
 }
 
 /// Canonical final Moon mass (M⊕): 1.0 lunar mass. The completion tops the
@@ -1068,8 +1030,8 @@ const MOON_TARGET_MASS: f64 = 0.0123;
 /// Merge the remaining bound disk rubble into the Moon and Earth and finalise
 /// the stage.
 ///
-/// The N-body disk leaves a few oligarchs on non-crossing orbits, and a slow
-/// physical drain does not deliver all of the disk in 95 years; a real gas disk
+/// The N-body disk leaves a few oligarchs on non-crossing orbits, and the
+/// 2.3-year staged window does not deliver all of the disk; a real gas disk
 /// does. This sub-grid completion keeps the scenario's outcome a single
 /// canonical Moon: bound leftovers are merged into the Moon until it reaches
 /// [`MOON_TARGET_MASS`], and the rest into Earth. It conserves mass, momentum
@@ -1277,8 +1239,8 @@ pub(super) fn finish_moon_accretion(b: &mut Bodies, earth_id: u64) {
 /// half-accreted.
 ///
 /// The release slices are run, then the accretion countdown is collapsed: the
-/// physical budget is ~95 years (332 500 steps, ~40 minutes of physics), which
-/// must not run on the UI thread inside a save. The N-body disk has not run, so
+/// staged budget is 8 000 accretion steps (~2.3 years, ~46 s at the test
+/// rate), which must not run on the UI thread inside a save. The N-body disk has not run, so
 /// its bound material goes to the completion pass, which merges it into Earth.
 pub fn finish_moon_seed(b: &mut Bodies) {
     while b.moon_seed.as_ref().is_some_and(|s| s.steps_left > 0) {
@@ -1462,10 +1424,6 @@ fn build_moon_impact_with_phase(b: &mut Bodies, earth_phase: f64, theia_e: f64) 
     Vec::new()
 }
 
-fn build_moon_impact_planar(b: &mut Bodies) -> Vec<String> {
-    build_moon_impact_planar_with_phase(b, MOON_IMPACT_EARTH_PHASE, MOON_IMPACT_THEIA_E)
-}
-
 /// Planar targeting base with an explicit Earth phase and Theia eccentricity,
 /// so the 45° contact can be re-tuned without editing the constants. The tilted
 /// scenario is built from this state's contact geometry.
@@ -1522,28 +1480,28 @@ fn build_algol(b: &mut Bodies) -> Vec<String> {
     // evolved at its *current* mass needs either an age beyond the universe
     // or a different pre-transfer mass, so the demo uses a purpose-built pair.
     //
-    // Donor: 1.2 M☉, 4.75 Gyr (early subgiant, ≈1.9 R☉), so its surface
-    // overfills the Roche lobe at a = 0.0205 AU. Companion: 0.9 M☉, coeval
-    // and still on the main sequence. q = 1.33 is below the 1.4 giant-donor
-    // stability limit, so this transfers rather than merging.
+    // Donor: 1.2 M☉, 4.75 Gyr (early subgiant, ≈1.92 R☉), so its surface
+    // overfills the Roche lobe at a = 0.0205 AU by ~7.3%. Companion: 0.9 M☉,
+    // coeval and still on the main sequence. q = 1.33 is below the 1.4
+    // giant-donor stability limit, so this transfers rather than merging.
     //
-    // The separation is 0.0205 AU rather than the 0.0215 AU that only just
-    // overfilled: the post-MS envelope loss shrinks the donor's radius (the
-    // track follows the *current* mass, so it stays continuous with the MS
-    // endpoint) and the adiabatic expansion widens the orbit, and a 0.0215 AU
-    // pair drops out of contact after the first mass-loss step. The smaller
-    // separation keeps a ~4 % overflow margin through that step.
+    // The post-MS radius is anchored on the initial mass (`star_state`), so the
+    // donor keeps its ~1.92 R☉ radius as the envelope is stripped and the
+    // overflow grows as q falls. The transfer runs to the donor's remnant
+    // floor (~0.52 M☉) and the companion ends near 1.55 M☉ — the Algol mass
+    // reversal. The ~100-day transfer is a demo; the model's dynamical rate
+    // law is far above a real Algol's.
     let donor_m = 1.2 * M_SUN_ME;
     let companion_m = 0.9 * M_SUN_ME;
     let donor = b.push(0.0, 0.0, 0.0, 0.0, donor_m, BodyKind::Star);
     b.name[donor] = Some("Donor".to_string());
     b.age_gyr[donor] = 4.75;
-    b.set_mass(donor, donor_m);
+    set_star_age(b, donor, 4.75);
     let companion = super::presets::push_orbit(b, donor, 0.0205, 0.0, companion_m, 0.0);
     b.kind[companion] = BodyKind::Star;
     b.name[companion] = Some("Companion".to_string());
     b.age_gyr[companion] = 4.75;
-    b.set_mass(companion, companion_m);
+    set_star_age(b, companion, 4.75);
     finish(b);
     Vec::new()
 }
@@ -1566,19 +1524,93 @@ fn build_black_hole_accretion(b: &mut Bodies) -> Vec<String> {
     let bh = b.push(0.0, 0.0, 0.0, 0.0, m_bh, BodyKind::BlackHole);
     b.name[bh] = Some("Black hole".to_string());
     // A 1 M☉ star at 11.2 Gyr is on the asymptotic giant branch (radius
-    // ≈1.0 AU). At 4.8 AU its Roche lobe is just under that radius, so the
-    // overflow is small and the donor stays in contact long enough for the
-    // accretion disk to remain lit. A main-sequence donor at 0.018 AU gave a
-    // huge overflow whose 2%-per-step cap detached it within one step.
+    // ≈1.0 AU). Set the age through `set_star_age` so the donor's mass is the
+    // model's own wind mass at that age (~0.68 M☉): the old direct mass write
+    // left a 1 M☉ star at an age whose mass–age relation is 0.68, and the
+    // first evolution step dumped the accumulated wind in one burst. With the
+    // corrected mass the 222 R☉ radius overfills the lobe at 4.8 AU by ~14%,
+    // deep enough to strip the envelope in a few decades (period ~1 160 d, a
+    // symbiotic X-ray binary like GX 1+4). A main-sequence donor at 0.018 AU
+    // gave a huge overflow whose 2%-per-step cap detached it at once.
     let donor = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
     b.name[donor] = Some("Donor".to_string());
-    b.age_gyr[donor] = 11.2;
-    b.set_mass(donor, M_SUN_ME);
+    set_star_age(b, donor, 11.2);
     let a = 4.8 * au_in_gm();
     let v = (G * (m_bh + b.m[donor]) / a).sqrt();
     b.x[donor] = a;
     b._px[donor] = a;
     b.vy[donor] = v;
+    finish(b);
+    Vec::new()
+}
+
+fn build_core_collapse_supernova(b: &mut Bodies) -> Vec<String> {
+    *b = Bodies::with_capacity(8);
+    let m = 18.0 * M_SUN_ME;
+    let star = b.push(0.0, 0.0, 0.0, 0.0, m, BodyKind::Star);
+    b.name[star] = Some("Progenitor".to_string());
+    // 90% of the way through the post-MS phase: a compact Wolf-Rayet star
+    // (≈90 R☉), with ~0.06 Myr left before core collapse. `set_star_age`
+    // applies the model's wind mass (~14.8 M☉) so the pre-SN state is
+    // internally consistent.
+    let t_ms = star_lifetime_gyr(BodyKind::Star, m);
+    set_star_age(b, star, t_ms * (1.0 + EVO_POST_MS_FRAC_MASSIVE * 0.9));
+    // A 1 M☉ companion at 50 AU. The sudden 14.8 -> 1.67 M☉ loss unbinds it;
+    // the SN kick adds the recoil.
+    let companion = super::presets::push_orbit(b, star, 50.0, 0.0, M_SUN_ME, 0.0);
+    b.kind[companion] = BodyKind::Star;
+    b.name[companion] = Some("Companion".to_string());
+    b.age_gyr[companion] = 0.0066;
+    b.set_mass(companion, M_SUN_ME);
+    finish(b);
+    Vec::new()
+}
+
+fn build_giant_instability(b: &mut Bodies) -> Vec<String> {
+    *b = Bodies::with_capacity(8);
+    let sun = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    b.name[sun] = Some("Sun".to_string());
+    b.age_gyr[sun] = 0.1;
+    // Three giants packed inside ~2.3-2.7 mutual Hill radii. The chain is
+    // unstable: the planets scatter onto eccentric orbits within a few orbits.
+    for (name, a_au, m_j, phase) in [
+        ("Giant A", 1.0, 3.0, 0.0),
+        ("Giant B", 1.45, 5.0, 2.1),
+        ("Giant C", 2.1, 8.0, 4.2),
+    ] {
+        let i = super::presets::push_orbit(b, sun, a_au, 0.02, m_j * JUPITER_MASS, phase);
+        b.name[i] = Some(name.to_string());
+    }
+    finish(b);
+    Vec::new()
+}
+
+fn build_stellar_flyby(b: &mut Bodies) -> Vec<String> {
+    *b = Bodies::with_capacity(8);
+    let sun = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    b.name[sun] = Some("Sun".to_string());
+    b.age_gyr[sun] = 4.6;
+    // A wide-orbit giant at 40 AU (perihelion 38 AU at phase 0). Its 4.7 km/s
+    // orbital speed is only ~0.7 of the local escape speed, so a close stellar
+    // flyby can unbind it.
+    let giant = super::presets::push_orbit(b, sun, 40.0, 0.05, 5.0 * JUPITER_MASS, 0.0);
+    b.name[giant] = Some("Giant".to_string());
+    // A 2 M☉ star (young, so it is still on the main sequence) on a near-radial
+    // hyperbolic pass: start at (38.5, -20) AU and move +y at the local escape
+    // speed plus 1 km/s. Over the 20 AU approach the Sun's deflection is
+    // negligible, so the star passes ~0.5 AU from the giant at y = 0 — deep
+    // inside the giant's 4.7 AU Hill radius.
+    let m_flyby = 2.0 * M_SUN_ME;
+    let mu = G * (M_SUN_ME + m_flyby);
+    let au = au_in_gm();
+    let v_inf = 1.0 * LEN_KM / time_unit_s();
+    let x = 38.5 * au;
+    let y = -20.0 * au;
+    let r = x.hypot(y);
+    let v = (2.0 * mu / r + v_inf * v_inf).sqrt();
+    let flyby = b.push(x, y, 0.0, v, m_flyby, BodyKind::Star);
+    b.name[flyby] = Some("Passing star".to_string());
+    b.age_gyr[flyby] = 0.1;
     finish(b);
     Vec::new()
 }

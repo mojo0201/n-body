@@ -201,11 +201,13 @@ pub fn star_state(m_init: f64, m: f64, age_gyr: f64) -> StarState {
     let massive = m_init >= EVO_MASSIVE_M;
     let post = t_ms * post_ms_frac(m_init);
     let p = ((age_gyr - t_ms) / post).clamp(0.0, 1.0);
-    // Anchor the post-MS track on the *current* mass: the MS branch above
-    // ends at `ms(m, 1.0)`, so using `m_init` here would jump in radius and
-    // temperature at `t_ms` after significant mass loss (Roche-lobe stripping,
-    // a heavy wind). A non-positive current mass falls back to the initial one.
-    let anchor = if m > 0.0 { m } else { m_init };
+    // Anchor the post-MS track on the *initial* mass (the core's memory). A
+    // post-MS donor that loses its envelope (Roche-lobe transfer) keeps the
+    // radius its core dictates instead of shrinking with the current mass,
+    // which is what lets an Algol-type donor strip down to its companion. The
+    // MS branch above still uses the current mass, so only a star stripped
+    // *before* `t_ms` sees a jump at the boundary, and the MS wind is ~1e-4 M☉.
+    let anchor = if m_init > 0.0 { m_init } else { m };
     let (r0, _l0, t0) = ms(anchor, 1.0);
     let smooth_r = |a: f64, c: f64, q: f64| a * (c / a).powf(smoothstep(q));
     let (r, t, phase) = if massive {

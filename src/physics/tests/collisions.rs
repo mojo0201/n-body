@@ -1372,6 +1372,22 @@ fn disk_gas_lifetime_scales_with_mass_and_temperature() {
     assert!((5.0..=40.0).contains(&disk_gas_years(10.0, 9_000.0)));
 }
 
+/// The post-shock temperature must stay capped even when the incoming `t0` is
+/// already at (or a float step above) the 20 000 K ceiling. A plain
+/// `clamp(t0, 20_000.0)` panicked here when the giant-instability scattering
+/// scenario produced a 20 000.000000000007 K survivor.
+#[test]
+fn shock_temperature_is_capped_at_the_twenty_thousand_kelvin_ceiling() {
+    assert_eq!(shock_temperature(1.0e30, 1.0, 20_000.0), 20_000.0);
+    let above = 20_000.0 + f64::EPSILON * 20_000.0;
+    let capped = shock_temperature(1.0e-30, 1.0, above);
+    assert!(
+        capped.is_finite() && capped <= 20_000.0,
+        "t0 above the cap produced {capped}"
+    );
+    assert_eq!(shock_temperature(0.0, 1.0, 300.0), 300.0);
+}
+
 /// The disk radius sampler must follow the mass-weighted inverse CDF of
 /// Σ ∝ r^-n: the median sits at the mass-median radius and the sampled mean is
 /// the analytic inner-concentrated mean, not the flat mid-span.

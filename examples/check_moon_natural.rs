@@ -142,7 +142,7 @@ fn main() {
     }
 
     let gas_end = b.disk_gas_until;
-    let t_end = gas_end + 5.0 * 366.0 / time_unit_s();
+    let t_end = gas_end + 5.0 * 366.0 * 86_400.0 / time_unit_s();
     let mut k = 0usize;
     loop {
         for _ in 0..2_500 {
