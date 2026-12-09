@@ -1851,7 +1851,7 @@ fn z_collision_matrix_fingerprint() {
     }
     println!("collision matrix hash = {h:016x}");
     assert_eq!(
-        h, 0x8878_aec3_d80f_7f16,
+        h, 0x92e2_2947_29e4_0a56,
         "the impact-outcome matrix changed; re-run examples/collision_matrix, \
          review the diff, and update this pin with the new model"
     );
@@ -2123,4 +2123,89 @@ fn giant_impact_forms_a_disk_above_the_old_body_gate() {
         "branch {:?} instead of Disk",
         rec.branch
     );
+}
+// ===========================================================================
+// z — realism fixes from the review
+// ===========================================================================
+/// The resolved disk is a part of the ejected mass, never more. When the
+/// ejecta cap binds, `m_disk` must be scaled down with the rest; otherwise the
+/// record, `stats.disk_mass` and the gas lifetime describe a disk the event
+/// did not make.
+#[test]
+fn c_disk_mass_never_exceeds_the_ejected_mass() {
+    for &(mb, ms) in &[(0.95, 0.1), (1.0, 0.3), (0.5, 0.5)] {
+        for &ratio in &[0.6, 1.0, 1.3, 1.8] {
+            for &bb in &[0.2, 0.5, 0.7, 0.9] {
+                let mut b = pair(mb, ms, ratio, bb);
+                collision_pass(&mut b, DT, None);
+                if let Some(r) = b.last_impact {
+                    assert!(
+                        r.m_disk <= r.m_ejected + 1e-12,
+                        "disk {} > ejected {} at ({mb}, {ms}, {ratio}, {bb})",
+                        r.m_disk,
+                        r.m_ejected
+                    );
+                    assert!(
+                        (b.stats.disk_mass - r.m_disk).abs() < 1e-12,
+                        "stats.disk_mass {} vs record {}",
+                        b.stats.disk_mass,
+                        r.m_disk
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The hit-and-run branch must apply the published restitution (0.3-0.5), not
+/// the low-speed `restitution()` damping: at the branch's 1.2+ v_esc the
+/// latter collapses to ~0.1 and leaves the pair barely separating. Called
+/// directly with the mass transfer disabled, so the normal bounce is exact.
+#[test]
+fn c_hit_and_run_leaves_the_published_restitution() {
+    let mut b = Bodies::with_capacity(2);
+    let big = b.push(0.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+    let small = b.push(0.0, 0.0, 0.0, 0.0, 0.5, BodyKind::Planet);
+    let rr = b.contact_r(big) + b.contact_r(small);
+    let v_esc = (2.0 * G * 1.5 / rr).sqrt();
+    b.x[small] = rr * 0.999;
+    b.vx[small] = -0.6 * v_esc;
+    let vn0 = b.vx[small] - b.vx[big];
+    let mut spawns = Vec::new();
+    hit_and_run(
+        &mut b,
+        big,
+        small,
+        rr,
+        0.9,
+        0.6,
+        0.0,
+        0.45,
+        3.34,
+        &mut spawns,
+    );
+    let vn1 = b.vx[small] - b.vx[big];
+    // `vn1 = -e * vn0` for the normal bounce.
+    let e = vn1 / (-vn0);
+    assert!(
+        (e - 0.45).abs() < 1e-12,
+        "hit-and-run restitution {e}, expected the calibrated 0.45"
+    );
+}
+
+/// Every resolved fragment is `BodyKind::Planet` regardless of size, so the
+/// kind ladder alone let a pebble keep the identity of a dwarf planet. The
+/// more massive body must survive a planet-class merge.
+#[test]
+fn c_survivor_keeps_the_more_massive_planet_class_body() {
+    let mut b = Bodies::with_capacity(2);
+    let big = b.push(0.0, 0.0, 0.0, 0.0, 1e-3, BodyKind::DwarfPlanet);
+    let small = b.push(3e-4, 0.0, 0.0, 0.0, 1e-6, BodyKind::Planet);
+    b.origin[big] = BodyOrigin::AsteroidBelt;
+    b.origin[small] = BodyOrigin::ImpactDebris;
+    let big_id = b.id[big];
+    collision_pass(&mut b, DT, None);
+    assert_eq!(b.len(), 1, "the pair must merge");
+    assert_eq!(b.id[0], big_id, "the dwarf planet lost its identity");
+    assert_eq!(b.kind[0], BodyKind::DwarfPlanet);
 }

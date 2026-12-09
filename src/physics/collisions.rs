@@ -1661,9 +1661,15 @@ pub(super) fn hit_and_run(
     let vn = vx * nx + vy * ny + vz * nz;
     let (mb, ms) = (b.m[big], b.m[small]);
     let mtot = mb + ms;
-    let v_esc = (2.0 * G * mtot / rr.max(1e-6)).sqrt();
     if vn < 0.0 {
-        let e = restitution(vn, v_esc, restitution_base);
+        // The grazing-impact suites this branch is calibrated on quote a
+        // restitution of 0.3-0.5, and `hit_run_params` carries that value.
+        // The speed-dependent `restitution` used for rubble bounces would
+        // collapse it to ~0.1 here: the branch only fires above
+        // `HIT_RUN_VEL_RATIO` (1.2 v_esc), where its `1/(1+x²)` damping is at
+        // its strongest. Use the calibrated value; a dissipative bounce would
+        // leave the pair barely separating and invite an immediate re-merge.
+        let e = restitution_base.clamp(0.0, 1.0);
         let dv = -(1.0 + e) * vn;
         b.vx[small] += mb / mtot * dv * nx;
         b.vy[small] += mb / mtot * dv * ny;
@@ -1856,6 +1862,14 @@ pub(super) fn pick_survivor(b: &Bodies, i: usize, j: usize) -> (usize, usize) {
     }
     if parent_of(b, j) == Some(i) {
         return (i, j);
+    }
+    // Every resolved fragment is created as `BodyKind::Planet` regardless of
+    // its mass, so the kind ladder below would let a pebble-sized tracer keep
+    // the identity of a dwarf planet it hits. For two impact bodies the more
+    // massive one wins; the ladder only orders stars/remnants against planets.
+    // (The parent rule above already protects the Moon embryo's nucleus.)
+    if is_impact_body(b.kind[i]) && is_impact_body(b.kind[j]) {
+        return if b.m[i] >= b.m[j] { (i, j) } else { (j, i) };
     }
     let rank = |k: usize| match b.kind[k] {
         BodyKind::BlackHole => 6,
@@ -2803,6 +2817,12 @@ fn impact_outcome(
     };
     let cap = (DEBRIS_MAX_FRAC_HEADON + (DEBRIS_MAX_FRAC - DEBRIS_MAX_FRAC_HEADON) * bb) * mtot;
     let m_ejected = (m_erode + m_disk).min(cap);
+    // The disk is part of the ejected mass, never more than it. When the cap
+    // binds, the disk has to be scaled down with the rest; otherwise the
+    // record, `stats.disk_mass` and `disk_gas_years` would describe a disk the
+    // event did not make, and `n_disk` would ask for fragments the budget
+    // cannot pay for.
+    let m_disk = m_disk.min(m_ejected);
     // Resolve small bodies more finely than planets: a 1 km asteroid should
     // not need to merge just because it is below the planet-scale fragment
     // floor. The absolute floor still prevents zero/denormal bodies.

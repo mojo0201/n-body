@@ -238,7 +238,24 @@ fn find_capture_pairs(
         .iter()
         .map(|&i| b.contact_r(i))
         .fold(0.0f64, f64::max);
-    let cell = (DEBRIS_SEARCH_RADII * max_cr).max(1e-4);
+    // The pair test is Hill-based, so the grid must cover the largest capture
+    // reach, not just the contact radius: a wide, bound pair around a low-mass
+    // host can sit far outside a 30-contact-radius cell. `max_m` makes the
+    // pair-mass term an upper bound for every possible partner.
+    let max_m = eligible.iter().map(|&i| b.m[i]).fold(0.0f64, f64::max);
+    let mut capture_reach = 0.0f64;
+    for (pos, &i) in eligible.iter().enumerate() {
+        let Some(pi) = cands.parents[pos] else {
+            continue;
+        };
+        let m_p = effective_host_mass(b, hosts, i, pi);
+        if !(m_p > 0.0) || !cands.d_to_parent[pos].is_finite() {
+            continue;
+        }
+        let r_hill = ((b.m[i] + max_m) / (3.0 * m_p)).cbrt() * cands.d_to_parent[pos];
+        capture_reach = capture_reach.max(limits.hill_frac * r_hill);
+    }
+    let cell = (DEBRIS_SEARCH_RADII * max_cr).max(capture_reach).max(1e-4);
 
     let mut keys: Vec<(u64, u32)> = Vec::with_capacity(eligible.len());
     for (pos, &i) in eligible.iter().enumerate() {
@@ -559,7 +576,7 @@ pub(super) fn disrupt(b: &mut Bodies, i: usize, p: usize) -> bool {
         ],
     );
     if let Some(ring) = ring {
-        add_ring_particles(b, p, ring, bvel, &mut rng);
+        add_ring_particles(b, p, ring, bvel);
         let t = format!("ring formed around {}", tag(b, p));
         b.log(EventKind::Tidal, t, origin.0, origin.1);
     }
@@ -623,7 +640,9 @@ fn plan_ring(
             class,
             bulk_density: density_gcc(b, i),
             core_frac: b.core_frac_of(i),
-            temp_k: b.temp_k[p],
+            // The ring is made of the disrupted body's material, so it
+            // inherits that body's post-shock temperature (not the primary's).
+            temp_k: b.temp_k[i],
             name: None,
         });
     }
@@ -635,21 +654,22 @@ fn plan_ring(
     out
 }
 
-/// Add ring particles, and give the planet the opposite momentum so the
-/// disruption conserves it (the fragments already move with the parent, `bvel`).
-fn add_ring_particles(
-    b: &mut Bodies,
-    p: usize,
-    ring: Vec<Spawn>,
-    bvel: (f64, f64, f64),
-    rng: &mut XorShift,
-) {
+/// Add ring particles, and give the planet the opposite momentum and first
+/// moment so the disruption conserves linear momentum and the centre of mass.
+/// The particles keep the material properties `plan_ring` planned (density,
+/// iron fraction, temperature); they are the disrupted body's material, not a
+/// fresh random draw.
+fn add_ring_particles(b: &mut Bodies, p: usize, ring: Vec<Spawn>, bvel: (f64, f64, f64)) {
     let t_imm = b.time + IMMUNITY_TIME;
     let (mut dpx, mut dpy, mut dpz) = (0.0, 0.0, 0.0);
+    let (mut sx, mut sy, mut sz) = (0.0, 0.0, 0.0);
     for s in ring {
         dpx += s.m * (s.vx - bvel.0);
         dpy += s.m * (s.vy - bvel.1);
         dpz += s.m * (s.vz - bvel.2);
+        sx += s.m * (s.x - b.x[p]);
+        sy += s.m * (s.y - b.y[p]);
+        sz += s.m * (s.z - b.z[p]);
         let k = b.push(s.x, s.y, s.vx, s.vy, s.m, s.kind);
         b.z[k] = s.z;
         b.vz[k] = s.vz;
@@ -657,13 +677,24 @@ fn add_ring_particles(
         b.imm[k] = t_imm;
         b.origin[k] = BodyOrigin::TidalDebris;
         b.class[k] = s.class;
-        let rho = draw_density(rng, s.class);
-        b.bulk_density[k] = rho;
+        b.bulk_density[k] = s.bulk_density.max(1e-6);
+        b.core_frac[k] = s.core_frac.clamp(0.0, 1.0);
+        b.temp_k[k] = s.temp_k.max(0.0);
         b.r[k] = b.radius_now(k);
     }
-    b.vx[p] -= dpx / b.m[p];
-    b.vy[p] -= dpy / b.m[p];
-    b.vz[p] -= dpz / b.m[p];
+    // The planet takes the ring's opposite first moment (dividing by its own
+    // mass keeps the planet+ring centre of mass where it was) and its opposite
+    // momentum, so the event conserves both.
+    let m_p = b.m[p].max(1e-30);
+    b.x[p] -= sx / m_p;
+    b.y[p] -= sy / m_p;
+    b.z[p] -= sz / m_p;
+    b._px[p] = b.x[p];
+    b._py[p] = b.y[p];
+    b._pz[p] = b.z[p];
+    b.vx[p] -= dpx / m_p;
+    b.vy[p] -= dpy / m_p;
+    b.vz[p] -= dpz / m_p;
     // Collisions look the parent up in the cache; new particles need it now.
     b.refresh_parent_cache();
 }

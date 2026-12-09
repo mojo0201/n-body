@@ -154,8 +154,14 @@ pub(super) fn disk_satellite_torque(b: &mut Bodies, dt: f64) {
     // The torque only edits velocities, so its dissipation can be booked
     // directly in the source-mass convention instead of opening the O(n²)
     // ledger for a handful of members.
-    let ke0 = kinetic_of(b, sat) + members.iter().map(|&i| kinetic_of(b, i)).sum::<f64>();
+    let ke0 = kinetic_of(b, sat)
+        + kinetic_of(b, host)
+        + members.iter().map(|&i| kinetic_of(b, i)).sum::<f64>();
     let keep = 1.0 - dl / l_disk;
+    // Total linear impulse applied to the satellite and the disk members. The
+    // torque is internal to the planet-disk-satellite system, so the host has
+    // to take the opposite impulse (the module's conservation contract).
+    let (mut ipx, mut ipy, mut ipz) = (0.0, 0.0, 0.0);
     for &i in &members {
         let (dx, dy, dz) = (b.x[i] - b.x[host], b.y[i] - b.y[host], b.z[i] - b.z[host]);
         let rr = (dx * dx + dy * dy + dz * dz).sqrt();
@@ -182,9 +188,13 @@ pub(super) fn disk_satellite_torque(b: &mut Bodies, dt: f64) {
         );
         let vt = dvx * cx + dvy * cy + dvz * cz;
         let dvt = vt * (keep - 1.0);
-        b.vx[i] += dvt * cx;
-        b.vy[i] += dvt * cy;
-        b.vz[i] += dvt * cz;
+        let (ax, ay, az) = (dvt * cx, dvt * cy, dvt * cz);
+        b.vx[i] += ax;
+        b.vy[i] += ay;
+        b.vz[i] += az;
+        ipx += b.m[i] * ax;
+        ipy += b.m[i] * ay;
+        ipz += b.m[i] * az;
     }
     let sn = hx.hypot(hy).hypot(hz);
     let (rx, ry, rz) = (sx / rs, sy / rs, sz / rs);
@@ -194,11 +204,21 @@ pub(super) fn disk_satellite_torque(b: &mut Bodies, dt: f64) {
         (hx * ry - hy * rx) / sn,
     );
     let dvt = dl / (b.m[sat] * rs);
-    b.vx[sat] += dvt * cx;
-    b.vy[sat] += dvt * cy;
-    b.vz[sat] += dvt * cz;
+    let (ax, ay, az) = (dvt * cx, dvt * cy, dvt * cz);
+    b.vx[sat] += ax;
+    b.vy[sat] += ay;
+    b.vz[sat] += az;
+    ipx += b.m[sat] * ax;
+    ipy += b.m[sat] * ay;
+    ipz += b.m[sat] * az;
+    let mh = b.m[host].max(1e-30);
+    b.vx[host] -= ipx / mh;
+    b.vy[host] -= ipy / mh;
+    b.vz[host] -= ipz / mh;
     if b.e_pre.is_none() {
-        let ke1 = kinetic_of(b, sat) + members.iter().map(|&i| kinetic_of(b, i)).sum::<f64>();
+        let ke1 = kinetic_of(b, sat)
+            + kinetic_of(b, host)
+            + members.iter().map(|&i| kinetic_of(b, i)).sum::<f64>();
         b.stats.energy_offset += ke1 - ke0;
     }
 }

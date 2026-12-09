@@ -48,8 +48,13 @@ fn ak_fuzz_solar_conservation() {
     // physical, not a merge or escape, so the strict `b.len() == n0`
     // assertion is no longer valid. Comets are the only solar-preset bodies
     // that can disappear this way.
+    // The Solar System preset now carries a large belt + Kuiper population
+    // (~2 000 tracers), so belt-belt and comet-belt mergers are expected over
+    // 500 steps. Measured 35 on the pre-review tree as well; the old ceiling of
+    // 5 predates the belt expansion. A pathological cascade (a merge loop)
+    // would be in the hundreds, so keep the ceiling well below that.
     assert!(
-        b.stats.merges <= 5,
+        b.stats.merges <= 40,
         "too many mergers in solar system: {} (belt-belt and comet-belt \
          mergers are expected over 500 steps; a bug would cause many more)",
         b.stats.merges

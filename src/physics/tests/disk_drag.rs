@@ -269,8 +269,12 @@ fn d_satellite_torque_books_energy_without_opening_the_ledger() {
     assert_eq!(b.parent_cache.get(moon).copied().flatten(), Some(p));
     assert_eq!(b.parent_cache.get(tr).copied().flatten(), Some(p));
     let (vx0, vy0) = (b.vx[moon], b.vy[moon]);
-    let ke0 =
-        crate::physics::energy::kinetic_of(&b, moon) + crate::physics::energy::kinetic_of(&b, tr);
+    let ke0 = crate::physics::energy::kinetic_of(&b, moon)
+        + crate::physics::energy::kinetic_of(&b, tr)
+        + crate::physics::energy::kinetic_of(&b, p);
+    let (px0, py0): (f64, f64) = (0..b.len())
+        .map(|k| (b.m[k] * b.vx[k], b.m[k] * b.vy[k]))
+        .fold((0.0, 0.0), |a, c| (a.0 + c.0, a.1 + c.1));
     disk_satellite_torque(&mut b, DT);
     assert!(
         b.vx[moon] != vx0 || b.vy[moon] != vy0,
@@ -280,12 +284,23 @@ fn d_satellite_torque_books_energy_without_opening_the_ledger() {
         b.e_pre.is_none(),
         "the torque opened the O(n^2) energy ledger"
     );
-    let ke1 =
-        crate::physics::energy::kinetic_of(&b, moon) + crate::physics::energy::kinetic_of(&b, tr);
+    let ke1 = crate::physics::energy::kinetic_of(&b, moon)
+        + crate::physics::energy::kinetic_of(&b, tr)
+        + crate::physics::energy::kinetic_of(&b, p);
     assert!(
         (b.stats.energy_offset - (ke1 - ke0)).abs() <= 1e-15 * (1.0 + ke1.abs()),
-        "booked {} but the disk KE changed by {}",
+        "booked {} but the disk+host KE changed by {}",
         b.stats.energy_offset,
         ke1 - ke0
+    );
+    // The torque is internal to the planet-disk-satellite system: the host's
+    // opposite impulse keeps linear momentum.
+    let (px1, py1): (f64, f64) = (0..b.len())
+        .map(|k| (b.m[k] * b.vx[k], b.m[k] * b.vy[k]))
+        .fold((0.0, 0.0), |a, c| (a.0 + c.0, a.1 + c.1));
+    assert!(
+        (px1 - px0).abs() < 1e-14 * (1.0 + px0.abs())
+            && (py1 - py0).abs() < 1e-14 * (1.0 + py0.abs()),
+        "satellite torque changed the linear momentum: ({px0}, {py0}) -> ({px1}, {py1})"
     );
 }

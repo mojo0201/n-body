@@ -1014,3 +1014,74 @@ fn disrupt_does_not_consume_the_system_rng() {
         assert_eq!(a.y[k].to_bits(), c.y[k].to_bits(), "fragment {k} y");
     }
 }
+/// The coalescence grid must cover the Hill capture reach, not just a fixed
+/// multiple of the fragment radius: a wide, bound pair in a giant's outer Hill
+/// sphere can sit outside the old 3x3 probe and never be tested.
+#[test]
+fn coalesce_finds_a_pair_outside_the_contact_radius_cells() {
+    let mut b = Bodies::with_capacity(8);
+    let star = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let au = au_in_gm();
+    let a = 5.0 * au;
+    let vc = (G * M_SUN_ME / a).sqrt();
+    let host = b.push(a, 0.0, 0.0, vc, 318.0, BodyKind::Planet);
+    // Both tracers sit in the host's Hill sphere (r_H ~ 35 Gm), 12 Gm out and
+    // 0.019 Gm apart. The pair's Hill capture reach is ~0.021 Gm, but the old
+    // cell was 30 * r_fragment ~ 0.009 Gm, so 0.019 Gm was more than one
+    // 3x3 probe away.
+    let m_frag = 1e-4;
+    let d = 12.0;
+    let sep = 0.019;
+    let i = b.push(a, d, 0.0, vc, m_frag, BodyKind::Planet);
+    let j = b.push(a, d + sep, 0.0, vc, m_frag, BodyKind::Planet);
+    b.origin[i] = BodyOrigin::ImpactDebris;
+    b.origin[j] = BodyOrigin::ImpactDebris;
+    b.imm[i] = 0.0;
+    b.imm[j] = 0.0;
+    assert_eq!(find_parent(&b, i), Some(host));
+    assert_eq!(find_parent(&b, j), Some(host));
+    b.refresh_parent_cache();
+    for _ in 0..DEBRIS_CAPTURE_STEPS {
+        coalesce_debris(&mut b);
+    }
+    assert_eq!(
+        b.stats.coalesces, 1,
+        "the wide bound pair was never captured"
+    );
+    assert_eq!(b.len(), 3, "star, host and the merged tracer");
+    assert!(b.id[star] != b.id[host]);
+}
+
+/// Ring particles are the disrupted body's material: they keep its density,
+/// iron fraction and temperature, and the planet takes the ring's opposite
+/// first moment so the planet+ring centre of mass is unchanged.
+#[test]
+fn ring_particles_keep_the_material_and_the_centre_of_mass() {
+    let mut b = Bodies::with_capacity(64);
+    let p = b.push(0.0, 0.0, 0.0, 0.0, 318.0, BodyKind::Planet);
+    let j = b.push(0.12, 0.0, 0.0, 0.5, 0.1, BodyKind::Planet);
+    b.class[j] = BodyClass::Rocky;
+    b.temp_k[j] = 1234.0;
+    b.core_frac[j] = 0.3;
+    b.imm[j] = 0.0;
+    let rho = density_gcc(&b, j);
+    let m_p = b.m[p];
+    assert!(disrupt(&mut b, j, p));
+    // `disrupt` appends the ring particles last (RING_PARTICLES = 24).
+    let ring_start = b.len() - 24;
+    let mut com_x = m_p * b.x[p];
+    for k in ring_start..b.len() {
+        assert!(
+            (b.bulk_density[k] - rho).abs() < 1e-9,
+            "ring particle {k} density {} != disrupted body {rho}",
+            b.bulk_density[k]
+        );
+        assert!((b.core_frac[k] - 0.3).abs() < 1e-12);
+        assert!((b.temp_k[k] - 1234.0).abs() < 1e-12);
+        com_x += b.m[k] * b.x[k];
+    }
+    assert!(
+        com_x.abs() < 1e-9 * m_p * 0.12,
+        "planet+ring centre of mass moved: {com_x}"
+    );
+}
