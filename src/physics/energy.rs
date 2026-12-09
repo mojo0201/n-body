@@ -74,8 +74,22 @@ fn source_column(b: &Bodies) -> Vec<f64> {
 /// potential (the old behaviour) made `energy_drift_pct` report the
 /// tracer-scaling mismatch as integrator drift in every rubble scene.
 pub fn total_energy(b: &Bodies) -> Option<f64> {
+    total_energy_upto(b, ENERGY_MAX_N)
+}
+
+/// `total_energy` with an explicit body-count cap.
+///
+/// `ENERGY_MAX_N` is a *frame* budget: above it the O(n²) potential dominates a
+/// render frame, so the public entry point refuses. It is not a physical limit,
+/// and a test that must measure the scene *as shipped* passes a larger cap and
+/// pays the cost knowingly. Both Solar drift tests need this: the preset is
+/// 1 533 bodies, above the cap, so `rebase_energy` stored a zero baseline,
+/// `energy_drift_pct` returned `None` at every step, and the `if let Some(d)`
+/// in the loop left the asserted maximum at 0.0 — the tests passed without
+/// measuring anything from the day the belts pushed the preset past 1 500.
+pub(crate) fn total_energy_upto(b: &Bodies, cap: usize) -> Option<f64> {
     let n = b.len();
-    if n > ENERGY_MAX_N {
+    if n > cap {
         return None;
     }
     let src = source_column(b);
@@ -273,7 +287,13 @@ pub(super) fn settle_energy(b: &mut Bodies) {
 /// (adding/removing bodies, resizing the domain) so subsequent drift
 /// measurements are meaningful again.
 pub fn rebase_energy(b: &mut Bodies) {
-    b.stats.energy0 = total_energy(b).unwrap_or(0.0);
+    rebase_energy_upto(b, ENERGY_MAX_N);
+}
+
+/// `rebase_energy` with an explicit cap; see `total_energy_upto` for why a
+/// test measuring a scene above `ENERGY_MAX_N` needs one.
+pub(crate) fn rebase_energy_upto(b: &mut Bodies, cap: usize) {
+    b.stats.energy0 = total_energy_upto(b, cap).unwrap_or(0.0);
     b.stats.energy_offset = 0.0;
     b.e_pre = None;
 }
@@ -286,7 +306,12 @@ pub fn rebase_energy(b: &mut Bodies) {
 /// baseline is zero (undefined ratio) or the system exceeds the
 /// `ENERGY_MAX_N` cap enforced by `total_energy`.
 pub fn energy_drift_pct(b: &Bodies) -> Option<f64> {
-    let e = total_energy(b)?;
+    energy_drift_pct_upto(b, ENERGY_MAX_N)
+}
+
+/// `energy_drift_pct` with an explicit cap; see `total_energy_upto`.
+pub(crate) fn energy_drift_pct_upto(b: &Bodies, cap: usize) -> Option<f64> {
+    let e = total_energy_upto(b, cap)?;
     let e0 = b.stats.energy0;
     if e0 == 0.0 {
         return None;

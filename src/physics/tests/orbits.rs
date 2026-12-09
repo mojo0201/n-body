@@ -56,7 +56,7 @@ fn k_hw_formulas_match_published_values() {
 /// system (not just the binary barycentre). All would produce false negatives
 /// if not excluded.
 #[test]
-#[ignore = "1 200 spawns of 60 bodies; ~50 s, and saturates the rayon pool. Run with -- --ignored"]
+#[ignore = "tier=population; ~50s; 1 200 spawns of 60 bodies; saturates the rayon pool"]
 fn k_binary_ic_respects_stability_limits() {
     let au = au_in_gm();
     let (mut stars, mut bins, mut n_s, mut n_p) = (0, 0, 0, 0);
@@ -1757,24 +1757,10 @@ fn q_dissipated_zero_e0_none() {
     assert_eq!(energy_dissipated_pct(&b), None);
 }
 
-/// Stable solar system: integrator drift stays under 0.5 % over 500 steps.
-#[test]
-#[ignore = "500 steps over the full belt+comet solar preset; ~30 s, and saturates the rayon pool. Run with -- --ignored"]
-fn q_energy_drift_small_on_solar() {
-    let mut b = Bodies::with_capacity(16);
-    spawn_solar_system(&mut b);
-    let mut max_drift = 0.0_f64;
-    for _ in 0..500 {
-        advance(&mut b, DT);
-        if let Some(d) = energy_drift_pct(&b) {
-            max_drift = max_drift.max(d.abs());
-        }
-    }
-    assert!(max_drift < 0.5, "max drift {:.4}%", max_drift);
-}
-
 /// Above ENERGY_MAX_N the diagnostic helper returns None rather than
-/// performing the O(n²) sum.
+/// performing the O(n²) sum. This is what made the Solar drift tests vacuous
+/// (see `ai_solar_energy_drift_tight`): the cap is a frame budget, not a
+/// physical limit, and a test measuring a scene above it must say so.
 #[test]
 fn q_energy_drift_returns_none_above_limit() {
     let mut b = Bodies::with_capacity(ENERGY_MAX_N + 10);
@@ -2333,6 +2319,7 @@ fn s_preset_phases_are_not_all_periapsis() {
 }
 
 #[test]
+#[ignore = "tier=population; ~22s; 2 000 spawns, each a full early-evolution integration; saturates the rayon pool"]
 fn s_remnant_fraction_is_realistic() {
     let (mut wd, mut ns, mut bh, mut n) = (0, 0, 0, 0);
     for seed in 0..2000u128 {
@@ -2395,7 +2382,7 @@ fn s_body_count_with_moons_never_exceeds_ceiling() {
 /// is a few percent of systems by design; this test guards that it exists and
 /// that its rate stays in a plausible band, using the full 3D separation.
 #[test]
-#[ignore = "500 spawns of 50 bodies; ~25 s, and saturates the rayon pool. Run with -- --ignored"]
+#[ignore = "tier=population; ~25s; 500 spawns of 50 bodies; saturates the rayon pool"]
 fn s_warm_jupiters_exist() {
     let mut n = 0;
     for seed in 0..500u128 {

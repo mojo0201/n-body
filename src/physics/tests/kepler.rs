@@ -794,22 +794,41 @@ fn ai_bh_error_below_documented_bound() {
     }
 }
 
-/// Solar System drift over 500 steps must stay under 0.05 % — the expected
-/// behaviour of the 4th-order integrator, tighter than `q_*`'s 0.5 %.
-/// Realistic initial conditions plus a realistic tree.
+/// Solar System drift over 500 steps must stay under 0.01 % — the expected
+/// behaviour of the 4th-order integrator, measured on the preset *as shipped*.
+///
+/// The preset carries ~1 500 belt, Kuiper, comet and ring tracers, so it sits
+/// above `ENERGY_MAX_N`, the frame budget `total_energy` enforces. The drift
+/// therefore comes from the `*_upto` variants with an explicit cap: with the
+/// default cap `rebase_energy` stores a zero baseline, `energy_drift_pct`
+/// returns `None` at every step, and the `if let Some` this test used to have
+/// left the asserted maximum at 0.0. It passed for months without measuring
+/// anything from the moment the belts pushed the preset past 1 500 bodies.
+///
+/// Measured 0.000001 % on the current preset, so the bound is a four-order-of-
+/// magnitude regression guard rather than a tightness target.
 #[test]
-#[ignore = "500 steps over the full belt+comet solar preset; ~30 s, and saturates the rayon pool. Run with -- --ignored"]
+#[ignore = "tier=soak; ~30s; 500 steps over the full belt+comet solar preset, energy sampled every step; saturates the rayon pool"]
 fn ai_solar_energy_drift_tight() {
+    // Comfortably above the preset's 1 533 bodies. The assert below turns a
+    // preset that outgrows this into a failure instead of a silent no-op.
+    const CAP: usize = 4_000;
     let mut b = Bodies::with_capacity(16);
     spawn_solar_system(&mut b);
+    assert!(
+        b.len() <= CAP,
+        "the preset outgrew the test's energy cap: {} bodies",
+        b.len()
+    );
+    rebase_energy_upto(&mut b, CAP);
     let mut worst = 0.0_f64;
     for _ in 0..500 {
         advance(&mut b, DT);
-        if let Some(d) = energy_drift_pct(&b) {
-            worst = worst.max(d.abs());
-        }
+        let d = energy_drift_pct_upto(&b, CAP).expect("solar drift must be measurable");
+        worst = worst.max(d.abs());
     }
-    assert!(worst < 0.05, "solar drift {:.4}%", worst);
+    eprintln!("solar drift over 500 steps: {worst:.6}%");
+    assert!(worst < 0.01, "solar drift {:.6}%", worst);
 }
 
 /// A planet on an `e = 0.3` ellipse must return to the same `(a, e)` after
