@@ -147,9 +147,8 @@ fn moon_calibration_search() {
         .ok()
         .and_then(|s| s.parse::<f64>().ok());
     let centre = 2.55422 + (0.16 - e) * 1.93 - (a - 1.10) * 7.7;
-    let mut best = (f64::INFINITY, 0.0);
-    if let Some(p) = forced {
-        best = (0.0, p);
+    let best = if let Some(p) = forced {
+        (0.0, p)
     } else {
         let mut coarse = (f64::INFINITY, 0.0);
         for k in -250..=250 {
@@ -161,17 +160,18 @@ fn moon_calibration_search() {
                 coarse = (d, phase);
             }
         }
-        best = coarse;
+        let mut dense = coarse;
         for k in -100..=100 {
             let phase = coarse.1 + k as f64 * 0.00002;
             let mut b = Bodies::with_capacity(0);
             let _ = scenarios::build_moon_impact_planar_params(&mut b, params(phase));
             let (d, _, _) = measure(&mut b, FIRST_CONJUNCTION_STEPS);
-            if d < best.0 {
-                best = (d, phase);
+            if d < dense.0 {
+                dense = (d, phase);
             }
         }
-    }
+        dense
+    };
     let planar_phase = best.1;
     let mut planar_b = Bodies::with_capacity(0);
     let _ = scenarios::build_moon_impact_planar_params(&mut planar_b, params(planar_phase));
