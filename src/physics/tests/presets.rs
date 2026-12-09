@@ -4302,7 +4302,8 @@ fn moon_impact_matches_the_canonical_geometry() {
 /// of bound leftovers. This is a production-resolution result, not a converged
 /// one: at 2× fragment resolution the same run gives 0.58 M_Moon at 6.58 R⊕
 /// with 0.61 M_Moon of bound leftovers (`MOON_RESOLUTION=2` on the calibration
-/// harness), so this test pins the production outcome.
+/// harness), and at 4× it assembles no Moon at all, so no feasible resolution is
+/// converged; this test pins the only viable production calibration.
 #[test]
 #[ignore = "tier=isolated; ~61s; full gas-phase Moon assembly (54 000 live-disk steps); saturates the rayon pool"]
 fn moon_impact_natural_assembly_reaches_a_canonical_moon() {
