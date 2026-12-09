@@ -257,10 +257,20 @@ every later draw.
 - Fragments conserve mass, momentum, and angular momentum, inherit (or blend)
   the parents' bulk density, and split their **class** between the two parents
   by mass fraction (a rocky target + icy impactor makes rocky and icy
-  fragments); the density is the mass-weighted blend. The disk is sampled with a
-  flat surface density. A survivor whose spin exceeds the strengthless breakup
-  limit sheds the excess as an equatorial debris pair instead of keeping an
-  impossible rotation.
+  fragments); the density is the mass-weighted blend. The resolved disk is
+  capped by the event's ejecta budget, so its recorded mass can never exceed
+  what the impact threw off. Ring particles from a tidal disruption are the
+  disrupted body's material (its density, iron fraction and post-shock
+  temperature), and the planet takes the ring's opposite first moment and
+  momentum so the planet+ring centre of mass is preserved. A survivor whose
+  spin exceeds the strengthless breakup limit sheds the excess as an
+  equatorial debris pair instead of keeping an impossible rotation.
+- Hit-and-run uses the restitution the grazing-impact literature quotes
+  (0.3–0.5); it does not apply the speed damping used by rubble bounces, which
+  at the branch's 1.2+ escape speeds would collapse the bounce to ~0.1. A
+  planet-class survivor is the more massive body: every fragment is created as
+  a planet regardless of size, so the kind ladder alone would let a pebble
+  keep a dwarf planet's identity.
 - Resolved pairs carry no post-collision immunity; only newborn fragments do
   (they are created inside another body's contact sphere).
 - The fragment count and the largest-remnant mass are still sub-grid estimates;
@@ -640,7 +650,7 @@ body count while building it, so its cap holds for whatever the preset contains
 
 ```
 cargo run --release --bin nbody-rust       # the app
-cargo test --lib                           # 971 headless tests
+cargo test --lib                           # 981 headless tests
 cargo clippy --all-targets -- -D warnings  # what CI enforces
 scripts/ci.sh                              # the whole gate
 scripts/ci-slow.sh                         # the 17 slow tests, ~30 min

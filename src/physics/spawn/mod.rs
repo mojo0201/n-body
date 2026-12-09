@@ -134,10 +134,13 @@ fn setup_inbound(b: &mut Bodies) -> Option<Inbound> {
 /// The ISO is a small body (1e-9 to 1e-6 M⊕ ≈ 6 km to 65 km radius,
 /// the range that includes 1I/ʻOumuamua and 2I/Borisov) aimed at an
 /// impact parameter of 0.5–50 AU from the primary (log-uniform, so
-/// wide passes are more common than deep sun-grazers). It arrives with
-/// a speed 10 % above the primary's escape velocity at its start
-/// radius, so it is unbound — the trajectory is hyperbolic and the
-/// object will leave.
+/// wide passes are more common than deep sun-grazers). It is given a
+/// hyperbolic excess speed drawn from `N(26, 8)` km/s (clamped to 5–60),
+/// the observed ISO range, and `setup_inbound` solves the radial speed from
+/// the vis-viva relation at the start radius, so the object is unbound and
+/// its periapsis is exactly the drawn value. The start radius is ~600 AU, so
+/// the approach takes of order a century of simulated time; raise the speed
+/// to watch it arrive.
 ///
 /// Logs `EventKind::Interstellar` "entered the system inbound" at the
 /// spawn position; `cull_escaped` logs "left the system outbound" when
