@@ -76,6 +76,7 @@ fn print_geometry(
     e: f64,
     tilt: f64,
     m: f64,
+    proto: f64,
     phase: f64,
     min: f64,
     rec: Option<&ImpactRecord>,
@@ -91,7 +92,7 @@ fn print_geometry(
             )
         });
     println!(
-        "MOON,tilted,{a:.4},{e:.4},{tilt:.2},{m:.4},{phase:.7},{min:.6},{bc:.4},{v:.4},{:.1},{disk:.4},{branch}",
+        "MOON,tilted,{a:.4},{e:.4},{tilt:.2},{m:.4},{phase:.7},{min:.6},{bc:.4},{v:.4},{:.1},{disk:.4},{branch},{proto:.4}",
         time * time_unit_s() / 86_400.0
     );
 }
@@ -118,29 +119,57 @@ fn moon_calibration_search() {
     let _drag = DiskDragMode::set(true);
     set_gas_disk(false);
     let base = scenarios::MoonImpactParams::BASELINE;
+    // `MOON_PROTO` lets the calibration move the proto-Earth (the present
+    // Earth+Moon total is 1.0123 M⊕, so the realistic proto is ~0.91).
+    let proto = std::env::var("MOON_PROTO")
+        .ok()
+        .and_then(|s| s.parse::<f64>().ok())
+        .unwrap_or(base.proto_earth_m);
     let params = |phase: f64| scenarios::MoonImpactParams {
         earth_phase: phase,
         theia_a_au: a,
         theia_e: e,
         tilt_deg: tilt,
-        proto_earth_m: base.proto_earth_m,
+        proto_earth_m: proto,
         theia_m: m,
     };
 
     // The conjunction phase moves ~1.9 rad per unit e and ~7.7 rad per AU of
-    // Theia a. The closest-approach distance is a narrow V (the impact window
-    // is ~1e-4 rad), so scan a dense grid around the measured trend rather
-    // than a coarse grid or a golden section (the latter can lock onto a
-    // secondary near-miss minimum).
+    // Theia a near the calibrated point, but that slope is only local: below
+    // e ≈ 0.13 the conjunction sits well outside a ±0.1 rad window. Scan a
+    // wide coarse grid to locate it, then refine densely around the coarse
+    // winner (the closest-approach V is ~1e-4 rad wide). A golden section is
+    // avoided because it can lock onto a secondary near-miss minimum.
+    // `MOON_PHASE` pins the planar phase and skips the wide search, so a known
+    // calibrated point can be re-checked after a mass change without the
+    // planar→tilted chain drifting onto a different near-miss.
+    let forced = std::env::var("MOON_PHASE")
+        .ok()
+        .and_then(|s| s.parse::<f64>().ok());
     let centre = 2.55422 + (0.16 - e) * 1.93 - (a - 1.10) * 7.7;
     let mut best = (f64::INFINITY, 0.0);
-    for k in -500..=500 {
-        let phase = centre + k as f64 * 0.0002;
-        let mut b = Bodies::with_capacity(0);
-        let _ = scenarios::build_moon_impact_planar_params(&mut b, params(phase));
-        let (d, _, _) = measure(&mut b, FIRST_CONJUNCTION_STEPS);
-        if d < best.0 {
-            best = (d, phase);
+    if let Some(p) = forced {
+        best = (0.0, p);
+    } else {
+        let mut coarse = (f64::INFINITY, 0.0);
+        for k in -250..=250 {
+            let phase = centre + k as f64 * 0.002;
+            let mut b = Bodies::with_capacity(0);
+            let _ = scenarios::build_moon_impact_planar_params(&mut b, params(phase));
+            let (d, _, _) = measure(&mut b, FIRST_CONJUNCTION_STEPS);
+            if d < coarse.0 {
+                coarse = (d, phase);
+            }
+        }
+        best = coarse;
+        for k in -100..=100 {
+            let phase = coarse.1 + k as f64 * 0.00002;
+            let mut b = Bodies::with_capacity(0);
+            let _ = scenarios::build_moon_impact_planar_params(&mut b, params(phase));
+            let (d, _, _) = measure(&mut b, FIRST_CONJUNCTION_STEPS);
+            if d < best.0 {
+                best = (d, phase);
+            }
         }
     }
     let planar_phase = best.1;
@@ -173,14 +202,14 @@ fn moon_calibration_search() {
     }
     let Some((_, phase, min, time, rec)) = winner else {
         println!(
-            "MOON,tilted,{a:.4},{e:.4},{tilt:.2},{m:.4},{planar_phase:.7},{:.6},none,none,0,0,none",
+            "MOON,tilted,{a:.4},{e:.4},{tilt:.2},{m:.4},{planar_phase:.7},{:.6},none,none,0,0,none,{proto:.4}",
             planar_min
         );
         return;
     };
 
     if std::env::var("MOON_ASSEMBLY").ok().as_deref() != Some("1") {
-        print_geometry(a, e, tilt, m, phase, min, Some(&rec), time);
+        print_geometry(a, e, tilt, m, proto, phase, min, Some(&rec), time);
         return;
     }
 
@@ -188,7 +217,9 @@ fn moon_calibration_search() {
     let mut b = Bodies::with_capacity(0);
     let warnings = scenarios::build_moon_impact_params(&mut b, params(phase));
     if !warnings.is_empty() {
-        println!("MOON,assembly,{a:.4},{e:.4},{tilt:.2},{m:.4},{phase:.7},0,none,none,0,0,none");
+        println!(
+            "MOON,assembly,{a:.4},{e:.4},{tilt:.2},{m:.4},{phase:.7},0,none,none,0,0,none,{proto:.4}"
+        );
         return;
     }
     apply_moon_state(&mut b);
@@ -198,7 +229,9 @@ fn moon_calibration_search() {
         steps += 1;
     }
     let Some(rec) = b.last_impact else {
-        println!("MOON,assembly,{a:.4},{e:.4},{tilt:.2},{m:.4},{phase:.7},0,none,none,0,0,none");
+        println!(
+            "MOON,assembly,{a:.4},{e:.4},{tilt:.2},{m:.4},{phase:.7},0,none,none,0,0,none,{proto:.4}"
+        );
         return;
     };
     let gas_end = b.disk_gas_until;
@@ -241,7 +274,7 @@ fn moon_calibration_search() {
         _ => (f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN),
     };
     println!(
-        "MOON,assembly,{a:.4},{e:.4},{tilt:.2},{m:.4},{phase:.7},{min:.6},{:.4},{:.4},{:.1},{:.4},{:?},{lunar:.4},{a_re:.3},{ecc:.4},{day:.2},{obl:.1},{left:.4}",
+        "MOON,assembly,{a:.4},{e:.4},{tilt:.2},{m:.4},{phase:.7},{min:.6},{:.4},{:.4},{:.1},{:.4},{:?},{lunar:.4},{a_re:.3},{ecc:.4},{day:.2},{obl:.1},{left:.4},{proto:.4}",
         rec.b_contact,
         rec.ratio,
         impact_days,
