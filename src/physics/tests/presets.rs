@@ -4299,7 +4299,10 @@ fn moon_impact_matches_the_canonical_geometry() {
 /// Moon inside the disk's inner edge (the old run spiralled to 1.76 R⊕); the
 /// live-path guard re-places it at 3.2 R⊕ while the gas lasts. Measured at the
 /// 45° gas end: 0.87 M_Moon at 4.71 R⊕, e 0.01, Earth day 3.90 h, 0.23 M_Moon
-/// of bound leftovers.
+/// of bound leftovers. This is a production-resolution result, not a converged
+/// one: at 2× fragment resolution the same run gives 0.58 M_Moon at 6.58 R⊕
+/// with 0.61 M_Moon of bound leftovers (`MOON_RESOLUTION=2` on the calibration
+/// harness), so this test pins the production outcome.
 #[test]
 #[ignore = "tier=isolated; ~61s; full gas-phase Moon assembly (54 000 live-disk steps); saturates the rayon pool"]
 fn moon_impact_natural_assembly_reaches_a_canonical_moon() {

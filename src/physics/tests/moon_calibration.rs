@@ -11,6 +11,10 @@
 //! runs the live gas-end assembly for the winning phase. With the env unset the
 //! test is a no-op, so the normal unit suite is untouched.
 //!
+//! `MOON_PROTO` moves the proto-Earth, `MOON_PHASE` pins a known phase,
+//! `MOON_RESOLUTION=2` halves the fragment mass and doubles the per-event
+//! fragment cap, and `MOON_STOKES` overrides the pebble Stokes number.
+//!
 //! Driver: `scripts/moon-calibrate.sh --grid` (or `--case`/`--assembly`).
 
 use super::super::*;

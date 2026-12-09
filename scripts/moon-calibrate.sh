@@ -11,7 +11,8 @@
 # MOON_E_LIST, MOON_TILT_LIST, MOON_M_IMPACTOR) and prints a CSV to stdout.
 #
 # The library test is `moon_calibration_search`; it reads MOON_SEARCH and
-# MOON_ASSEMBLY and is a no-op when they are unset.
+# MOON_ASSEMBLY and is a no-op when they are unset. MOON_PROTO, MOON_PHASE,
+# MOON_RESOLUTION and MOON_STOKES pass through to the test (see its module doc).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
