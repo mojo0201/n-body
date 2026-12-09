@@ -572,11 +572,13 @@ disk directly: several hundred resolved fragments appear on their orbits at the
 contact step and assemble the Moon through their own gas-phase coagulation, gas
 drag, the disk's satellite torque and pebble accretion over the disk's gas
 lifetime. A live-path guard keeps the assembling Moon at/above the disk's inner
-edge (3.2 R⊕) while the gas lasts; after that the outcome is fixed. Measured gas
-end: ~0.84 lunar at ~3.2 R⊕, e ≈ 0.01, ~0.55 lunar still bound in outer
-clumps, with an emergent ~5.9 h Earth day. At 0.25× the disk phase takes
-several minutes; raise the speed when you want it to move faster. Stellar aging
-is frozen at 4.5 Gyr so the Sun does not evolve during the approach.
+edge (3.2 R⊕) while the gas lasts; after that the outcome is fixed. The tuned
+encounter is the canonical 45° impact (b ≈ 0.707, ~1.12 v_esc, a ~166-day
+approach). Measured gas end: ~0.87 lunar at ~4.7 R⊕, e ≈ 0.01, ~0.23 lunar
+still bound in outer clumps, with an emergent ~3.9 h Earth day. At 0.25× the
+disk phase takes several minutes; raise the speed when you want it to move
+faster. Stellar aging is frozen at 4.5 Gyr so the Sun does not evolve during
+the approach.
 
 Any JSON file dropped into `user_presets/` appears in the same library with a
 **user** badge; parse errors appear as red rows instead of stopping the app.
@@ -653,7 +655,7 @@ body count while building it, so its cap holds for whatever the preset contains
 
 ```
 cargo run --release --bin nbody-rust       # the app
-cargo test --lib                           # 960 unit tests
+cargo test --lib                           # 961 unit tests
 cargo test --bins                          # the 5 render-thread regressions
 cargo clippy --all-targets -- -D warnings  # what CI enforces
 scripts/ci.sh                              # the whole gate

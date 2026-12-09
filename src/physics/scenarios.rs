@@ -193,7 +193,7 @@ pub const SCENARIOS: &[Scenario] = &[
     Scenario {
         slug: "moon_impact",
         name: "Moon-forming impact",
-        description: "Theia strikes the proto-Earth on an inclined, ~159-day approach. The impact throws off a circumplanetary disk that assembles the Moon while the gas lasts; raise the speed for the disk phase.",
+        description: "Theia strikes the proto-Earth on an inclined, 45°, ~166-day approach. The impact throws off a circumplanetary disk that assembles the Moon while the gas lasts; raise the speed for the disk phase.",
         settings: ScenarioSettings {
             // Theia falls in over ~150 days. At 0.25x (about 6 days per wall
             // second) that is a 25-second approach. The app does not change the
@@ -399,28 +399,30 @@ const MOON_IMPACT_DAY_HOURS: f64 = 5.0;
 /// pair-relative impact angular momentum, not this present-day value.
 const MOON_IMPACT_OBLIQUITY_DEG: f64 = 23.5;
 
-/// Proto-Earth mass (M⊕). Present Earth+Moon is 1.0123 M⊕; the proto-Earth is
-/// set so the final system, after the impact's escaping debris, matches it to
-/// within ~0.5 %.
+/// Proto-Earth mass (M⊕). Present Earth+Moon is 1.0123 M⊕; this keeps the
+/// final system within ~4-5 % of it after the impact's escaping debris (the
+/// 45° realisation measures 1.059 M⊕). Lowering it to ~0.91 would close that
+/// gap, but would re-open the impact/disk calibration; the Moon-forming
+/// targets are the 45° geometry and the disk, so the proto mass is left at
+/// the value the disk calibration was built on.
 const MOON_IMPACT_PROTO_EARTH: f64 = 0.950_0;
 
-/// Earth's orbital phase at t = 0, tuned for the grazing giant impact. The
-/// prograde side is chosen so the pair's angular momentum is prograde. The
-/// exact two-body contact solve measures b ≈ 0.556 (~33.8°) and ~1.14 v_esc,
-/// within the literature's 30-60° band; `impact_table` gives the canonical
-/// 45° point (b ≈ 0.7) a ~2 M_Moon disk at v ≈ 1.0, but in the tilted
-/// geometry a 45° point is a v ≈ 1.49 impact with a ~1.0 M_Moon disk, so it
-/// needs a slower Theia orbit / tilt retune, not just a phase change. The
-/// current point gives a ~1.17 M_Moon disk.
-const MOON_IMPACT_EARTH_PHASE: f64 = 2.554_250;
+/// Earth's orbital phase at t = 0, tuned for the canonical 45° giant impact.
+/// The prograde side is chosen so the pair's angular momentum is prograde. The
+/// exact two-body contact solve measures b ≈ 0.707 (45.0°) and ~1.12 v_esc,
+/// and `impact_table` gives a ~1.7 M_Moon disk. The previous point sat at
+/// b ≈ 0.556 (33.8°) and gave a ~1.17 M_Moon disk. The 45° point needs the
+/// lower Theia e below, not just a phase change: at e = 0.16 the same angle is
+/// a v ≈ 1.49 impact with only a ~1.0 M_Moon disk.
+const MOON_IMPACT_EARTH_PHASE: f64 = 2.592_86;
 
 /// Theia's orbit: a Mars-class impactor on a crossing orbit, tuned for the
-/// canonical ~1.0-1.1 v_esc encounter (Canup 2004). These are the planar
+/// canonical ~1.0-1.2 v_esc encounter (Canup 2004). These are the planar
 /// targeting base's elements; the tilted encounter re-propagates Theia from
-/// the contact state and its actual osculating orbit is a ≈ 1.139 AU,
-/// e ≈ 0.215.
+/// the contact state and its actual osculating orbit is a ≈ 1.12 AU,
+/// e ≈ 0.19.
 const MOON_IMPACT_THEIA_A_AU: f64 = 1.1;
-const MOON_IMPACT_THEIA_E: f64 = 0.16;
+const MOON_IMPACT_THEIA_E: f64 = 0.14;
 
 /// Step budget for the staged Moon-forming disk. The physical default is a
 /// 60-step release (~6 days) and 8 000 accretion steps (~2.3 years); the
@@ -1317,10 +1319,43 @@ fn push_disk_spec(
     i
 }
 
+/// Theia's mass in Earth masses: a Mars-class impactor (Mars is 0.107 M_E).
+/// 0.11 at the 45° point gives a ~1.7 M_Moon disk; the calibration harness
+/// can sweep it, but the assembly is non-monotonic above ~0.11 (m = 0.12
+/// measured only 0.55 M_Moon), so the canonical disk is best matched here.
+const MOON_IMPACT_THEIA_M: f64 = 0.11;
+
 /// Inclination of Theia's orbit about the Sun–encounter line in the tilted
 /// variant. The impact L (and the disk plane) tilts with it; the Earth's
 /// obliquity is then an outcome, not a constant.
 const MOON_IMPACT_TILT_DEG: f64 = 10.0;
+
+/// Parameters of the Moon-forming encounter.
+///
+/// `BASELINE` is exactly the scenario. The calibration harness overrides one
+/// or more fields, so the encounter can be tuned (phase for b, Theia a/e for
+/// v, tilt for the vertical component, impactor mass for the disk) without
+/// editing constants between runs.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct MoonImpactParams {
+    pub earth_phase: f64,
+    pub theia_a_au: f64,
+    pub theia_e: f64,
+    pub tilt_deg: f64,
+    pub proto_earth_m: f64,
+    pub theia_m: f64,
+}
+
+impl MoonImpactParams {
+    pub const BASELINE: Self = Self {
+        earth_phase: MOON_IMPACT_EARTH_PHASE,
+        theia_a_au: MOON_IMPACT_THEIA_A_AU,
+        theia_e: MOON_IMPACT_THEIA_E,
+        tilt_deg: MOON_IMPACT_TILT_DEG,
+        proto_earth_m: MOON_IMPACT_PROTO_EARTH,
+        theia_m: MOON_IMPACT_THEIA_M,
+    };
+}
 
 /// Rotate `v` about the unit `axis` by `angle` (Rodrigues).
 fn rotate_about_axis(v: [f64; 3], axis: [f64; 3], angle: f64) -> [f64; 3] {
@@ -1348,14 +1383,13 @@ fn rotate_about_axis(v: [f64; 3], axis: [f64; 3], angle: f64) -> [f64; 3] {
 /// of the encounter, not a hand-placed orbit. The planar builder is the
 /// targeting base and is not itself a scenario.
 fn build_moon_impact(b: &mut Bodies) -> Vec<String> {
-    build_moon_impact_with_phase(b, MOON_IMPACT_EARTH_PHASE, MOON_IMPACT_THEIA_E)
+    build_moon_impact_params(b, MoonImpactParams::BASELINE)
 }
 
-/// The tilted Moon-making encounter for an explicit planar Earth phase and
-/// Theia eccentricity. They are the calibration knobs for the contact impact
-/// parameter and speed.
-fn build_moon_impact_with_phase(b: &mut Bodies, earth_phase: f64, theia_e: f64) -> Vec<String> {
-    build_moon_impact_planar_with_phase(b, earth_phase, theia_e);
+/// The tilted Moon-making encounter for explicit parameters. The calibration
+/// harness calls this with non-baseline values; the scenario uses `BASELINE`.
+pub(super) fn build_moon_impact_params(b: &mut Bodies, p: MoonImpactParams) -> Vec<String> {
+    build_moon_impact_planar_params(b, p);
     // The tilted encounter is targeted from the planar **contact** state: the
     // contact point and impact parameter are kept, only the relative velocity
     // is tilted about the Sun–Earth axis, and the resulting impactor state is
@@ -1430,7 +1464,7 @@ fn build_moon_impact_with_phase(b: &mut Bodies, earth_phase: f64, theia_e: f64) 
         axis_raw[2] / axis_len,
     ];
     let vrel = [vt[0] - ve[0], vt[1] - ve[1], vt[2] - ve[2]];
-    let vrel_t = rotate_about_axis(vrel, axis, MOON_IMPACT_TILT_DEG.to_radians());
+    let vrel_t = rotate_about_axis(vrel, axis, p.tilt_deg.to_radians());
     let vt_t = [ve[0] + vrel_t[0], ve[1] + vrel_t[1], ve[2] + vrel_t[2]];
     let r0 = [pt[0] - sun_c[0], pt[1] - sun_c[1], pt[2] - sun_c[2]];
     let v0 = [vt_t[0] - sun_v[0], vt_t[1] - sun_v[1], vt_t[2] - sun_v[2]];
@@ -1451,14 +1485,10 @@ fn build_moon_impact_with_phase(b: &mut Bodies, earth_phase: f64, theia_e: f64) 
     Vec::new()
 }
 
-/// Planar targeting base with an explicit Earth phase and Theia eccentricity,
-/// so the 45° contact can be re-tuned without editing the constants. The tilted
-/// scenario is built from this state's contact geometry.
-fn build_moon_impact_planar_with_phase(
-    b: &mut Bodies,
-    earth_phase: f64,
-    theia_e: f64,
-) -> Vec<String> {
+/// Planar targeting base with explicit parameters, so the 45° contact can be
+/// re-tuned without editing the constants. The tilted scenario is built from
+/// this state's contact geometry.
+pub(super) fn build_moon_impact_planar_params(b: &mut Bodies, p: MoonImpactParams) -> Vec<String> {
     *b = Bodies::with_capacity(8);
     let sun = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
     b.name[sun] = Some("Sun".to_string());
@@ -1469,7 +1499,7 @@ fn build_moon_impact_planar_with_phase(
     // founder meets Theia at the outbound crossing with the canonical 45°
     // geometry (b ≈ 0.707). It keeps the `Proto-Earth` name until the impact
     // resolves, which is when the collision model renames the survivor.
-    let earth = super::presets::push_orbit(b, sun, 1.0, 0.02, MOON_IMPACT_PROTO_EARTH, earth_phase);
+    let earth = super::presets::push_orbit(b, sun, 1.0, 0.02, p.proto_earth_m, p.earth_phase);
     b.name[earth] = Some("Proto-Earth".to_string());
     // Theia: a Mars-mass impactor on a crossing orbit. Starting at aphelion
     // gives ~150 days of approach; the tuned crossing is the canonical
@@ -1477,9 +1507,9 @@ fn build_moon_impact_planar_with_phase(
     let theia = super::presets::push_orbit(
         b,
         sun,
-        MOON_IMPACT_THEIA_A_AU,
-        theia_e,
-        0.1,
+        p.theia_a_au,
+        p.theia_e,
+        p.theia_m,
         std::f64::consts::PI,
     );
     b.name[theia] = Some("Theia".to_string());

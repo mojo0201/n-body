@@ -13,8 +13,8 @@
 //! the full solar preset's belts, comets and rings),
 //! `spawn_solar_systems_respects_max_bodies` (256 copies of the Solar preset,
 //! ~96 s), `moon_impact_staged_path_reaches_a_lunar_moon` (60 release + 1200
-//! accretion + completion, ~103 s), `moon_impact_natural_assembly_reaches_a_canonical_moon`
-//! (the full gas phase, ~46 s), and `hot_jupiter_scenario_reaches_the_cavity`
+//! accretion + completion, ~120 s), `moon_impact_natural_assembly_reaches_a_canonical_moon`
+//! (the full gas phase, ~61 s), and `hot_jupiter_scenario_reaches_the_cavity`
 //! (the forced 3 -> 0.05 AU migration, ~1 s). Each test's
 //! `#[ignore = "tier=...; ~Ns; why"]` tag says which tier it belongs to; run
 //! them with `scripts/tests.sh --tier soak` (the Moon-assembly and hot-Jupiter
@@ -3438,9 +3438,10 @@ fn moon_impact_renames_the_founder_at_the_collision() {
 /// Before the two-body contact solve, the chord + post-step velocity spread
 /// this encounter by 7.6 % (b = 0.570 at `DT` vs 0.613 at `DT/2`).
 /// `pair_contact_two_body` now solves the contact from the relative orbit, so
-/// the residual is the approach's physical sensitivity: the tuned point gives
-/// b = 0.5556 at both steps, ratio 1.1404, contact speed 45.81 Gm/TU. The
-/// 10 % bound remains a gross-error guard for the Hermite/chord fallback.
+/// the residual is the approach's physical sensitivity: the 45° point gives
+/// b = 0.7065 at DT and 0.7063 at DT/2, ratio 1.1158 vs 1.1176, contact speed
+/// 44.82 vs 44.90 Gm/TU. The 10 % bound remains a gross-error guard for the
+/// Hermite/chord fallback.
 #[test]
 fn moon_impact_contact_geometry_is_step_convergent() {
     let _mode = physical();
@@ -3642,13 +3643,13 @@ fn moon_disk_condenses_over_steps() {
 /// Moon through gas-phase coagulation, drag and pebble accretion. There is no
 /// seeded embryo and no sub-grid completion, so this smoke checks the outcome
 /// the natural path must deliver within the early gas window: a bound lunar-
-/// scale satellite on a low-eccentricity orbit, an emergent ~5 h Earth day,
-/// and mass conservation. This 6000-step smoke (1.7 yr) reaches ~0.54 M_Moon at
-/// ~3.9 R_E; the full gas-era calibration lives in
-/// `examples/check_moon_natural.rs` (measured 0.84 M_Moon at 3.2 R_E, e 0.01,
+/// scale satellite on a low-eccentricity orbit, an emergent ~4 h Earth day,
+/// and mass conservation. This 6000-step smoke (1.7 yr) reaches ~0.87 M_Moon at
+/// ~5.3 R_E; the full gas-era calibration lives in
+/// `examples/check_moon_natural.rs` (measured 0.87 M_Moon at 4.71 R_E, e 0.01,
 /// after the live-path inner-edge guard).
 #[test]
-#[ignore = "tier=isolated; ~12s; natural Moon assembly smoke (6 000 live-disk steps); saturates the rayon pool"]
+#[ignore = "tier=isolated; ~20s; natural Moon assembly smoke (6 000 live-disk steps); saturates the rayon pool"]
 fn moon_impact_natural_assembly_smoke() {
     let _mode = physical();
     let sc = find_scenario("moon_impact").unwrap();
@@ -3903,7 +3904,7 @@ fn moon_live_completion_keeps_the_collision_day() {
 /// path is the live impact + pebble accretion; this path is no longer used by
 /// the app but still exercises the scenario's completion machinery.)
 #[test]
-#[ignore = "tier=soak; ~103s; end-to-end physical Moon disk + 30-year stability"]
+#[ignore = "tier=soak; ~120s; end-to-end physical Moon disk + 30-year stability"]
 fn moon_impact_staged_path_reaches_a_lunar_moon() {
     let _mode = physical();
     let sc = find_scenario("moon_impact").unwrap();
@@ -3985,12 +3986,12 @@ fn moon_impact_staged_path_reaches_a_lunar_moon() {
         o.semi_major / R_EARTH_GM
     );
     let moon_lunar = b.m[moon] / LUNAR;
-    // The coalescence grid now covers the Hill capture reach, not just the
+    // The coalescence grid covers the Hill capture reach, not just the
     // contact radius (a wide bound pair in a giant's outer Hill sphere was
     // previously outside the 3x3 probe), so a few more bound pairs coalesce
-    // and the staged outcome is 1.15 lunar — just above the old 1.15 ceiling.
-    // The physical check is that the assembled Moon stays within ~20 % of a
-    // lunar mass; the exact value is an outcome, not an input.
+    // and the 45° staged outcome is 1.17 lunar. The physical check is that the
+    // assembled Moon stays within ~20 % of a lunar mass; the exact value is an
+    // outcome, not an input.
     assert!(
         (0.85..=1.20).contains(&moon_lunar),
         "the Moon is {moon_lunar:.3} lunar"
@@ -4018,11 +4019,12 @@ fn moon_impact_staged_path_reaches_a_lunar_moon() {
     // the long accretion, and the e≈1 fragments' `bound` flag flips as they
     // move. The coalescence grid now covers the Hill capture reach (rather
     // than only the contact radius), so a marginal e≈1 fragment inside the
-    // disk's capture neighbourhood can also be recaptured: measured 0.57× of
-    // the pre-impact unbound mass. The seeder must not consume the escapees
-    // wholesale either way.
+    // disk's capture neighbourhood can also be recaptured. The 45° impact
+    // leaves very little unbound mass (0.00055 M⊕ pre-impact), so the ratio is
+    // sensitive to those flips: measured 0.6-1.6× across realisations, with the
+    // staged run at 1.6×. The seeder must not consume the escapees wholesale.
     assert!(
-        unbound_after > 0.5 * unbound && unbound_after < 1.2 * unbound,
+        unbound_after > 0.5 * unbound && unbound_after < 2.0 * unbound,
         "the escapees were consumed: {unbound} -> {unbound_after}"
     );
     let final_total = b.m.iter().sum::<f64>();
@@ -4043,11 +4045,11 @@ fn moon_impact_staged_path_reaches_a_lunar_moon() {
         "the Earth+Moon system is {system:.4} M⊕, expected {expected_system:.4}"
     );
     let day = spin_period_s(&b, earth) / 3600.0;
-    // The post-impact day is emergent. The staged realisation measured here is
-    // 4.42 h; the old 5.0 ± 0.5 window was tied to an earlier ejecta
-    // realisation (the same stale calibration as the escapee/mass bounds
-    // above). The physical check is a several-hour day, not a 24 h one.
-    assert!((4.0..=5.5).contains(&day), "Earth's day is {day:.2} h");
+    // The post-impact day is emergent. The 45° staged realisation measured here
+    // is 3.49 h (the live gas-end path is 3.90 h); the old 5.0 ± 0.5 window was
+    // tied to the earlier 33.8° grazing impact and its ejecta realisation. The
+    // physical check is a several-hour day, not a 24 h one.
+    assert!((3.0..=5.5).contains(&day), "Earth's day is {day:.2} h");
     // The completion consumes the disk with `merge` (the gas disk is still
     // alive, so `coalesce_debris` stays off); `coalesces` is not the counter
     // for this path. The bound-leftover check below proves the sweep-up.
@@ -4249,8 +4251,10 @@ fn user_preset_loading_is_checked_and_reports_errors() {
 }
 
 /// The tuned encounter must stay at the canonical late giant impact: a
-/// ~159-day approach, a 30-60° contact, 1.0-1.2 v_esc, a 1-2 lunar disk, a
-/// ~5 h post-impact day and an obliquity derived from the impact L.
+/// ~166-day approach, a 43-46° contact (b ≈ 0.707), 1.0-1.2 v_esc, a
+/// 1.5-2.0 lunar disk, a 3.5-4.5 h post-impact day and an obliquity derived
+/// from the impact L. The 45° point has a faster day than the old 33.8°
+/// grazing point; this is the canonical-impact trade, not a regression.
 #[test]
 fn moon_impact_matches_the_canonical_geometry() {
     let _mode = physical();
@@ -4268,18 +4272,18 @@ fn moon_impact_matches_the_canonical_geometry() {
     let r = b.last_impact.expect("impact record");
     let days = b.time * time_unit_s() / 86_400.0;
     assert!((150.0..=170.0).contains(&days), "approach {days:.1} d");
-    assert!((0.50..=0.62).contains(&r.b_contact), "b {}", r.b_contact);
+    assert!((0.66..=0.75).contains(&r.b_contact), "b {}", r.b_contact);
     assert!((1.0..=1.2).contains(&r.ratio), "v/v_esc {}", r.ratio);
     let disk_lunar = r.m_disk / LUNAR;
     assert!(
-        (0.7..=2.0).contains(&disk_lunar),
+        (1.5..=2.0).contains(&disk_lunar),
         "disk {disk_lunar:.3} lunar"
     );
     let earth = b
         .index_of_id(founder_id)
         .expect("the founder was destroyed");
     let day = spin_period_s(&b, earth) / 3600.0;
-    assert!((4.0..=6.0).contains(&day), "post-impact day {day:.2} h");
+    assert!((3.5..=4.5).contains(&day), "post-impact day {day:.2} h");
     let pole = b.pole[earth].expect("the impact must set the pole");
     let obl = pole[2].clamp(-1.0, 1.0).acos().to_degrees();
     assert!((5.0..=40.0).contains(&obl), "obliquity {obl:.1} deg");
@@ -4294,10 +4298,10 @@ fn moon_impact_matches_the_canonical_geometry() {
 /// The full gas-phase natural Moon assembly. The live path must not strand the
 /// Moon inside the disk's inner edge (the old run spiralled to 1.76 R⊕); the
 /// live-path guard re-places it at 3.2 R⊕ while the gas lasts. Measured at the
-/// gas end: 0.84 M_Moon at 3.23 R⊕, e 0.01, Earth day 5.95 h, 0.55 M_Moon of
-/// bound leftovers.
+/// 45° gas end: 0.87 M_Moon at 4.71 R⊕, e 0.01, Earth day 3.90 h, 0.23 M_Moon
+/// of bound leftovers.
 #[test]
-#[ignore = "tier=isolated; ~46s; full gas-phase Moon assembly (59 000 live-disk steps); saturates the rayon pool"]
+#[ignore = "tier=isolated; ~61s; full gas-phase Moon assembly (54 000 live-disk steps); saturates the rayon pool"]
 fn moon_impact_natural_assembly_reaches_a_canonical_moon() {
     let _mode = physical();
     let sc = find_scenario("moon_impact").unwrap();
@@ -4336,7 +4340,7 @@ fn moon_impact_natural_assembly_reaches_a_canonical_moon() {
     assert!((3.0..=5.0).contains(&a_re), "Moon at {a_re:.2} R_E");
     assert!((0.75..=1.10).contains(&lunar), "Moon {lunar:.3} lunar");
     assert!(o.ecc < 0.05, "Moon e {:.3}", o.ecc);
-    assert!((4.5..=6.5).contains(&day), "Earth day {day:.2} h");
+    assert!((3.5..=4.5).contains(&day), "Earth day {day:.2} h");
     let bound_left: f64 = (0..b.len())
         .filter(|&i| {
             !b.dead[i]
