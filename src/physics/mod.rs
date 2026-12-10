@@ -1999,6 +1999,10 @@ pub struct Bodies {
     /// bit-mask), so the hot path allocates nothing per call.
     pub pn_hosts: Vec<usize>,
     pub pn_mask: Vec<bool>,
+    /// Scratch for `forces::add_pn_corrections_predicted`: the velocities it
+    /// overwrites with their predicted end-of-kick values and restores
+    /// bit-exactly afterwards. Pure scratch, like the `fx_*` buffers.
+    pub pn_vsave: Vec<f64>,
     /// Reused scratch for the force evaluator: the identity active list
     /// (`compute_accel`), the per-call result buffer (`eval_forces_with`) and
     /// the direct kernel's running step-limiter maxima. Pure scratch — every
@@ -2125,6 +2129,7 @@ impl Bodies {
             pn_valid: false,
             pn_hosts: Vec::with_capacity(n),
             pn_mask: Vec::new(),
+            pn_vsave: Vec::new(),
             fx_all: Vec::new(),
             fx_out: Vec::new(),
             fx_s_max: Vec::new(),
@@ -2252,6 +2257,7 @@ impl Bodies {
         self.pn_valid = false;
         self.pn_hosts.clear();
         self.pn_mask.clear();
+        self.pn_vsave.clear();
         self.fx_all.clear();
         self.fx_out.clear();
         self.fx_s_max.clear();

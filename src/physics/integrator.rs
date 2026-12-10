@@ -52,7 +52,10 @@ pub(super) fn leapfrog_step(b: &mut Bodies, dt: f64, limiter: bool) {
             z[i] += vz[i] * dt;
         }
     }
-    compute_accel_opt(b, limiter);
+    // The half-kick below (and the next sub-step's opening one) reads this
+    // acceleration, so its velocity-dependent PN part is evaluated at the
+    // velocity that half-kick produces.
+    compute_accel_kick(b, limiter, 0.5 * dt);
     let Bodies {
         vx,
         vy,
@@ -587,7 +590,11 @@ impl BlockJob {
             // handled by the tree's node COMs, which are still valid.
             eval_forces_with(b, &active, tree.as_ref());
             if needs_pn(b) {
-                add_pn_corrections(b, Some(&active));
+                // Each active body's PN terms at the velocity its own
+                // second half-kick (rung step `h`) will leave it with.
+                add_pn_corrections_predicted(b, Some(&active), |b, i| {
+                    0.5 * rung_dt[b.rung[i].min(kmax) as usize]
+                });
             }
 
             // Second half-kick (with old rung), re-evaluate this body's dtl,

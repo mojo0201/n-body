@@ -1926,5 +1926,164 @@ fn ah_osculating_ellipse_world_space_translation() {
 }
 
 // ===========================================================================
+// Post-Newtonian terms inside the kick-drift-kick integrators
+// ===========================================================================
+/// Sun + Mercury on Mercury's real orbit, centre of mass at rest.
+fn pn_sun_mercury() -> Bodies {
+    let au = AU_KM / LEN_KM;
+    let mut b = Bodies::with_capacity(2);
+    let (ms, mm, a, e) = (M_SUN_ME, 0.0553, 0.3871 * au, 0.2056);
+    let rp = a * (1.0 - e);
+    let vp = (G * (ms + mm) * (1.0 + e) / rp).sqrt();
+    b.push(
+        -rp * mm / (ms + mm),
+        0.0,
+        0.0,
+        -vp * mm / (ms + mm),
+        ms,
+        BodyKind::Star,
+    );
+    b.push(
+        rp * ms / (ms + mm),
+        0.0,
+        0.0,
+        vp * ms / (ms + mm),
+        mm,
+        BodyKind::Planet,
+    );
+    b.r[0] = R_SUN_GM;
+    b.r[1] = 0.00244;
+    compute_accel(&mut b);
+    b
+}
+
+/// Osculating Newtonian semi-major axis and specific angular momentum of
+/// body 1 about body 0.
+fn pn_rel_a_h(b: &Bodies) -> (f64, f64) {
+    let (rx, ry, rz) = (b.x[1] - b.x[0], b.y[1] - b.y[0], b.z[1] - b.z[0]);
+    let (vx, vy, vz) = (b.vx[1] - b.vx[0], b.vy[1] - b.vy[0], b.vz[1] - b.vz[0]);
+    let mu = G * (b.m[0] + b.m[1]);
+    let r = (rx * rx + ry * ry + rz * rz).sqrt();
+    let v2 = vx * vx + vy * vy + vz * vz;
+    let (hx, hy, hz) = (ry * vz - rz * vy, rz * vx - rx * vz, rx * vy - ry * vx);
+    (
+        1.0 / (2.0 / r - v2 / mu),
+        (hx * hx + hy * hy + hz * hz).sqrt(),
+    )
+}
+
+/// The velocity-dependent PN kick must not drift the orbit (Yoshida path).
+///
+/// Evaluating the 1PN/2.5PN terms at the half-kicked velocity made the kick
+/// inconsistent at first order in the step: over 20 years at `DT` Mercury's
+/// `a` grew 1.0e-6 and its angular momentum 4.3e-7 (secular, halving with the
+/// step). With the predicted end-of-kick velocity both are below 1e-8. The
+/// Newtonian-osculating elements carry a bounded 1PN offset, far below these
+/// bounds; the remaining perihelion error at `DT` is the Newtonian truncation
+/// error of the integrator, not this.
+#[test]
+fn post_newtonian_mercury_orbit_does_not_drift_yoshida() {
+    let yr = 365.25 * 86_400.0 / time_unit_s();
+    let mut b = pn_sun_mercury();
+    let (a0, h0) = pn_rel_a_h(&b);
+    for _ in 0..(20.0 * yr / DT) as usize {
+        advance(&mut b, DT);
+    }
+    let (a1, h1) = pn_rel_a_h(&b);
+    let (da, dh) = ((a1 - a0) / a0, (h1 - h0) / h0);
+    assert!(
+        da.abs() < 5e-8,
+        "semi-major axis drifted by {da:e} in 20 yr"
+    );
+    assert!(
+        dh.abs() < 1e-8,
+        "angular momentum drifted by {dh:e} in 20 yr"
+    );
+}
+
+/// The block stepper's PN kick must not drift the angular momentum either.
+///
+/// The second-order block leapfrog has a bounded Newtonian oscillation of
+/// ~4e-6 in `a` (the same with PN switched off), so the angular momentum is
+/// the clean signal: the old evaluation grew it 6e-8 → 1.1e-7 over 20 years at
+/// rung 1, the predicted one leaves 1.4e-9 at the 20-year sample. The sample
+/// sits at the same Newtonian phase either way (the step sequence is fixed).
+#[test]
+fn post_newtonian_mercury_angular_momentum_does_not_drift_block() {
+    let yr = 365.25 * 86_400.0 / time_unit_s();
+    let mut b = pn_sun_mercury();
+    let (_, h0) = pn_rel_a_h(&b);
+    for _ in 0..(20.0 * yr / DT) as usize {
+        step_block(&mut b, DT, 4);
+    }
+    let (_, h1) = pn_rel_a_h(&b);
+    let dh = (h1 - h0) / h0;
+    assert!(
+        dh.abs() < 2e-8,
+        "angular momentum drifted by {dh:e} in 20 yr"
+    );
+}
+
+/// A tight neutron-star binary (P = 2 s, v/c = 0.035) conserves the 1PN
+/// (EIH) energy once the gravitational-wave loss the 2.5PN drag books is
+/// added back.
+///
+/// The old half-kicked evaluation pumped energy in: +6.6 % of the binding
+/// energy over 200 orbits at the step the limiter picks (~P/800), so the
+/// binary spiralled outward. With the predicted velocity the residual is
+/// −2.5e-4 there and converges to zero with the step (−4.6e-5 at P/3200,
+/// +4e-6 at P/12800), i.e. it is integration error, not the force model. At
+/// this step it is still comparable to the true inspiral of so tight a pair,
+/// which is why the test checks conservation rather than the Peters rate.
+#[test]
+fn post_newtonian_compact_binary_conserves_the_1pn_energy() {
+    let tu = time_unit_s();
+    let m = 1.4 * M_SUN_ME;
+    let mt = 2.0 * m;
+    let p = 2.0 / tu;
+    let a = (G * mt * p * p / (4.0 * std::f64::consts::PI.powi(2))).cbrt();
+    let v = (G * mt / a).sqrt();
+    let c = c_sim();
+    let mut b = Bodies::with_capacity(2);
+    b.push(-0.5 * a, 0.0, 0.0, -0.5 * v, m, BodyKind::NeutronStar);
+    b.push(0.5 * a, 0.0, 0.0, 0.5 * v, m, BodyKind::NeutronStar);
+    b.r[0] = physical_radius(BodyKind::NeutronStar, m);
+    b.r[1] = b.r[0];
+    compute_accel(&mut b);
+    // The standard two-body 1PN energy in harmonic coordinates (e.g. Blanchet
+    // 2014, Living Rev. Relativ. 17, 2).
+    let e1pn = |b: &Bodies| {
+        let dot = |p: [f64; 3], q: [f64; 3]| p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+        let d = [b.x[0] - b.x[1], b.y[0] - b.y[1], b.z[0] - b.z[1]];
+        let r = dot(d, d).sqrt();
+        let n = [d[0] / r, d[1] / r, d[2] / r];
+        let v1 = [b.vx[0], b.vy[0], b.vz[0]];
+        let v2 = [b.vx[1], b.vy[1], b.vz[1]];
+        let (m1, m2) = (b.m[0], b.m[1]);
+        let newt = 0.5 * m1 * dot(v1, v1) + 0.5 * m2 * dot(v2, v2) - G * m1 * m2 / r;
+        let pn = 3.0 / 8.0 * (m1 * dot(v1, v1).powi(2) + m2 * dot(v2, v2).powi(2))
+            + G * m1 * m2 / (2.0 * r)
+                * (3.0 * (dot(v1, v1) + dot(v2, v2)) - 7.0 * dot(v1, v2) - dot(n, v1) * dot(n, v2))
+            + G * G * m1 * m2 * (m1 + m2) / (2.0 * r * r);
+        newt + pn / (c * c)
+    };
+    let e0 = e1pn(&b);
+    let h = p / 200.0;
+    for _ in 0..200 * 200 {
+        advance(&mut b, h);
+    }
+    // `energy_offset` is negative: the energy the drag removed.
+    let residual = (e1pn(&b) - b.stats.energy_offset - e0) / e0.abs();
+    assert!(
+        b.stats.energy_offset < 0.0,
+        "the 2.5PN drag booked no gravitational-wave loss"
+    );
+    assert!(
+        residual.abs() < 1e-3,
+        "1PN energy + booked GW loss drifted by {residual:e} over 200 orbits"
+    );
+}
+
+// ===========================================================================
 // Compile-time invariants
 // ===========================================================================

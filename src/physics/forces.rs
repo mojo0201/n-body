@@ -810,6 +810,18 @@ pub fn compute_accel(b: &mut Bodies) {
 /// `next_rung` consumes `dtl` on every sub-tick — and always passes `true`
 /// through `eval_forces_with`.
 pub(super) fn compute_accel_opt(b: &mut Bodies, limiter: bool) {
+    compute_accel_kick(b, limiter, 0.0);
+}
+
+/// `compute_accel_opt` for a force evaluation that a half-kick of length
+/// `half_dt` follows (and, in a leapfrog composition, the next sub-step's
+/// opening half-kick also reads). The velocity-dependent post-Newtonian terms
+/// are evaluated at the velocity the bodies will have after that half-kick —
+/// the full-step velocity the acceleration belongs to — rather than at the
+/// half-kicked velocity the drift left behind; see
+/// `add_pn_corrections_predicted`. `half_dt = 0` is the plain evaluation,
+/// right for any caller whose velocities are already at a full step.
+pub(super) fn compute_accel_kick(b: &mut Bodies, limiter: bool, half_dt: f64) {
     let n = b.len();
     if n == 0 {
         return;
@@ -843,7 +855,11 @@ pub(super) fn compute_accel_opt(b: &mut Bodies, limiter: bool) {
     // the sorted-x slab cache inside `add_pn_corrections` keeps both the
     // sort and the pair scans off the per-tick hot path.
     if n >= 2 && needs_pn(b) {
-        add_pn_corrections(b, None);
+        if half_dt == 0.0 {
+            add_pn_corrections(b, None);
+        } else {
+            add_pn_corrections_predicted(b, None, |_, _| half_dt);
+        }
     }
 
     // Mass-weighted mean acceleration → subtract to zero the COM drift.
@@ -1307,4 +1323,75 @@ pub(super) fn add_pn_corrections(b: &mut Bodies, active: Option<&[u32]>) {
     walk_pn_pairs(b, active, |b, i, j, on_i, on_j| {
         pn_pair(b, i, j, on_i, on_j, inv_c2, inv_c5)
     });
+}
+
+/// `add_pn_corrections` evaluated at each body's predicted end-of-kick
+/// velocity `v + half_dt(i) · a`, where `a` is the Newtonian acceleration the
+/// caller has just written.
+///
+/// The 1PN (EIH) and 2.5PN terms depend on velocity. A kick-drift-kick step
+/// evaluates the force after the drift, when the velocities are still
+/// half-kicked, yet that acceleration closes this step and opens the next one
+/// — both of which belong to the full-step velocity. Using the half-kicked
+/// value makes the velocity-dependent kick inconsistent at first order in the
+/// step, which showed up as a secular growth of the orbit: Sun–Mercury gained
+/// ~5e-6 in `a` and angular momentum per century at `DT`, halving with the
+/// step. In a tight neutron-star binary (v/c = 0.035) the same inconsistency
+/// pumped energy in: +6.6 % of the binding energy per 200 orbits at the
+/// default step, so a binary that should inspiral spiralled out. One predictor
+/// evaluation is the first fixed-point iteration of the implicit
+/// (time-symmetric) velocity kick; it brings both cases to a drift that
+/// converges to zero with the step (`post_newtonian_*` tests in `tests/kepler.rs`). The PN
+/// acceleration is ≤ 1e-3 of the Newtonian one even there, so further
+/// iterations change nothing measurable.
+///
+/// Only the bodies the corrections are written to are predicted (`active`,
+/// or every body); their velocities are restored bit-exactly afterwards, so
+/// the integrator state is untouched. A non-active partner keeps its current
+/// velocity.
+pub(super) fn add_pn_corrections_predicted(
+    b: &mut Bodies,
+    active: Option<&[u32]>,
+    half_dt: impl Fn(&Bodies, usize) -> f64,
+) {
+    let mut save = std::mem::take(&mut b.pn_vsave);
+    save.clear();
+    let predict = |b: &mut Bodies, i: usize, save: &mut Vec<f64>| {
+        let h = half_dt(b, i);
+        save.extend_from_slice(&[b.vx[i], b.vy[i], b.vz[i]]);
+        b.vx[i] += h * b.ax[i];
+        b.vy[i] += h * b.ay[i];
+        b.vz[i] += h * b.az[i];
+    };
+    match active {
+        Some(list) => {
+            for &iu in list {
+                predict(b, iu as usize, &mut save);
+            }
+        }
+        None => {
+            for i in 0..b.len() {
+                predict(b, i, &mut save);
+            }
+        }
+    }
+    add_pn_corrections(b, active);
+    let restore = |b: &mut Bodies, i: usize, k: usize| {
+        b.vx[i] = save[3 * k];
+        b.vy[i] = save[3 * k + 1];
+        b.vz[i] = save[3 * k + 2];
+    };
+    match active {
+        Some(list) => {
+            for (k, &iu) in list.iter().enumerate() {
+                restore(b, iu as usize, k);
+            }
+        }
+        None => {
+            for i in 0..b.len() {
+                restore(b, i, i);
+            }
+        }
+    }
+    b.pn_vsave = save;
 }
