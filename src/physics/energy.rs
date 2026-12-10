@@ -254,7 +254,9 @@ pub fn total_angular_momentum(b: &Bodies) -> f64 {
         let dvy = b.vy[i] - vy;
         l += mi * (dx * dvy - dy * dvx) + b.spin[i];
     }
-    l
+    // The Roche-interior disk's angular momentum about its host (its mass
+    // already moves with the host, so its orbital part is counted above).
+    l + b.inner_disk.map_or(0.0, |d| d.l[2])
 }
 
 /// Snapshot the current energy as the "before" reference for a step.
@@ -331,7 +333,8 @@ pub fn energy_dissipated_pct(b: &Bodies) -> Option<f64> {
 }
 
 /// Full angular-momentum vector about the centre of mass: the orbital
-/// `Σ m_i (r_i - R) × (v_i - V)`, plus every body's full spin vector. Magnitude
+/// `Σ m_i (r_i - R) × (v_i - V)`, plus every body's full spin vector and the
+/// Roche-interior disk's (`Bodies::inner_disk`). Magnitude
 /// is the number to watch for conservation when orbits are inclined.
 pub fn total_angular_momentum_vec(b: &Bodies) -> [f64; 3] {
     let n = b.len();
@@ -364,6 +367,11 @@ pub fn total_angular_momentum_vec(b: &Bodies) -> [f64; 3] {
         l[0] += mi * (dy * dvz - dz * dvy) + b.spin_x[i];
         l[1] += mi * (dz * dvx - dx * dvz) + b.spin_y[i];
         l[2] += mi * (dx * dvy - dy * dvx) + b.spin[i];
+    }
+    if let Some(d) = b.inner_disk {
+        for k in 0..3 {
+            l[k] += d.l[k];
+        }
     }
     l
 }

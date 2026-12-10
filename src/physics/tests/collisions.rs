@@ -76,7 +76,10 @@ fn c_moon_forming_impact_makes_a_disk() {
         let sense = -1.0;
         collision_pass(&mut b, DT, None);
         assert_eq!(b.stats.impacts, 1, "ratio {}", ratio);
-        let ejected = mass(&b) - b.m[0];
+        // The Roche-interior part of the disk is the analytic inner disk,
+        // whose mass is carried in the remnant's.
+        let inner = b.inner_disk.map_or(0.0, |d| d.mass);
+        let ejected = mass(&b) - b.m[0] + inner;
         let bound = bound_prograde(&b, sense);
         eprintln!(
             "ratio {:.2}: bodies {} ejected {:.4} M_E ({:.2} lunar) bound prograde {} spin {:.4}",
@@ -93,12 +96,25 @@ fn c_moon_forming_impact_makes_a_disk() {
         assert!(ejected > 0.005 && ejected < 0.1, "ejected {}", ejected);
         // Remnant must keep (indeed exceed) the target mass — it also
         // absorbs some impactor material.
-        assert!(b.m[0] > 1.0, "remnant keeps the target mass");
-        // Bulk of the fragments must be bound and prograde; the disk
-        // branch puts them on near-circular orbits in the impact sense.
+        assert!(b.m[0] - inner > 1.0, "remnant keeps the target mass");
+        // Most of the ejected mass must be disk: bound, prograde fragments on
+        // near-circular orbits in the impact sense, plus the Roche-interior
+        // disk. By mass, not count: the resolved disk is now only its
+        // Roche-exterior part, so the erosion fragments can outnumber it.
+        assert!(bound > 0, "no bound prograde fragments");
+        let bound_mass: f64 = (1..b.len())
+            .filter(|&k| {
+                let (dx, dy) = (b.x[k] - b.x[0], b.y[k] - b.y[0]);
+                let (dvx, dvy) = (b.vx[k] - b.vx[0], b.vy[k] - b.vy[0]);
+                let e = 0.5 * (dvx * dvx + dvy * dvy) - G * b.m[0] / dx.hypot(dy);
+                e < 0.0 && sense * (dx * dvy - dy * dvx) > 0.0
+            })
+            .map(|k| b.m[k])
+            .sum();
         assert!(
-            bound * 2 >= b.len() - 1,
-            "most fragments must be bound and prograde"
+            (bound_mass + inner) * 2.0 >= ejected,
+            "most of the ejected mass must be bound prograde disk: \
+             {bound_mass} + {inner} of {ejected}"
         );
     }
 }
@@ -1888,7 +1904,7 @@ fn z_collision_matrix_fingerprint() {
     }
     println!("collision matrix hash = {h:016x}");
     assert_eq!(
-        h, 0x92e2_2947_29e4_0a56,
+        h, 0x4009_8aa2_5410_0536,
         "the impact-outcome matrix changed; re-run examples/collision_matrix, \
          review the diff, and update this pin with the new model"
     );
@@ -2317,4 +2333,52 @@ fn c_survivor_keeps_the_more_massive_planet_class_body() {
     assert_eq!(b.len(), 1, "the pair must merge");
     assert_eq!(b.id[0], big_id, "the dwarf planet lost its identity");
     assert_eq!(b.kind[0], BodyKind::DwarfPlanet);
+}
+
+/// A canonical giant impact starts most of its disk inside the fluid Roche
+/// limit (Salmon & Canup 2012 use 50–83 %), as a uniform disk out to that
+/// limit, and the split is the one that gives the whole disk its published
+/// angular-momentum share. The disk's L comes out of the survivor's spin, so
+/// mass, momentum and angular momentum are all conserved.
+#[test]
+fn c_giant_impact_seeds_the_roche_interior_disk() {
+    let mut b = pair(0.95, 0.1, 1.14, 0.56);
+    let m0: f64 = (0..b.len()).map(|k| b.m[k]).sum();
+    let l0 = total_angular_momentum_vec(&b);
+    collision_pass(&mut b, DT, None);
+    let rec = b.last_impact.expect("impact record");
+    let d = b.inner_disk.expect("the impact made no inner disk");
+    assert_eq!(d.host, b.id[0]);
+    let frac = d.mass / rec.m_disk;
+    assert!(
+        (0.5..=0.9).contains(&frac),
+        "{frac:.3} of the disk starts inside the Roche limit"
+    );
+    // Uniform disk to the fluid Roche limit: normalised specific L 1.4-1.5.
+    let mag = |v: [f64; 3]| v[0].hypot(v[1]).hypot(v[2]);
+    let unit = (G * (b.m[0] - d.mass) * b.r[0]).sqrt();
+    let j = mag(d.l) / d.mass / unit;
+    assert!((1.35..1.55).contains(&j), "inner disk j {j:.3}");
+    // Inner disk plus the resolved disk (Σ ∝ r^-2.5 on 3.2-6 planet radii,
+    // mean √s ≈ 2.08) carry the published share of the pair L.
+    let resolved = (rec.m_disk - d.mass) * 2.08 * unit;
+    let share = (mag(d.l) + resolved) / mag(rec.l_pair);
+    let target = rec
+        .l_disk_frac_target
+        .expect("canonical point is in the wedge");
+    assert!(
+        (share - target).abs() < 0.03,
+        "disk L share {share:.3} against the published {target:.3}"
+    );
+    let m1: f64 = (0..b.len()).filter(|&k| !b.dead[k]).map(|k| b.m[k]).sum();
+    assert!((m1 - m0).abs() <= 1e-12 * m0, "mass {m0} -> {m1}");
+    let l1 = total_angular_momentum_vec(&b);
+    for k in 0..3 {
+        assert!(
+            (l1[k] - l0[k]).abs() <= 1e-8 * (1.0 + l0[k].abs()),
+            "L[{k}] {} -> {}",
+            l0[k],
+            l1[k]
+        );
+    }
 }

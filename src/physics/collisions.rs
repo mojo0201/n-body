@@ -2406,9 +2406,9 @@ pub(super) fn collide(
         x_big: d.x_big,
         x_small: d.x_small,
         branch: ImpactBranch::Merge,
-        m_disk: d.m_disk,
+        m_disk: d.m_disk + d.m_inner,
         m_eroded: d.m_erode,
-        m_ejected: d.m_ejected,
+        m_ejected: d.m_ejected + d.m_inner,
         e_heat: 0.0,
         l_pair: pair_rel_l_vec(b, big, small),
         l_disk: [0.0; 3],
@@ -2529,8 +2529,8 @@ pub(super) fn collide(
         b.bulk_density[rem] = rho;
         b.r[rem] = b.radius_now(rem);
     }
-    b.stats.ejected_mass += d.m_ejected;
-    b.stats.disk_mass += d.m_disk;
+    b.stats.ejected_mass += d.m_ejected + d.m_inner;
+    b.stats.disk_mass += d.m_disk + d.m_inner;
 
     let (rx, ry) = (b.x[rem], b.y[rem]); // event position: before the recoil
     let s0 = spawns.len();
@@ -2551,7 +2551,7 @@ pub(super) fn collide(
         frag_density,
         frag_core,
     );
-    record.branch = if d.m_disk > 0.0 {
+    record.branch = if d.m_disk + d.m_inner > 0.0 {
         ImpactBranch::Disk
     } else {
         ImpactBranch::Erode
@@ -2583,6 +2583,21 @@ pub(super) fn collide(
             l_before[2] - l_after[2],
         ],
     );
+    // The Roche-interior part of the disk is the analytic inner disk. Its
+    // angular momentum comes out of the spin the fragments left behind, and it
+    // counts toward the recorded disk share.
+    if d.m_inner > 0.0 {
+        let ld = b.last_impact_l_dir;
+        let normal = if ld[0].hypot(ld[1]).hypot(ld[2]) > 0.5 {
+            ld
+        } else {
+            b.spin_vec(rem)
+        };
+        let l_in = super::inner_disk::seed(b, rem, d.m_inner, normal);
+        for k in 0..3 {
+            record.l_disk[k] += l_in[k];
+        }
+    }
     align_pole(b, rem);
     cap_spin(b, rem, spawns);
     // Mechanical-energy ledger: the pre-impact pair against its products, in the
@@ -2632,8 +2647,8 @@ pub(super) fn collide(
     for s in &mut spawns[s0..] {
         s.temp_k = t_shock;
     }
-    if d.m_disk >= DISK_GAS_MIN_MASS {
-        let years = disk_gas_years(d.m_disk, t_shock);
+    if d.m_disk + d.m_inner >= DISK_GAS_MIN_MASS {
+        let years = disk_gas_years(d.m_disk + d.m_inner, t_shock);
         b.disk_gas_until = b.time + years * SECONDS_PER_GYR / 1e9 / time_unit_s();
         b.disk_gas_host = Some(b.id[rem]);
     }
@@ -2653,7 +2668,11 @@ pub(super) fn collide(
         binfo,
         d.n_fragments,
         mass_str(d.m_ejected),
-        if d.m_disk > d.m_erode { " (disk)" } else { "" }
+        if d.m_disk + d.m_inner > d.m_erode {
+            " (disk)"
+        } else {
+            ""
+        }
     );
     b.log(EventKind::Impact, text, rx, ry);
 }
@@ -2745,8 +2764,13 @@ struct Disruption {
     m_ejected: f64,
     /// Part of `m_ejected` due to erosion alone (before the cap).
     m_erode: f64,
-    /// Mass put into a circumplanetary disk.
+    /// Mass put into the resolved circumplanetary disk (outside the Roche
+    /// limit).
     m_disk: f64,
+    /// Disk mass that starts inside the fluid Roche limit, as the analytic
+    /// `inner_disk` reservoir. It stays in the survivor's mass and is not
+    /// part of `m_ejected`; the whole disk is `m_disk + m_inner`.
+    m_inner: f64,
     n_fragments: usize,
     /// Interpolated disk share of the pair-relative angular momentum and the
     /// disk's iron mass fraction, when the outcome is inside the calibrated
@@ -2844,6 +2868,22 @@ fn impact_outcome(
     // event did not make, and `n_disk` would ask for fragments the budget
     // cannot pay for.
     let m_disk = m_disk.min(m_ejected);
+    // Most of a giant-impact disk starts inside the Roche limit, where it is a
+    // melt/vapour disk rather than fragments: split that part off into the
+    // analytic inner disk (`inner_disk::roche_interior_fraction`). Only the
+    // remainder is resolved, so it leaves the ejecta budget too.
+    let m_inner = if planet_disk {
+        let m_survivor = (mtot - m_ejected).max(b.m[big]);
+        let l_target = table.map(|o| {
+            let l = pair_rel_l_vec(b, big, small);
+            o.l_fraction * l[0].hypot(l[1]).hypot(l[2])
+        });
+        m_disk * super::inner_disk::roche_interior_fraction(m_disk, l_target, m_survivor, b.r[big])
+    } else {
+        0.0
+    };
+    let m_disk = m_disk - m_inner;
+    let m_ejected = m_ejected - m_inner;
     // Resolve small bodies more finely than planets: a 1 km asteroid should
     // not need to merge just because it is below the planet-scale fragment
     // floor. The absolute floor still prevents zero/denormal bodies.
@@ -2882,6 +2922,7 @@ fn impact_outcome(
         m_ejected,
         m_erode,
         m_disk,
+        m_inner,
         n_fragments,
         l_disk_frac: table.map(|o| o.l_fraction),
         iron_frac: table.map(|o| o.iron_fraction),

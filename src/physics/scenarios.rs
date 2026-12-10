@@ -193,7 +193,7 @@ pub const SCENARIOS: &[Scenario] = &[
     Scenario {
         slug: "moon_impact",
         name: "Moon-forming impact",
-        description: "A Mars-mass Theia hits the young Earth at 45°. The molten debris disk glows, clumps into the Moon near 4 R⊕ within a few years and cools; melt inside the Roche limit spreads out as new moonlets. Speed up after impact.",
+        description: "A Mars-mass Theia hits the young Earth at 45°. Glowing debris clumps into a Moon within weeks; the molten disk inside the Roche limit then feeds it new moonlets for centuries. Speed up after impact.",
         settings: ScenarioSettings {
             // Theia falls in over ~150 days. At 0.25x (about 6 days per wall
             // second) that is a 25-second approach. The app does not change the
@@ -566,8 +566,9 @@ impl Scenario {
     }
 
     /// Plan the disk's release and store it in `Bodies::moon_seed`. This call
-    /// does not edit the bodies; it only records the plan, so a caller can
-    /// inspect the real impact debris field before the condensation begins.
+    /// does not edit the bodies (apart from folding the analytic inner disk
+    /// back into Earth); it only records the plan, so a caller can inspect the
+    /// real impact debris field before the condensation begins.
     ///
     /// The claimed mass is removed from the debris on the first slice (an
     /// `ImpactDebris` body that loses only part of its mass contributes the
@@ -694,6 +695,11 @@ impl Scenario {
             ));
         }
 
+        // The staged disk is rebuilt from the resolved debris alone, so the
+        // impact's Roche-interior disk goes back into Earth (its mass already
+        // is Earth's; its angular momentum rejoins the spin, which the first
+        // slice resets anyway).
+        super::inner_disk::release_to_planet(b);
         b.moon_seed = Some(MoonSeed {
             earth_id,
             steps_left: timing.disk_steps,

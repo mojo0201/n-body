@@ -77,15 +77,10 @@ fn mass_momentum(b: &Bodies) -> (f64, [f64; 3]) {
     (m, p)
 }
 
-/// Bodies' orbital + spin angular momentum plus the inner disk's.
+/// Bodies' orbital + spin angular momentum plus the inner disk's (the total
+/// includes the disk).
 fn total_l(b: &Bodies) -> [f64; 3] {
-    let mut l = total_angular_momentum_vec(b);
-    if let Some(d) = b.inner_disk {
-        for k in 0..3 {
-            l[k] += d.l[k];
-        }
-    }
-    l
+    total_angular_momentum_vec(b)
 }
 
 fn assert_close3(a: [f64; 3], c: [f64; 3], rel: f64, what: &str) {
@@ -206,9 +201,14 @@ fn inner_disk_lindblad_torque_pushes_satellites_out_and_conserves_l() {
     let (mut b, e) = earth_rig();
     give_disk(&mut b, e, LUNAR, 2.4);
     let near = satellite(&mut b, e, 3.3, LUNAR);
+    // Eccentric: the torque must move the orbit at fixed e (a tangential kick
+    // weighted toward pericentre pumped e to 0.6 over 400 years).
+    b.vx[near] += 0.1 * (G * b.m[e] / (3.3 * R_EARTH_GM)).sqrt();
     let far = satellite(&mut b, e, 6.0, 1e-4);
     b.refresh_parent_cache();
     let a_near = orbit_info(&b, near, e).semi_major;
+    let e_near = orbit_info(&b, near, e).ecc;
+    assert!(e_near > 0.05, "the rig is not eccentric");
     let v_far = (b.vx[far], b.vy[far]);
     let l_disk0 = b.inner_disk.unwrap().l[2];
     let (_, p0) = mass_momentum(&b);
@@ -217,6 +217,11 @@ fn inner_disk_lindblad_torque_pushes_satellites_out_and_conserves_l() {
     assert!(
         orbit_info(&b, near, e).semi_major > a_near,
         "the resonant torque did not push the satellite out"
+    );
+    let e1 = orbit_info(&b, near, e).ecc;
+    assert!(
+        (e1 - e_near).abs() < 1e-9,
+        "the torque changed e: {e_near} -> {e1}"
     );
     assert_eq!(
         (b.vx[far], b.vy[far]),

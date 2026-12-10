@@ -128,6 +128,132 @@ pub(super) fn fluid_roche(m: f64) -> f64 {
     ROCHE_FLUID * radius_from_density(m, MANTLE_DENSITY_GCC)
 }
 
+/// Largest share of an impact disk placed inside the Roche limit. Salmon &
+/// Canup's hybrid runs start with 50–83 % of the disk Roche-interior; the cap
+/// keeps a resolved outer disk to assemble the first Moon from.
+const MAX_INTERIOR_FRAC: f64 = 0.9;
+
+/// `∫ s^p ds` over `[a, c]`.
+fn power_integral(a: f64, c: f64, p: f64) -> f64 {
+    if (p + 1.0).abs() < 1e-9 {
+        (c / a).ln()
+    } else {
+        (c.powf(p + 1.0) - a.powf(p + 1.0)) / (p + 1.0)
+    }
+}
+
+/// How much of a giant-impact disk of mass `m_disk` starts inside the fluid
+/// Roche limit of a planet of mass `m_planet` and radius `r_planet`.
+///
+/// SPH impact disks are centrally concentrated: most of their mass orbits
+/// inside the Roche limit (Canup 2004; Salmon & Canup 2012 start their hybrid
+/// runs with 50–83 % of it there). The impact table gives the disk's
+/// published share of the pair angular momentum, `l_target` (an absolute
+/// angular momentum here), and that fixes the split: the resolved outer disk
+/// (Σ ∝ r^-`DISK_SIGMA_SLOPE` on `DISK_R_MIN`–`DISK_R_MAX` planet radii, as
+/// `collisions::eject_debris` places it) carries more angular momentum per
+/// unit mass than the published disk, the uniform inner disk out to the Roche
+/// limit carries less, and the fraction `f` is the mix of the two that has the
+/// published total. Outside the table's wedge there is no target and the
+/// fraction is the part of the same Σ profile, extended down to the surface,
+/// that lies inside the limit.
+pub(super) fn roche_interior_fraction(
+    m_disk: f64,
+    l_target: Option<f64>,
+    m_planet: f64,
+    r_planet: f64,
+) -> f64 {
+    if !(m_disk > 0.0) || !(m_planet > 0.0) || !(r_planet > 0.0) {
+        return 0.0;
+    }
+    let x_r = fluid_roche(m_planet) / r_planet;
+    if !(x_r > 1.0) {
+        return 0.0;
+    }
+    let n = DISK_SIGMA_SLOPE;
+    let f = match l_target {
+        Some(l) if l > 0.0 => {
+            // Mass-weighted ⟨√s⟩ of the resolved disk: dm ∝ Σ s ds.
+            let mean_sqrt = power_integral(DISK_R_MIN, DISK_R_MAX, 1.5 - n)
+                / power_integral(DISK_R_MIN, DISK_R_MAX, 1.0 - n);
+            let unit = (G * m_planet * r_planet).sqrt();
+            let j_out = mean_sqrt * unit;
+            let j_in = specific_l(x_r) * unit;
+            let j_t = l / m_disk;
+            if !(j_out > j_in) {
+                return 0.0;
+            }
+            (j_out - j_t) / (j_out - j_in)
+        }
+        _ => power_integral(1.0, x_r, 1.0 - n) / power_integral(1.0, DISK_R_MAX, 1.0 - n),
+    };
+    if f.is_finite() {
+        f.clamp(0.0, MAX_INTERIOR_FRAC)
+    } else {
+        0.0
+    }
+}
+
+/// Start a Roche-interior disk of `mass` around `h` at an impact: a uniform
+/// disk from the surface to the fluid Roche limit (Salmon & Canup's initial
+/// condition), in the plane normal to `normal`. The mass is already part of
+/// the host's `m`; its angular momentum is taken out of the host's spin, so
+/// the total is unchanged. Returns the angular momentum the disk took. A
+/// world keeps one inner disk: an existing disk of the same host is added to,
+/// one of another host is left alone and the new material stays in the planet.
+pub(super) fn seed(b: &mut Bodies, h: usize, mass: f64, normal: [f64; 3]) -> [f64; 3] {
+    let n = norm(normal);
+    if !(mass > 0.0) || !(n > 0.0) || b.inner_disk.is_some_and(|d| d.host != b.id[h]) {
+        return [0.0; 3];
+    }
+    let mp = b.m[h] - mass - b.inner_disk.map_or(0.0, |d| d.mass);
+    let rr = b.r[h];
+    if !(mp > 0.0) || !(rr > 0.0) {
+        return [0.0; 3];
+    }
+    let x = (fluid_roche(b.m[h]) / rr).max(1.0);
+    let lm = specific_l(x) * mass * (G * mp * rr).sqrt();
+    let l = [lm * normal[0] / n, lm * normal[1] / n, lm * normal[2] / n];
+    b.add_spin_vec(h, [-l[0], -l[1], -l[2]]);
+    let d = b.inner_disk.get_or_insert(InnerDisk {
+        host: b.id[h],
+        mass: 0.0,
+        l: [0.0; 3],
+        spawned: 0,
+    });
+    d.mass += mass;
+    for k in 0..3 {
+        d.l[k] += l[k];
+    }
+    l
+}
+
+/// Fold the inner disk back into its host (its angular momentum into the
+/// host's spin). The staged test path, which rebuilds the disk from the
+/// resolved debris alone, uses it.
+pub(super) fn release_to_planet(b: &mut Bodies) {
+    if let Some(d) = b.inner_disk {
+        match b.index_of_id(d.host).filter(|&h| !b.dead[h]) {
+            Some(h) => dump(b, h, &d),
+            None => b.inner_disk = None,
+        }
+    }
+}
+
+/// Where to draw the inner disk: host index, inner and outer edge (Gm), unit
+/// normal and mass (M⊕). `None` when there is no disk.
+pub fn render_geometry(b: &Bodies) -> Option<(usize, f64, f64, [f64; 3], f64)> {
+    let d = b.inner_disk?;
+    let h = b.index_of_id(d.host).filter(|&h| !b.dead[h])?;
+    let st = state(b, h, &d)?;
+    let n = norm(d.l);
+    if !(n > 0.0) {
+        return None;
+    }
+    let normal = [d.l[0] / n, d.l[1] / n, d.l[2] / n];
+    Some((h, st.rr, st.x * st.rr, normal, d.mass))
+}
+
 /// Geometry of the disk this step.
 struct State {
     /// Planet mass (host mass less the disk).
@@ -376,8 +502,20 @@ fn spawn(b: &mut Bodies, h: usize, d: &InnerDisk, mf: f64, rd: f64, l_hat: [f64;
     }
 }
 
+/// Largest fractional change of a satellite's angular momentum per step.
+const TORQUE_MAX_FRAC: f64 = 0.01;
+
 /// Apply the disk's resonant torques to every satellite of `h` outside the
 /// disk and return the angular momentum the disk lost.
+///
+/// The torque changes the satellite's orbit at fixed eccentricity, as Salmon
+/// & Canup apply it: with `e`, the orientation and the true anomaly held,
+/// `a ∝ L²`, so the relative position scales by `s = (1 + ΔL/L)²` and the
+/// relative velocity by `1/√s`. A tangential kick weighted by `1/r` instead
+/// lands mostly near pericentre and pumps the eccentricity: it drove 2 of 16
+/// ensemble Moons to e ≈ 0.6 over 400 years. The pair is rescaled about its
+/// centre of mass, so momentum and the centre of mass are kept, and the
+/// pair's energy change is booked directly.
 fn lindblad(b: &mut Bodies, h: usize, st: &State, gm: f64, dt: f64) -> f64 {
     if !b.parent_cache_valid || !(st.sigma > 0.0) {
         return 0.0;
@@ -385,10 +523,6 @@ fn lindblad(b: &mut Bodies, h: usize, st: &State, gm: f64, dt: f64) -> f64 {
     let rd = st.x * st.rr;
     let n = b.len();
     let mut lost = 0.0;
-    let (mut ipx, mut ipy, mut ipz) = (0.0, 0.0, 0.0);
-    let mut ke0 = 0.0;
-    let mut ke1 = 0.0;
-    let mut touched = false;
     for i in 0..n {
         if i == h || b.dead[i] || b.parent_cache.get(i).copied().flatten() != Some(h) {
             continue;
@@ -427,49 +561,44 @@ fn lindblad(b: &mut Bodies, h: usize, st: &State, gm: f64, dt: f64) -> f64 {
         }
         let mu = b.m[i] / st.mp;
         let torque_per_mass = std::f64::consts::PI.powi(2) / 3.0 * mu * st.sigma * G * a * c_sum;
-        // Prograde direction in the satellite's own orbital plane.
-        let (hx, hy, hz) = (
-            dy * dvz - dz * dvy,
-            dz * dvx - dx * dvz,
-            dx * dvy - dy * dvx,
-        );
-        let hn = (hx * hx + hy * hy + hz * hz).sqrt();
+        let hn = (dy * dvz - dz * dvy)
+            .hypot(dz * dvx - dx * dvz)
+            .hypot(dx * dvy - dy * dvx);
         if !(hn > 0.0) {
             continue;
         }
-        let (rx, ry, rz) = (dx / r, dy / r, dz / r);
-        let (cx, cy, cz) = (
-            (hy * rz - hz * ry) / hn,
-            (hz * rx - hx * rz) / hn,
-            (hx * ry - hy * rx) / hn,
-        );
-        // Cap the per-step change at 1 % of the orbital speed.
-        let dv = (torque_per_mass * dt / r).min(0.01 * v2.sqrt());
-        if !touched {
-            ke0 += kinetic_of(b, h);
-            touched = true;
+        // Fractional change of the satellite's specific angular momentum.
+        let frac = (torque_per_mass * dt / hn).min(TORQUE_MAX_FRAC);
+        let s = (1.0 + frac) * (1.0 + frac);
+        let (kx, kv) = (s - 1.0, 1.0 / s.sqrt() - 1.0);
+        let (mi, mh) = (b.m[i], b.m[h]);
+        let (fi, fh) = (mh / (mi + mh), mi / (mi + mh));
+        let red = mi * mh / (mi + mh);
+        let e0 = kinetic_of(b, i) + kinetic_of(b, h) - G * mi * mh / r;
+        let dpos = [kx * dx, kx * dy, kx * dz];
+        let dvel = [kv * dvx, kv * dvy, kv * dvz];
+        b.x[i] += fi * dpos[0];
+        b.y[i] += fi * dpos[1];
+        b.z[i] += fi * dpos[2];
+        b.x[h] -= fh * dpos[0];
+        b.y[h] -= fh * dpos[1];
+        b.z[h] -= fh * dpos[2];
+        b.vx[i] += fi * dvel[0];
+        b.vy[i] += fi * dvel[1];
+        b.vz[i] += fi * dvel[2];
+        b.vx[h] -= fh * dvel[0];
+        b.vy[h] -= fh * dvel[1];
+        b.vz[h] -= fh * dvel[2];
+        for k in [i, h] {
+            b._px[k] = b.x[k];
+            b._py[k] = b.y[k];
+            b._pz[k] = b.z[k];
         }
-        ke0 += kinetic_of(b, i);
-        b.vx[i] += dv * cx;
-        b.vy[i] += dv * cy;
-        b.vz[i] += dv * cz;
-        ke1 += kinetic_of(b, i);
-        ipx += b.m[i] * dv * cx;
-        ipy += b.m[i] * dv * cy;
-        ipz += b.m[i] * dv * cz;
-        lost += b.m[i] * dv * r;
-    }
-    if touched {
-        // The disk co-moves with the host and is part of its mass, so the
-        // host takes the opposite impulse.
-        let mh = b.m[h];
-        b.vx[h] -= ipx / mh;
-        b.vy[h] -= ipy / mh;
-        b.vz[h] -= ipz / mh;
         if b.e_pre.is_none() {
-            ke1 += kinetic_of(b, h);
-            b.stats.energy_offset += ke1 - ke0;
+            let e1 = kinetic_of(b, i) + kinetic_of(b, h) - G * mi * mh / (s * r);
+            b.stats.energy_offset += e1 - e0;
         }
+        lost += red * hn * frac;
     }
     lost
 }
