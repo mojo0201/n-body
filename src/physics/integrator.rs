@@ -817,7 +817,6 @@ pub fn advance_run(
         disk_drag(b, dt);
         disk_satellite_torque(b, dt);
         pebble::pebble_accretion(b, dt);
-        super::disk_drag::live_moon_guard(b);
         evolve_stars(b, dt);
         job.dust = dust::evolve_begin(b, dt);
     }

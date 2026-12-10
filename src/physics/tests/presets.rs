@@ -3644,10 +3644,9 @@ fn moon_disk_condenses_over_steps() {
 /// seeded embryo and no sub-grid completion, so this smoke checks the outcome
 /// the natural path must deliver within the early gas window: a bound lunar-
 /// scale satellite on a low-eccentricity orbit, an emergent ~4 h Earth day,
-/// and mass conservation. This 6000-step smoke (1.7 yr) reaches ~1.06 M_Moon at
-/// ~3.3 R_E; the full gas-era calibration lives in
-/// `examples/check_moon_natural.rs` (measured 1.09 M_Moon at 3.22 R_E, e 0.013,
-/// after the live-path inner-edge guard).
+/// and mass conservation. This 6000-step smoke (1.7 yr) reaches 0.59 M_Moon at
+/// 3.92 R_E, e 0.007, with a 4.11 h day; the full gas-era result is the
+/// ensemble pinned by `moon_impact_natural_assembly_reaches_a_canonical_moon`.
 #[test]
 #[ignore = "tier=isolated; ~16s; natural Moon assembly smoke (6 000 live-disk steps); saturates the rayon pool"]
 fn moon_impact_natural_assembly_smoke() {
@@ -4295,22 +4294,23 @@ fn moon_impact_matches_the_canonical_geometry() {
     );
 }
 
-/// The full gas-phase natural Moon assembly. The clump-scale collision/drag
-/// radii (`collisions::collision_radius`) keep the sub-clump debris at the
-/// physical clump scale; the live-path guard re-places the Moon at 3.2 R⊕
-/// while the gas lasts, and this run reports its moves.
+/// The full gas-phase natural Moon assembly, with no sub-grid guard: the
+/// Moon's mass, orbit and Earth's day are all outcomes. The clump-scale
+/// collision/drag radii (`collisions::collision_radius`) keep the sub-clump
+/// debris at the physical clump scale, and the molten disk's fluid Roche limit
+/// (`debris::disk_roche_limit`, ~2.9 R⊕) keeps clumps from sticking inside it.
 ///
 /// The assembly is chaotic, so the bands are the measured ensemble, not one
 /// trajectory. Scaling every initial `vx` by `1 + ε` (ε = 0, 1e-13 … 1.5e-12;
-/// 16 runs) gives 0.53–1.31 M_Moon (median ~1.0) at 3.23–4.72 R⊕, e ≤ 0.015,
-/// a 3.85–4.46 h Earth day, 0.31–0.99 M_Moon of bound leftovers and 0–63
-/// guard moves; the Moon and the leftovers share the same ~1.4–1.6 M_Moon of
-/// disk. A 1e-13 nudge moves the outcome as far as any physics change does, so
-/// a single run cannot pin a calibration tighter than that spread: the earlier
-/// 0.75–1.10 band and the "guard must fire" check held for one trajectory
-/// only. This is also the clump-scale result, not a converged one: at 2×
-/// fragment resolution the calibration harness (`MOON_RESOLUTION=2`) gives
-/// 0.956 M_Moon at 3.40 R⊕, and at 4× no Moon assembles.
+/// 16 runs, `scripts/moon-calibrate.sh --ensemble 16`) gives 0.80–1.48 M_Moon
+/// (median 0.94) at 3.73–5.07 R⊕ (median 3.83), e 0.009–0.017, a 4.06–4.11 h
+/// Earth day and 0.14–0.82 M_Moon of bound leftovers; the Moon and the
+/// leftovers share ~1.56–1.62 M_Moon of disk. A 1e-13 nudge moves the outcome
+/// as far as any physics change does, so a single run cannot pin a calibration
+/// tighter than that spread. The lower a bound is the fluid Roche limit: a Moon
+/// inside it is the failure the removed inner-edge guard used to paper over
+/// (its drops were a stale-parent drag kick and an annulus-averaged pebble
+/// kick, both fixed). This is the clump-scale result, not a converged one.
 #[test]
 #[ignore = "tier=isolated; ~78s; full gas-phase Moon assembly (54 000 live-disk steps); saturates the rayon pool"]
 fn moon_impact_natural_assembly_reaches_a_canonical_moon() {
@@ -4353,17 +4353,17 @@ fn moon_impact_natural_assembly_reaches_a_canonical_moon() {
         / LUNAR;
     eprintln!(
         "gas-end assembly: {lunar:.3} lunar at {a_re:.2} R_E, e {:.3}, Earth day {day:.2} h, \
-         {bound_left:.3} lunar bound leftovers, {steps} steps, guard {} moves",
-        o.ecc, b.stats.moon_guard_moves
+         {bound_left:.3} lunar bound leftovers, {steps} steps",
+        o.ecc
     );
     assert!(o.bound, "the assembled Moon is unbound");
     assert_eq!(b.parent_cache[moon], Some(earth), "the Moon left Earth");
-    assert!((3.0..=5.0).contains(&a_re), "Moon at {a_re:.2} R_E");
-    assert!((0.45..=1.4).contains(&lunar), "Moon {lunar:.3} lunar");
+    assert!((3.0..=5.5).contains(&a_re), "Moon at {a_re:.2} R_E");
+    assert!((0.7..=1.6).contains(&lunar), "Moon {lunar:.3} lunar");
     assert!(o.ecc < 0.05, "Moon e {:.3}", o.ecc);
-    assert!((3.5..=5.0).contains(&day), "Earth day {day:.2} h");
+    assert!((3.8..=4.5).contains(&day), "Earth day {day:.2} h");
     assert!(
-        bound_left < 1.1,
+        bound_left < 1.0,
         "leftover bound disk {bound_left:.3} lunar"
     );
 }

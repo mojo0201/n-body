@@ -1854,10 +1854,6 @@ pub struct Stats {
     /// Hit-and-run impacts, counted separately from `impacts` so the matrix
     /// can tell a stripping pass from a disruptive impact.
     pub hit_runs: u64,
-    /// Times the live-path guard re-placed the Moon at the disk's inner edge.
-    /// The gas-end regression reports it and asserts it is non-zero, so the
-    /// guard's necessity is measured rather than assumed.
-    pub moon_guard_moves: u64,
 }
 
 /// One body waiting to be appended by a spawn routine. Bundled because a
@@ -2166,7 +2162,6 @@ impl Bodies {
                 ejected_mass: 0.0,
                 disk_mass: 0.0,
                 hit_runs: 0,
-                moon_guard_moves: 0,
             },
             events: VecDeque::new(),
             rng: XorShift::new(1),

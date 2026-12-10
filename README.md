@@ -342,12 +342,13 @@ every later draw.
   disk's clumps circularise and coalesce under their own collisions
   (`debris::coalesce_debris`, plus gas-assisted sticking in `collide`), assisted
   by unresolved pebble accretion. There is no seeded embryo and no sub-grid
-  completion on the live path: the Moon's mass and Earth's day are outcomes,
-  while a guard keeps the Moon at or above the disk's 3.2 R⊕ inner edge while
-  the gas lasts. The assembly is chaotic, so the result varies from run to run:
-  at the canonical encounter the natural disk assembles 0.5–1.3 M_Moon (about
-  1.0 typically) at 3.2–4.7 R⊕ with e ≈ 0.01 and a ~4.0–4.5 h day, while small
-  rubble inside the Roche limit rains onto Earth. The staged `MoonEmbryo`/`MoonSeed` API remains available
+  completion on the live path: the Moon's mass, its orbit and Earth's day are
+  all outcomes. The molten disk cannot clump inside its fluid Roche limit
+  (~2.9 R⊕), so the Moon assembles outside it. The assembly is chaotic, so the
+  result varies from run to run: at the canonical encounter the natural disk
+  assembles 0.8–1.5 M_Moon (about 0.94 typically) at 3.7–5.1 R⊕ with
+  e ≈ 0.01 and a ~4.1 h day, while small rubble inside the Roche limit rains
+  onto Earth. The staged `MoonEmbryo`/`MoonSeed` API remains available
   to the tests as a deterministic rig, but the app never uses it.
 
 **Migration and resonances**
@@ -573,12 +574,12 @@ and pause entirely to the user. The impact produces the circumplanetary
 disk directly: several hundred resolved fragments appear on their orbits at the
 contact step and assemble the Moon through their own gas-phase coagulation, gas
 drag, the disk's satellite torque and pebble accretion over the disk's gas
-lifetime. The clump-scale assembly and a live-path guard keep the Moon at/above
-the disk's inner edge (3.2 R⊕) while the gas lasts; after that the outcome is
-fixed. The tuned
+lifetime; once the gas is gone the outcome is fixed. Nothing re-places or tops
+up the Moon. The tuned
 encounter is the canonical 45° impact (b ≈ 0.707, ~1.12 v_esc, a ~166-day
-approach). Measured at the clump resolution: ~1.09 lunar at ~3.2 R⊕, e ≈ 0.013,
-~0.52 lunar still bound in outer clumps, with an emergent ~4.2 h Earth day.
+approach). Measured at the clump resolution over 16 slightly perturbed runs:
+0.80–1.48 lunar (median 0.94) at 3.7–5.1 R⊕ (median 3.8), e ≈ 0.01, with
+0.14–0.82 lunar still bound in outer clumps and an emergent ~4.1 h Earth day.
 The assembly is not fully converged (a 2× sub-clump run gives 0.96 lunar, a 4×
 one none); the resolution uncertainty is documented in `src/physics/AGENTS.md`.
 At 0.25× the
@@ -662,7 +663,7 @@ body count while building it, so its cap holds for whatever the preset contains
 
 ```
 cargo run --release --bin nbody-rust       # the app
-cargo test --lib                           # 962 unit tests
+cargo test --lib                           # 970 unit tests
 cargo test --bins                          # the 5 render-thread regressions
 cargo clippy --all-targets -- -D warnings  # what CI enforces
 scripts/ci.sh                              # the whole gate
