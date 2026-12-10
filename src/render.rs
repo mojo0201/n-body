@@ -632,8 +632,45 @@ fn bh_disk_fill(level: f64) -> f64 {
 /// Color for a body, by kind + subclass. Stars use spectral class (giants are
 /// red), brown dwarfs their temperature class, remnants fixed colours.
 /// Planets are tinted by distance from their host (blue near, warm far);
-/// belt and debris bodies have a fixed colour per origin.
+/// belt and debris bodies have a fixed colour per origin. A planet-class body
+/// still hot from an impact glows on top of that colour (`incandescent`).
 pub fn body_color(b: &Bodies, i: usize) -> [f32; 3] {
+    let base = base_color(b, i);
+    if matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet) {
+        incandescent(base, b.temp_k[i])
+    } else {
+        base
+    }
+}
+
+/// Grey-brown basalt: impact rubble is shocked, partly melted mantle rock.
+const BASALT: [f32; 3] = [0.50, 0.47, 0.44];
+
+/// Below this a surface does not visibly glow (the Draper point is ~800 K).
+const GLOW_START_K: f64 = 700.0;
+/// Above this the glow hides the rock colour completely.
+const GLOW_FULL_K: f64 = 1500.0;
+
+/// Blend `base` toward the incandescent colour of rock at `t_k`. The hue is
+/// that of a blackbody at no more than the melt's photosphere temperature
+/// (`physics::MELT_PHOTOSPHERE_K`): a shocked mantle can be 5000 K inside, but
+/// a molten body radiates through a ~2300 K silicate-vapour photosphere, so it
+/// glows orange, not white. 0 K (no impact heat recorded) leaves `base` alone.
+fn incandescent(base: [f32; 3], t_k: f64) -> [f32; 3] {
+    if !(t_k > GLOW_START_K) {
+        return base;
+    }
+    let s = ((t_k - GLOW_START_K) / (GLOW_FULL_K - GLOW_START_K)).clamp(0.0, 1.0);
+    let w = (s * s * (3.0 - 2.0 * s)) as f32;
+    let glow = blackbody_to_rgb(t_k.min(physics::MELT_PHOTOSPHERE_K));
+    [
+        base[0] + (glow[0] - base[0]) * w,
+        base[1] + (glow[1] - base[1]) * w,
+        base[2] + (glow[2] - base[2]) * w,
+    ]
+}
+
+fn base_color(b: &Bodies, i: usize) -> [f32; 3] {
     match b.kind[i] {
         BodyKind::Star => {
             if let Some(phase) = physics::phase_of(b, i) {
@@ -738,6 +775,9 @@ pub fn body_color(b: &Bodies, i: usize) -> [f32; 3] {
                 BodyClass::M => [0.60, 0.60, 0.62],   // metallic: silvery
                 BodyClass::V => [0.55, 0.45, 0.35],   // basaltic: brown
                 BodyClass::Icy => [0.68, 0.78, 0.88], // ice: pale blue-white
+                // Impact and tidal rubble is rock, not a planet: the distance
+                // tint below made a fresh protolunar disk pale blue.
+                BodyClass::Rocky if b.origin[i].is_rubble() => BASALT,
                 BodyClass::Rocky => {
                     // Inner planets keep the existing distance tint.
                     let d = physics::host_distance(b, i) as f32;
@@ -3142,5 +3182,31 @@ mod tests {
             min_screen_radius(BodyKind::Planet, BodyOrigin::ImpactDebris)
                 < min_screen_radius(BodyKind::Planet, BodyOrigin::Spawned)
         );
+    }
+
+    /// Impact rubble is grey-brown rock, not the inner-planet blue tint, and
+    /// glows orange while it is still hot from the impact.
+    #[test]
+    fn impact_rubble_is_basalt_and_glows_while_hot() {
+        let mut b = Bodies::with_capacity(2);
+        b.push(0.0, 0.0, 0.0, 0.0, physics::M_SUN_ME, BodyKind::Star);
+        let au = physics::au_in_gm();
+        let i = b.push(au, 0.0, 0.0, 1.0, 5e-5, BodyKind::Planet);
+        b.origin[i] = BodyOrigin::ImpactDebris;
+        let cold = body_color(&b, i);
+        assert!(cold[2] <= cold[0], "cold rubble is blue: {cold:?}");
+        b.temp_k[i] = 450.0;
+        assert_eq!(body_color(&b, i), cold, "a warm body already glows");
+        b.temp_k[i] = 2000.0;
+        let hot = body_color(&b, i);
+        assert!(
+            hot[0] > 0.9 && hot[0] > hot[1] && hot[1] > hot[2],
+            "molten rubble is not orange: {hot:?}"
+        );
+        // A 5000 K shocked interior shows the photosphere's colour.
+        b.temp_k[i] = physics::MELT_PHOTOSPHERE_K;
+        let photosphere = body_color(&b, i);
+        b.temp_k[i] = 5000.0;
+        assert_eq!(body_color(&b, i), photosphere);
     }
 }

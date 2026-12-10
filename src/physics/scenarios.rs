@@ -193,7 +193,7 @@ pub const SCENARIOS: &[Scenario] = &[
     Scenario {
         slug: "moon_impact",
         name: "Moon-forming impact",
-        description: "Theia strikes the proto-Earth on an inclined, 45°, ~166-day approach. The impact throws off a circumplanetary disk that assembles the Moon while the gas lasts; raise the speed for the disk phase.",
+        description: "A Mars-mass Theia hits the young Earth at 45°. The molten debris disk glows, clumps into the Moon near 4 R⊕ within a few years and cools; melt inside the Roche limit spreads out as new moonlets. Speed up after impact.",
         settings: ScenarioSettings {
             // Theia falls in over ~150 days. At 0.25x (about 6 days per wall
             // second) that is a 25-second approach. The app does not change the

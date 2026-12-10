@@ -1357,6 +1357,68 @@ pub fn specific_energy_j_per_kg() -> f64 {
 /// the colliding mass `m_tot` (Earth masses) and converted with the rocky
 /// specific heat. This is the temperature that sets the disk's vapour fraction
 /// and hence its gas lifetime.
+/// Photosphere temperature of a molten silicate body. A magma surface is
+/// wrapped in silicate vapour that condenses near this temperature, so
+/// however hot the shocked interior is, it radiates as a ~2300 K body (the
+/// protolunar disk's photosphere is ~2000 K: Thompson & Stevenson 1988).
+pub const MELT_PHOTOSPHERE_K: f64 = 2300.0;
+
+/// Impact heat is gone once a body has cooled to this; below it `temp_k` is
+/// left alone (0 stays "unknown/ambient").
+pub const COOL_FLOOR_K: f64 = 300.0;
+
+/// Radiative cooling of impact-heated planets, moons and rubble.
+///
+/// A lumped body of radius `R`, density `ρ` and specific heat `c_p` loses heat
+/// from its surface: `dT/dt = −3 σ T_rad⁴ / (ρ c_p R)`, with `T_rad` the
+/// temperature it radiates at — the photosphere (`MELT_PHOTOSPHERE_K`) while
+/// it is hotter than that, then its own. A 300 km disk clump fades from 2000
+/// to 1000 K in ~50 years, the Moon in ~300, Earth's magma surface in
+/// centuries. The temperature is a diagnostic and a colour (the renderer
+/// draws hot rock incandescent); the only dynamics it feeds is the starting
+/// temperature of a later impact on the same body.
+pub(super) fn radiative_cooling(b: &mut Bodies, dt: f64) {
+    if !(dt > 0.0) {
+        return;
+    }
+    const SIGMA_SB: f64 = 5.670_374e-8;
+    let secs = dt * time_unit_s();
+    let t_ph = MELT_PHOTOSPHERE_K;
+    for i in 0..b.len() {
+        let t0 = b.temp_k[i];
+        if !(t0 > COOL_FLOOR_K)
+            || b.dead[i]
+            || !matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet)
+        {
+            continue;
+        }
+        let r_m = b.r[i] * LEN_KM * 1000.0;
+        let rho = b.bulk_density[i] * 1000.0;
+        if !(r_m > 0.0) || !(rho > 0.0) {
+            continue;
+        }
+        let k = 3.0 * SIGMA_SB / (rho * SPECIFIC_HEAT_ROCKY * r_m);
+        let (mut t, mut s) = (t0, secs);
+        if t > t_ph {
+            // Photosphere-limited: a constant loss rate down to `t_ph`.
+            let rate = k * t_ph.powi(4);
+            let need = (t - t_ph) / rate;
+            if need >= s {
+                t -= rate * s;
+                s = 0.0;
+            } else {
+                t = t_ph;
+                s -= need;
+            }
+        }
+        if s > 0.0 {
+            // Exact solution of dT/dt = −k T⁴.
+            t = (t.powi(-3) + 3.0 * k * s).powf(-1.0 / 3.0);
+        }
+        b.temp_k[i] = t.max(COOL_FLOOR_K);
+    }
+}
+
 pub(super) fn shock_temperature(e_heat: f64, m_tot: f64, t0: f64) -> f64 {
     let dt = e_heat.max(0.0) / m_tot.max(1e-30) * specific_energy_j_per_kg() / SPECIFIC_HEAT_ROCKY;
     // `t0` can already be at (or a float step above) the 20 000 K cap from a

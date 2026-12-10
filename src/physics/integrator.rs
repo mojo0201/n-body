@@ -831,6 +831,7 @@ pub fn advance_run(
     moon_condense(b);
     coalesce_debris(b);
     debris::roche_infall(b);
+    radiative_cooling(b, dt);
     tidal_breakup(b);
     comet_sublimate(b, dt);
     cull_escaped(b);
