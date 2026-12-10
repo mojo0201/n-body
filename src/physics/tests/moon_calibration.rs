@@ -15,7 +15,20 @@
 //! `MOON_RESOLUTION=2` halves the fragment mass and doubles the per-event
 //! fragment cap, and `MOON_STOKES` overrides the pebble Stokes number.
 //!
-//! Driver: `scripts/moon-calibrate.sh --grid` (or `--case`/`--assembly`).
+//! `MOON_ENSEMBLE=N` runs the production `moon_impact` scenario to the gas end
+//! N times, run k with every initial vx scaled by `1 + k·MOON_EPS_STEP`
+//! (default 1e-13). The live assembly is chaotic: a nudge that size moves the
+//! outcome as far as any physics change, so a model change is judged on the
+//! ensemble's median and spread, never on one run. It prints one row per run
+//! and a summary; `MOON_JOBS` caps the concurrent runs. `MOON_RESOLUTION` and
+//! `MOON_STOKES` apply here too. `MOON_GAS_YEARS` replaces the impact's gas
+//! window (years from the impact), and `MOON_TRACE=1` prints the Moon's mass
+//! and orbit every 500 steps after the impact, plus a `jump` row whenever its
+//! orbit moves by more than 5 % inside 20 steps. `MOON_PROBE` replays one run
+//! through a chosen interval with each disk pass switched off in turn.
+//!
+//! Driver: `scripts/moon-calibrate.sh --grid` (or `--case`/`--assembly`/
+//! `--ensemble N`).
 
 use super::super::*;
 use super::shared::{DiskDragMode, DiskResolution, PebbleStokes, physical};
@@ -101,6 +114,27 @@ fn print_geometry(
     );
 }
 
+fn env_f64(key: &str) -> Option<f64> {
+    std::env::var(key).ok().and_then(|s| s.parse::<f64>().ok())
+}
+
+/// The test-only disk overrides: `MOON_RESOLUTION=2` halves the fragment mass
+/// and doubles the per-event cap; `MOON_STOKES` sweeps the pebble Stokes
+/// number. Both default to the production values and are restored when the
+/// returned guards drop. Returns `(resolution, Stokes number, guards)`.
+fn overrides() -> (f64, f64, (Option<DiskResolution>, Option<PebbleStokes>)) {
+    let resolution = env_f64("MOON_RESOLUTION").unwrap_or(1.0).max(0.25);
+    let res = ((resolution - 1.0).abs() > 1e-9).then(|| {
+        DiskResolution::set(
+            DISK_FRAGMENT_MASS / resolution,
+            ((FRAG_COUNT_MAX_PLANET as f64) * resolution).round() as usize,
+        )
+    });
+    let stokes = env_f64("MOON_STOKES");
+    let st = stokes.map(PebbleStokes::set);
+    (resolution, stokes.unwrap_or(0.04), (res, st))
+}
+
 #[test]
 fn moon_calibration_search() {
     let Ok(spec) = std::env::var("MOON_SEARCH") else {
@@ -122,27 +156,7 @@ fn moon_calibration_search() {
     let _mode = physical();
     let _drag = DiskDragMode::set(true);
     set_gas_disk(false);
-    // C1/C2 test-only overrides: `MOON_RESOLUTION=2` halves the fragment mass
-    // and doubles the per-event cap; `MOON_STOKES` sweeps the pebble Stokes
-    // number. Both default to the production values and are restored on drop.
-    let resolution = std::env::var("MOON_RESOLUTION")
-        .ok()
-        .and_then(|s| s.parse::<f64>().ok())
-        .unwrap_or(1.0)
-        .max(0.25);
-    let _res = if (resolution - 1.0).abs() > 1e-9 {
-        Some(DiskResolution::set(
-            DISK_FRAGMENT_MASS / resolution,
-            ((FRAG_COUNT_MAX_PLANET as f64) * resolution).round() as usize,
-        ))
-    } else {
-        None
-    };
-    let stokes = std::env::var("MOON_STOKES")
-        .ok()
-        .and_then(|s| s.parse::<f64>().ok());
-    let _st = stokes.map(PebbleStokes::set);
-    let st_used = stokes.unwrap_or(0.04);
+    let (resolution, st_used, _overrides) = overrides();
     let base = scenarios::MoonImpactParams::BASELINE;
     // `MOON_PROTO` lets the calibration move the proto-Earth (the present
     // Earth+Moon total is 1.0123 M⊕, so the realistic proto is ~0.91).
@@ -306,4 +320,423 @@ fn moon_calibration_search() {
         rec.m_disk / LUNAR,
         rec.branch
     );
+}
+
+/// One gas-end outcome of the production scenario: `(Moon mass in M_Moon,
+/// a in R⊕, e, Earth day in h, bound leftovers in M_Moon)`, or `None` when no
+/// named Moon survives.
+type Outcome = Option<(f64, f64, f64, f64, f64)>;
+
+/// Print a trace row every this many steps after the impact (`MOON_TRACE=1`).
+const TRACE_EVERY: usize = 500;
+
+fn ensemble_run(eps: f64, gas_years: Option<f64>, trace: bool) -> Outcome {
+    let sc = scenarios::find_scenario("moon_impact").expect("moon_impact scenario");
+    let mut b = Bodies::with_capacity(0);
+    sc.spawn(&mut b);
+    let _ = sc.apply(&mut b);
+    for v in &mut b.vx {
+        *v *= 1.0 + eps;
+    }
+    let mut steps = 0;
+    while b.stats.impacts == 0 && steps < 20_000 {
+        advance(&mut b, DT);
+        steps += 1;
+    }
+    // `MOON_GAS_YEARS` replaces the impact's own gas window, measured from the
+    // impact. Every gas-phase pass reads the same deadline.
+    if let Some(y) = gas_years {
+        b.disk_gas_until = b.time + y * SECONDS_PER_GYR / 1e9 / time_unit_s();
+    }
+    let t_impact = b.time;
+    let gas_end = b.disk_gas_until;
+    let mut since = 0;
+    // Windowed jump detector: the Moon's orbit is only ~3 base steps, so an
+    // encounter spreads a drop over several steps. Compare a across
+    // `JUMP_WINDOW` steps and follow the closest rubble body through it.
+    let mut win: Option<Window> = None;
+    while b.time < gas_end && steps < 400_000 {
+        if trace && win.is_none() {
+            win = Window::open(&b);
+        }
+        advance(&mut b, DT);
+        steps += 1;
+        since += 1;
+        if trace {
+            if let Some(w) = win.as_mut() {
+                w.observe(&b);
+            }
+            if since % JUMP_WINDOW == 0
+                && let Some(w) = win.take()
+            {
+                w.close(&b, eps, t_impact);
+            }
+            if since % TRACE_EVERY == 0 {
+                trace_row(&b, eps, t_impact);
+            }
+        }
+    }
+    b.refresh_parent_cache();
+    let find =
+        |name: &str| (0..b.len()).find(|&i| !b.dead[i] && b.name[i].as_deref() == Some(name));
+    let (e, moon) = (find("Earth")?, find("Moon")?);
+    let o = orbit_info(&b, moon, e);
+    if !o.bound {
+        return None;
+    }
+    let left: f64 = (0..b.len())
+        .filter(|&i| {
+            !b.dead[i]
+                && i != moon
+                && b.origin[i] == BodyOrigin::ImpactDebris
+                && orbit_info(&b, i, e).bound
+        })
+        .map(|i| b.m[i])
+        .sum();
+    Some((
+        b.m[moon] / LUNAR,
+        o.semi_major / R_EARTH_GM,
+        o.ecc,
+        spin_period_s(&b, e) / 3600.0,
+        // An empty f64 sum is -0.0; normalise it for the printed rows.
+        left / LUNAR + 0.0,
+    ))
+}
+
+/// One trace row (read-only: refreshing the parent cache here would perturb
+/// the chaotic run being traced): years since the impact, the named Moon's id, mass, a, e and
+/// spin/synchronous ratio, and the bound debris inside and outside its orbit.
+fn trace_row(b: &Bodies, eps: f64, t_impact: f64) {
+    let yr = (b.time - t_impact) * time_unit_s() / (SECONDS_PER_GYR / 1e9);
+    let find =
+        |name: &str| (0..b.len()).find(|&i| !b.dead[i] && b.name[i].as_deref() == Some(name));
+    let (Some(e), Some(moon)) = (find("Earth"), find("Moon")) else {
+        println!("MOON,trace,{eps:.3e},{yr:.3},none");
+        return;
+    };
+    let o = orbit_info(b, moon, e);
+    let (mut inner, mut outer) = (0.0, 0.0);
+    for i in 0..b.len() {
+        if b.dead[i] || i == moon || b.origin[i] != BodyOrigin::ImpactDebris {
+            continue;
+        }
+        let oi = orbit_info(b, i, e);
+        if !oi.bound {
+            continue;
+        }
+        if oi.semi_major < o.semi_major {
+            inner += b.m[i];
+        } else {
+            outer += b.m[i];
+        }
+    }
+    let sync = b.spin_mag(moon) / super::super::tides::corotation_spin(b, e, moon, o.semi_major);
+    println!(
+        "MOON,trace,{eps:.3e},{yr:.3},{},{:.4},{:.3},{:.4},{sync:.2},{:.4},{:.4}",
+        b.id[moon],
+        b.m[moon] / LUNAR,
+        o.semi_major / R_EARTH_GM,
+        o.ecc,
+        inner / LUNAR,
+        outer / LUNAR,
+    );
+}
+
+const JUMP_WINDOW: usize = 20;
+
+/// One detector window: the Moon's id and a at its start, the collision
+/// counters, and the closest rubble approach seen inside it.
+struct Window {
+    moon: u64,
+    a0: f64,
+    counters: (u64, u64, u64),
+    /// `(distance in mutual Hill radii, partner id, partner a at the start)`.
+    closest: Option<(f64, u64, f64)>,
+}
+
+fn earth_moon(b: &Bodies) -> Option<(usize, usize)> {
+    let find =
+        |name: &str| (0..b.len()).find(|&i| !b.dead[i] && b.name[i].as_deref() == Some(name));
+    Some((find("Earth")?, find("Moon")?))
+}
+
+impl Window {
+    fn open(b: &Bodies) -> Option<Self> {
+        let (e, moon) = earth_moon(b)?;
+        Some(Window {
+            moon: b.id[moon],
+            a0: orbit_info(b, moon, e).semi_major,
+            counters: (b.stats.bounces, b.stats.merges, b.stats.coalesces),
+            closest: None,
+        })
+    }
+
+    fn observe(&mut self, b: &Bodies) {
+        let (Some((e, _)), Some(moon)) = (earth_moon(b), b.index_of_id(self.moon)) else {
+            return;
+        };
+        let rm = ((b.x[moon] - b.x[e]).powi(2)
+            + (b.y[moon] - b.y[e]).powi(2)
+            + (b.z[moon] - b.z[e]).powi(2))
+        .sqrt();
+        for i in 0..b.len() {
+            if b.dead[i] || i == moon || !b.origin[i].is_rubble() {
+                continue;
+            }
+            let d = ((b.x[i] - b.x[moon]).powi(2)
+                + (b.y[i] - b.y[moon]).powi(2)
+                + (b.z[i] - b.z[moon]).powi(2))
+            .sqrt();
+            let rh = rm * ((b.m[moon] + b.m[i]) / (3.0 * b.m[e])).cbrt();
+            let k = d / rh;
+            if self.closest.is_none_or(|c| k < c.0) {
+                let a = orbit_info(b, i, e).semi_major;
+                // Keep the partner's a from the first time it is the closest.
+                let a_start = match self.closest {
+                    Some((_, id, a0)) if id == b.id[i] => a0,
+                    _ => a,
+                };
+                self.closest = Some((k, b.id[i], a_start));
+            }
+        }
+    }
+
+    fn close(self, b: &Bodies, eps: f64, t_impact: f64) {
+        let Some((e, moon)) = earth_moon(b) else {
+            return;
+        };
+        if b.id[moon] != self.moon {
+            return;
+        }
+        let a1 = orbit_info(b, moon, e).semi_major;
+        if !((a1 - self.a0).abs() > 0.05 * self.a0) {
+            return;
+        }
+        let yr = (b.time - t_impact) * time_unit_s() / (SECONDS_PER_GYR / 1e9);
+        let (bounces, merges, coalesces) = self.counters;
+        let partner = self.closest.map_or("none".to_string(), |(k, id, pa0)| {
+            b.index_of_id(id)
+                .map_or(format!("{k:.2} r_H, partner gone"), |i| {
+                    format!(
+                        "{k:.2} r_H, partner {:.4} lunar a {:.3}->{:.3}",
+                        b.m[i] / LUNAR,
+                        pa0 / R_EARTH_GM,
+                        orbit_info(b, i, e).semi_major / R_EARTH_GM
+                    )
+                })
+        });
+        println!(
+            "MOON,jump,{eps:.3e},{yr:.4},a {:.3}->{:.3},m {:.4},bounces +{},merges +{},coalesces +{},closest {partner}",
+            self.a0 / R_EARTH_GM,
+            a1 / R_EARTH_GM,
+            b.m[moon] / LUNAR,
+            b.stats.bounces - bounces,
+            b.stats.merges - merges,
+            b.stats.coalesces - coalesces,
+        );
+    }
+}
+
+/// Clears the probe's per-pass switches if it panics part-way.
+struct PassesOn;
+
+impl Drop for PassesOn {
+    fn drop(&mut self) {
+        super::super::disk_drag::PASS_OFF.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+#[test]
+fn moon_calibration_ensemble() {
+    let Some(n) = std::env::var("MOON_ENSEMBLE")
+        .ok()
+        .and_then(|s| s.parse::<usize>().ok())
+    else {
+        return;
+    };
+    let step = env_f64("MOON_EPS_STEP").unwrap_or(1e-13);
+    let jobs = std::env::var("MOON_JOBS")
+        .ok()
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(4)
+        .clamp(1, n.max(1));
+    let _mode = physical();
+    // The production scenario runs with disk drag on (`Scenario::apply`'s
+    // `disk_drag`); `_drag` holds the process-wide switch for the batch.
+    let _drag = DiskDragMode::set(true);
+    let (resolution, st_used, _overrides) = overrides();
+    let gas_years = env_f64("MOON_GAS_YEARS");
+    let trace = std::env::var("MOON_TRACE").ok().as_deref() == Some("1");
+    let mut outcomes: Vec<(f64, Outcome)> = Vec::with_capacity(n);
+    let eps: Vec<f64> = (0..n).map(|k| k as f64 * step).collect();
+    for batch in eps.chunks(jobs) {
+        let done: Vec<(f64, Outcome)> = std::thread::scope(|s| {
+            let handles: Vec<_> = batch
+                .iter()
+                .map(|&e| s.spawn(move || (e, ensemble_run(e, gas_years, trace))))
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().expect("ensemble run panicked"))
+                .collect()
+        });
+        for (e, o) in &done {
+            match o {
+                Some((m, a, ecc, day, left)) => println!(
+                    "MOON,ensemble,{e:.3e},{m:.4},{a:.3},{ecc:.4},{day:.2},{left:.4},{resolution:.2},{st_used:.3}"
+                ),
+                None => println!("MOON,ensemble,{e:.3e},none,,,,,{resolution:.2},{st_used:.3}"),
+            }
+        }
+        outcomes.extend(done);
+    }
+    let ok: Vec<_> = outcomes.iter().filter_map(|(_, o)| *o).collect();
+    let col = |f: fn(&(f64, f64, f64, f64, f64)) -> f64| {
+        let mut v: Vec<f64> = ok.iter().map(f).collect();
+        v.sort_by(f64::total_cmp);
+        v
+    };
+    let stat = |name: &str, v: Vec<f64>| {
+        if v.is_empty() {
+            return;
+        }
+        let med = if v.len() % 2 == 1 {
+            v[v.len() / 2]
+        } else {
+            0.5 * (v[v.len() / 2 - 1] + v[v.len() / 2])
+        };
+        println!(
+            "MOON,summary,{name},median {med:.3},min {:.3},max {:.3}",
+            v[0],
+            v[v.len() - 1]
+        );
+    };
+    println!(
+        "MOON,summary,runs {n},moons {},resolution {resolution:.2},stokes {st_used:.3},eps step {step:.1e},gas years {}",
+        ok.len(),
+        gas_years.map_or("impact".to_string(), |y| format!("{y}"))
+    );
+    stat("mass_lunar", col(|o| o.0));
+    stat("a_re", col(|o| o.1));
+    stat("ecc", col(|o| o.2));
+    stat("day_h", col(|o| o.3));
+    stat("left_lunar", col(|o| o.4));
+    stat("moon_plus_left", col(|o| o.0 + o.4));
+}
+
+/// `MOON_PROBE=eps,years,steps`: run the production scenario to `years` after
+/// the impact, then step `steps` more from that same state five times — as is,
+/// with each of disk drag, the satellite torque and the pebble pass switched
+/// off alone (`disk_drag::PASS_OFF`), and with the whole disk-drag family off —
+/// printing the Moon's orbit, parent and cached children every step. This is
+/// how the stale-parent drag kick and the annulus-averaged pebble kick were
+/// isolated. Honours `MOON_GAS_YEARS`.
+#[test]
+fn moon_calibration_probe() {
+    let Ok(spec) = std::env::var("MOON_PROBE") else {
+        return;
+    };
+    let p: Vec<f64> = spec
+        .split(',')
+        .map(|s| s.parse().expect("probe number"))
+        .collect();
+    let (eps, years, n) = (p[0], p[1], p[2] as usize);
+    let _mode = physical();
+    let drag = DiskDragMode::set(true);
+    let _passes = PassesOn;
+    let sc = scenarios::find_scenario("moon_impact").expect("moon_impact scenario");
+    let mut b = Bodies::with_capacity(0);
+    sc.spawn(&mut b);
+    let _ = sc.apply(&mut b);
+    for v in &mut b.vx {
+        *v *= 1.0 + eps;
+    }
+    while b.stats.impacts == 0 {
+        advance(&mut b, DT);
+    }
+    if let Some(y) = env_f64("MOON_GAS_YEARS") {
+        b.disk_gas_until = b.time + y * SECONDS_PER_GYR / 1e9 / time_unit_s();
+    }
+    let yr_tu = SECONDS_PER_GYR / 1e9 / time_unit_s();
+    let t_impact = b.time;
+    while b.time < t_impact + years * yr_tu {
+        advance(&mut b, DT);
+    }
+    let start = b.clone();
+    let row = |b: &Bodies, tag: &str, k: usize| {
+        let Some((e, moon)) = earth_moon(b) else {
+            println!("MOON,probe,{tag},{k},none");
+            return;
+        };
+        let o = orbit_info(b, moon, e);
+        let par = b
+            .parent_cache
+            .get(moon)
+            .copied()
+            .flatten()
+            .map_or("none".to_string(), |h| {
+                format!("{}{}", b.id[h], if h == e { "(Earth)" } else { "" })
+            });
+        let kids: Vec<usize> = (0..b.len())
+            .filter(|&i| !b.dead[i] && b.parent_cache.get(i).copied().flatten() == Some(moon))
+            .collect();
+        let kid = kids.iter().map(|&i| {
+            let d = ((b.x[i] - b.x[moon]).powi(2)
+                + (b.y[i] - b.y[moon]).powi(2)
+                + (b.z[i] - b.z[moon]).powi(2))
+            .sqrt();
+            let ob = orbit_info(b, i, moon);
+            let fresh = find_parent(b, i).map_or("none".to_string(), |p| {
+                if p == moon {
+                    "Moon".to_string()
+                } else if p == e {
+                    "Earth".to_string()
+                } else {
+                    format!("{:?}", b.kind[p])
+                }
+            });
+            format!(
+                "[{:.4} lunar d {:.1} R_moon bound {} e {:.2} fresh parent {fresh} cache valid {}]",
+                b.m[i] / LUNAR,
+                d / b.r[moon],
+                ob.bound,
+                ob.ecc,
+                b.parent_cache_valid
+            )
+        });
+        let kid: Vec<String> = kid.collect();
+        println!(
+            "MOON,probe,{tag},{k},a {:.4},e {:.4},r {:.3},m {:.4},parent {par},spin/sync {:.2},Earth day {:.2},children {} {}",
+            o.semi_major / R_EARTH_GM,
+            o.ecc,
+            o.dist / R_EARTH_GM,
+            b.m[moon] / LUNAR,
+            b.spin_mag(moon) / super::super::tides::corotation_spin(b, e, moon, o.semi_major),
+            spin_period_s(b, e) / 3600.0,
+            kids.len(),
+            kid.join(" "),
+        );
+    };
+    let mut on = start.clone();
+    for k in 0..n {
+        advance(&mut on, DT);
+        row(&on, "on", k);
+    }
+    // One variant per disk pass switched off (bit 0 drag, 1 torque, 2 pebbles).
+    for (bit, tag) in [(1u8, "nodrag"), (2, "notorque"), (4, "nopebble")] {
+        super::super::disk_drag::PASS_OFF.store(bit, std::sync::atomic::Ordering::Relaxed);
+        let mut v = start.clone();
+        for k in 0..n {
+            advance(&mut v, DT);
+            row(&v, tag, k);
+        }
+    }
+    super::super::disk_drag::PASS_OFF.store(0, std::sync::atomic::Ordering::Relaxed);
+    drop(drag);
+    let _nodrag = DiskDragMode::set(false);
+    let mut off = start;
+    for k in 0..n {
+        advance(&mut off, DT);
+        row(&off, "dragoff", k);
+    }
 }

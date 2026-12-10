@@ -26,6 +26,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 static DISK_DRAG: AtomicBool = AtomicBool::new(false);
 
+/// Test-only per-pass switches for the calibration probe: bit 0 disables
+/// `disk_drag`, bit 1 `disk_satellite_torque`, bit 2 the pebble pass.
+#[cfg(test)]
+pub(crate) static PASS_OFF: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+#[cfg(test)]
+pub(crate) fn pass_off(bit: u8) -> bool {
+    PASS_OFF.load(Ordering::Relaxed) & bit != 0
+}
+
 /// Turn the protolunar-disk drag on or off. A process-wide physics switch like
 /// the gas disk and the physical/accelerated mode, saved in `AppSave`.
 pub fn set_disk_drag(on: bool) {
@@ -82,6 +92,10 @@ const DISK_TORQUE_MAX_FRAC: f64 = 0.01;
 /// The draining disk hands its angular momentum to the satellite, which
 /// recedes while the disk spirals in (calibrated to Salmon & Canup 2012).
 pub(super) fn disk_satellite_torque(b: &mut Bodies, dt: f64) {
+    #[cfg(test)]
+    if pass_off(2) {
+        return;
+    }
     if !disk_drag_enabled() || !(dt > 0.0) || !(b.time < b.disk_gas_until) {
         return;
     }
@@ -298,6 +312,10 @@ pub(super) fn live_moon_guard(b: &mut Bodies) {
 /// what a circumplanetary disk is made of; an ordinary spawned moon, a belt
 /// body or interplanetary debris is left alone.
 pub(super) fn disk_drag(b: &mut Bodies, dt: f64) {
+    #[cfg(test)]
+    if pass_off(1) {
+        return;
+    }
     if !disk_drag_enabled() || !(dt > 0.0) {
         return;
     }

@@ -37,6 +37,10 @@ const PEBBLE_FEED_HILL: f64 = 3.0;
 const PEBBLE_TRACER_FLOOR: f64 = 1e-7;
 
 pub(super) fn pebble_accretion(b: &mut Bodies, dt: f64) {
+    #[cfg(test)]
+    if super::disk_drag::pass_off(4) {
+        return;
+    }
     if !disk_drag_enabled() || !(dt > 0.0) {
         return;
     }

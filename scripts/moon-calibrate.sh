@@ -4,11 +4,17 @@
 #   scripts/moon-calibrate.sh --case A E TILT M_IMPACTOR
 #   scripts/moon-calibrate.sh --assembly A E TILT M_IMPACTOR
 #   scripts/moon-calibrate.sh --grid
+#   scripts/moon-calibrate.sh --ensemble N
 #
 # `--case` runs the adaptive phase search and prints one geometry row.
 # `--assembly` runs the same search and then the full live gas-end assembly.
 # `--grid` sweeps the A/E/TILT lists below (override with MOON_A_LIST,
 # MOON_E_LIST, MOON_TILT_LIST, MOON_M_IMPACTOR) and prints a CSV to stdout.
+#
+# `--ensemble N` runs the production scenario to the gas end N times with the
+# initial vx nudged by k*MOON_EPS_STEP (default 1e-13) and prints each run and
+# the median/min/max; the assembly is chaotic, so judge a change on this, not
+# on one run. MOON_JOBS (default 4) caps the concurrent runs.
 #
 # The library test is `moon_calibration_search`; it reads MOON_SEARCH and
 # MOON_ASSEMBLY and is a no-op when they are unset. MOON_PROTO, MOON_PHASE,
@@ -51,8 +57,14 @@ case "${1:-}" in
             done
         done
         ;;
+    --ensemble)
+        [[ $# -eq 2 ]] || { echo "usage: $0 --ensemble N" >&2; exit 2; }
+        MOON_ENSEMBLE="$2" cargo test --release --lib --quiet --locked -- \
+            --exact physics::tests::moon_calibration::moon_calibration_ensemble --nocapture 2>&1 |
+            grep '^MOON,' || true
+        ;;
     *)
-        echo "usage: $0 --case A E TILT M | --assembly A E TILT M | --grid" >&2
+        echo "usage: $0 --case A E TILT M | --assembly A E TILT M | --grid | --ensemble N" >&2
         exit 2
         ;;
 esac
