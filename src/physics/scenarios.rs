@@ -193,7 +193,7 @@ pub const SCENARIOS: &[Scenario] = &[
     Scenario {
         slug: "moon_impact",
         name: "Moon-forming impact",
-        description: "A Mars-mass Theia hits the young Earth at 45°. Glowing debris clumps into a Moon within weeks; the molten disk inside the Roche limit then feeds it new moonlets for centuries. Speed up after impact.",
+        description: "A Mars-mass Theia hits the young Earth at 45°. Glowing debris builds most of the Moon within a decade; the molten disk inside the Roche limit then feeds it new moonlets for centuries. Speed up after impact.",
         settings: ScenarioSettings {
             // Theia falls in over ~150 days. At 0.25x (about 6 days per wall
             // second) that is a 25-second approach. The app does not change the
@@ -225,11 +225,15 @@ pub const SCENARIOS: &[Scenario] = &[
         description: "A giant planet spirals inward through a young star's gas disk.",
         settings: ScenarioSettings {
             // A 0.5 Myr star still has a real (age-based) gas disk: disk_level
-            // = exp(-0.5/2) = 0.78. The migration 3 -> 0.05 AU then takes
-            // ~40 yr of simulated time, so 16x gives a ~37 s demo. The forced
+            // = exp(-0.5/2) = 0.78. Gap-opening (Type II) migration from 3 AU
+            // takes a few 10⁵ yr; migration runs on the stellar-evolution
+            // clock, which also disperses the disk, so a 10⁴ aging multiplier
+            // compresses both together into ~40 yr of simulated time (the disk
+            // ages ~0.4 Myr meanwhile). 16x gives a ~40 s demo. The forced
             // `gas_disk` switch is not needed, and the age-based disk is the
             // physical one.
             speed: 16.0,
+            aging_mult: 1e4,
             gas_disk: false,
             focus: Some("Giant"),
             ..ScenarioSettings::DEFAULT
@@ -241,9 +245,12 @@ pub const SCENARIOS: &[Scenario] = &[
         name: "Algol-type mass transfer",
         description: "A compact Algol-type binary: the evolved donor overflows its Roche lobe onto a main-sequence companion.",
         settings: ScenarioSettings {
-            // The envelope transfer takes ~100 days of simulated time; at
-            // 0.25x (about 6 days per wall second) that is a ~17-second demo.
+            // Roche-lobe transfer runs on the stellar-evolution clock: its rapid
+            // phase is capped by the donor's thermal (Kelvin–Helmholtz) rate,
+            // ~1.4e-7 M☉/yr, so it takes a few Myr. A 3×10⁶ aging multiplier
+            // compresses it into ~200 simulated days, ~16 s at 0.25x.
             speed: 0.25,
+            aging_mult: 3e6,
             mass_transfer: true,
             focus: Some("Donor"),
             ..ScenarioSettings::DEFAULT
@@ -254,7 +261,7 @@ pub const SCENARIOS: &[Scenario] = &[
     Scenario {
         slug: "stellar_death",
         name: "Stellar death",
-        description: "A Sun-like star near the end of its life swells, swallows an inner planet and sheds its envelope.",
+        description: "A Sun-like red giant swells, swallows its inner planet and sheds its envelope as a white dwarf; the outer planet's orbit widens as the star loses mass.",
         settings: ScenarioSettings {
             speed: 1.0,
             aging_mult: 1e8,
@@ -269,11 +276,14 @@ pub const SCENARIOS: &[Scenario] = &[
     Scenario {
         slug: "black_hole_accretion",
         name: "Black-hole accretion",
-        description: "A donor star feeds a 10 M☉ black hole through Roche-lobe overflow.",
+        description: "An aging giant overflows its Roche lobe onto a 10 M☉ black hole, which swallows the gas below its Eddington limit.",
         settings: ScenarioSettings {
-            // The donor strips to its remnant floor in ~11.4 yr; at 2x that
-            // was an 83-second wait, at 4x it is ~42 s.
+            // The donor's growth up the asymptotic giant branch drives the
+            // transfer, so it runs on the evolution clock: a 3×10⁷ aging
+            // multiplier strips the envelope in ~10 simulated years (~40 s at
+            // 4x). The hole accretes below its Eddington rate throughout.
             speed: 4.0,
+            aging_mult: 3e7,
             mass_transfer: true,
             focus: Some("Donor"),
             ..ScenarioSettings::DEFAULT
@@ -283,7 +293,7 @@ pub const SCENARIOS: &[Scenario] = &[
     Scenario {
         slug: "core_collapse_supernova",
         name: "Core-collapse supernova",
-        description: "An 18 M☉ star ends its life in a supernova, leaving a neutron star and ejecting a wide companion.",
+        description: "An 18 M☉ red supergiant ends its life in a Type II supernova, leaving a neutron star and setting a wide companion loose.",
         settings: ScenarioSettings {
             speed: 1.0,
             aging_mult: 1e5,
@@ -1583,13 +1593,15 @@ fn build_stellar_death(b: &mut Bodies) -> Vec<String> {
     let sun = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
     b.name[sun] = Some("Sun".to_string());
     let t_ms = star_lifetime_gyr(BodyKind::Star, M_SUN_ME);
-    set_star_age(b, sun, t_ms * (1.0 + EVO_POST_MS_FRAC * 0.82));
+    // Start on the red giant branch at ~0.4 AU (85 R☉), so the star visibly
+    // grows past the inner planet. Starting on the asymptotic giant branch at
+    // 1.07 AU put the 0.8 AU planet inside the star at t = 0.
+    set_star_age(b, sun, t_ms * (1.0 + EVO_POST_MS_FRAC * 0.58));
     let p = super::presets::push_orbit(b, sun, 1.2, 0.03, 1.0, 0.0);
     b.name[p] = Some("Planet".to_string());
-    // A second, inner planet is swallowed as the envelope reaches ~0.8 AU.
-    // That engulfment goes through the ordinary contact test: the star's
-    // current radius is its contact radius, so the growing AGB envelope
-    // reaches the planet.
+    // A second, inner planet is swallowed as the envelope reaches ~0.8 AU,
+    // about ten seconds in. That engulfment goes through the ordinary contact
+    // test: the star's current radius is its contact radius.
     let inner = super::presets::push_orbit(b, sun, 0.8, 0.03, 1.0, 0.0);
     b.name[inner] = Some("Inner planet".to_string());
     finish(b);
@@ -1627,10 +1639,11 @@ fn build_core_collapse_supernova(b: &mut Bodies) -> Vec<String> {
     let m = 18.0 * M_SUN_ME;
     let star = b.push(0.0, 0.0, 0.0, 0.0, m, BodyKind::Star);
     b.name[star] = Some("Progenitor".to_string());
-    // 90% of the way through the post-MS phase: a compact Wolf-Rayet star
-    // (≈90 R☉), with ~0.06 Myr left before core collapse. `set_star_age`
-    // applies the model's wind mass (~14.8 M☉) so the pre-SN state is
-    // internally consistent.
+    // 90% of the way through the post-MS phase: a red supergiant (~800 R☉),
+    // with ~0.06 Myr left before core collapse. A single 18 M☉ star keeps its
+    // hydrogen envelope to the end (Wolf–Rayet stars need ~25 M☉ or more), so
+    // this is a Type II-P progenitor. `set_star_age` applies the model's wind
+    // mass (~14.8 M☉) so the pre-SN state is internally consistent.
     let t_ms = star_lifetime_gyr(BodyKind::Star, m);
     set_star_age(b, star, t_ms * (1.0 + EVO_POST_MS_FRAC_MASSIVE * 0.9));
     // A 1 M☉ companion at 50 AU. The sudden 14.8 -> 1.67 M☉ loss unbinds it;

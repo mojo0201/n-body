@@ -813,7 +813,7 @@ pub fn advance_run(
         account_gw_loss(b, dt);
         tidal_dissipation(b, dt);
         yarkovsky(b, dt);
-        gas_disk_migration(b, dt);
+        super::migration::live_gas_disk_migration(b, dt);
         disk_drag(b, dt);
         disk_satellite_torque(b, dt);
         pebble::pebble_accretion(b, dt);

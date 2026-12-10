@@ -3288,7 +3288,8 @@ fn every_scenario_spawns_a_usable_world() {
     let mut b = Bodies::with_capacity(0);
     death.spawn(&mut b);
     assert_eq!(b.kind.iter().position(|k| *k == BodyKind::Star), Some(0));
-    assert_eq!(phase_of(&b, 0), Some(StellarPhase::AsymptoticGiant));
+    // It opens on the red giant branch, inside the inner planet's orbit.
+    assert_eq!(phase_of(&b, 0), Some(StellarPhase::RedGiant));
 
     let hole = find_scenario("black_hole_accretion").unwrap();
     let mut b = Bodies::with_capacity(0);
@@ -4481,9 +4482,12 @@ fn moon_impact_angular_momentum_is_accounted() {
     eprintln!("disk L share {:.3} (table target {target:.3})", disk / pair);
 }
 
-/// The Algol donor must transfer its envelope all the way to the mass reversal:
-/// with the post-MS radius anchored on the initial mass, the donor strips to its
-/// remnant floor (~0.52 M☉) while the companion grows past it (~1.55 M☉).
+/// The Algol donor transfers its envelope through the mass reversal on the
+/// conservative track: the period dips to its minimum at q = 1 and then
+/// grows as `P ∝ (M_d M_a)⁻³`, the orbit stays circular, and the donor ends as
+/// a lobe-filling subgiant near 0.6 M☉ (the rapid phase stops once the lobe
+/// has grown back to the donor's radius) with the gainer near 1.48 M☉.
+/// Measured: 0.744 → 0.706 (minimum) → 1.27 d, e 0.0000.
 #[test]
 fn algol_scenario_reverses_the_mass_ratio() {
     let _mode = physical();
@@ -4491,33 +4495,56 @@ fn algol_scenario_reverses_the_mass_ratio() {
     let mut b = Bodies::with_capacity(0);
     sc.spawn(&mut b);
     sc.apply(&mut b);
-    for _ in 0..1_500 {
+    let period = |b: &Bodies| {
+        let d = scenario_body(b, "Donor");
+        let c = scenario_body(b, "Companion");
+        let o = orbit_info(b, c, d);
+        let p = std::f64::consts::TAU * (o.semi_major.powi(3) / (G * (b.m[d] + b.m[c]))).sqrt();
+        (p * time_unit_s() / 86_400.0, o.ecc, b.m[d] * b.m[c])
+    };
+    let (p0, _, prod0) = period(&b);
+    let mut p_min = p0;
+    let mut e_max: f64 = 0.0;
+    for _ in 0..2_400 {
         advance(&mut b, DT);
+        let (p, e, _) = period(&b);
+        p_min = p_min.min(p);
+        e_max = e_max.max(e);
     }
     let donor = scenario_body(&b, "Donor");
     let companion = scenario_body(&b, "Companion");
     let (md, mc) = (b.m[donor] / M_SUN_ME, b.m[companion] / M_SUN_ME);
+    let (p1, _, prod1) = period(&b);
+    let conservative = p0 * (prod0 / prod1).powi(3);
     eprintln!(
-        "Algol after transfer: donor {md:.3} M_sun ({:?}), companion {mc:.3} M_sun",
-        b.kind[donor]
+        "Algol after transfer: donor {md:.3} M_sun ({:?}), companion {mc:.3} M_sun, \
+         P {p0:.3} -> min {p_min:.3} -> {p1:.3} d (conservative {conservative:.3}), e max {e_max:.4}",
+        super::super::evolution::phase_of(&b, donor)
     );
     assert_eq!(b.stats.merges, 0, "the pair merged instead of transferring");
     assert!(
         md < mc,
         "the mass ratio did not reverse: {md:.3} vs {mc:.3}"
     );
-    assert!(md < 0.6, "the donor was not stripped: {md:.3} M_sun");
+    assert!((0.5..0.7).contains(&md), "donor {md:.3} M_sun");
     assert!(mc > 1.4, "the companion gained too little: {mc:.3} M_sun");
     assert_eq!(
         b.kind[donor],
-        BodyKind::WhiteDwarf,
-        "the stripped donor is not a WD"
+        BodyKind::Star,
+        "the Algol donor is still a star"
+    );
+    assert!(b.rlof[donor], "the donor no longer fills its lobe");
+    assert!(
+        e_max < 0.01,
+        "the transfer made the orbit eccentric: e {e_max:.4}"
     );
     assert!(
-        b.events
-            .iter()
-            .any(|e| e.text.contains("began transferring mass")),
-        "no transfer event"
+        p_min < 0.98 * p0,
+        "no period minimum at q = 1: {p_min:.3} d"
+    );
+    assert!(
+        (p1 / conservative - 1.0).abs() < 0.02,
+        "P {p1:.3} vs conservative {conservative:.3} d"
     );
 }
 
@@ -4561,8 +4588,9 @@ fn black_hole_scenario_starts_at_the_model_mass() {
     );
 }
 
-/// The black-hole demo must strip the donor to its remnant floor in a demo
-/// lifetime. Measured: a 0.503 M☉ WD and a 10.09 M☉ hole after ~11.4 yr.
+/// The black-hole demo must strip the donor toward its remnant floor in a demo
+/// lifetime, with the hole accreting below its Eddington rate (the donor's
+/// growth on the 3×10⁷ evolution clock drives the transfer).
 #[test]
 fn black_hole_scenario_strips_the_donor() {
     let _mode = physical();
@@ -4590,6 +4618,14 @@ fn black_hole_scenario_strips_the_donor() {
     assert!(
         b.kind[donor] == BodyKind::WhiteDwarf || b.m[donor] < 0.55 * M_SUN_ME,
         "the donor was not stripped"
+    );
+    // In real time (the evolution clock) the hole never beats Eddington.
+    let real_yr = b.time * time_unit_s() / (SECONDS_PER_GYR / 1e9) * clock_speedup(&b);
+    let edd = super::super::evolution::eddington_rate(&b, hole);
+    assert!(
+        gain / real_yr <= edd,
+        "BH accretion {:.2e} vs Eddington {edd:.2e} M_sun/yr",
+        gain / real_yr
     );
 }
 
@@ -4622,7 +4658,8 @@ fn stellar_death_scenario_planet_survives_the_agb() {
         o.ecc, o.bound
     );
     assert!(o.bound, "the planet was ejected");
-    assert!((1.4..=1.8).contains(&a), "planet a {a:.3} AU");
+    // Slow (adiabatic) mass loss keeps a·M fixed: 1.2 AU × 0.833/0.503.
+    assert!((1.9..=2.1).contains(&a), "planet a {a:.3} AU");
 }
 
 /// The forced-gas-disk hot-Jupiter demo must reach the 0.05 AU cavity and

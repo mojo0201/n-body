@@ -223,6 +223,7 @@ pub fn star_state(m_init: f64, m: f64, age_gyr: f64) -> StarState {
             * R_SUN_GM;
         let r_wr = (10.0 * R_SUN_GM).max(r0 * 0.5);
         let t_wr = 80_000.0;
+        let wr_frac = wr_start_frac(m_init);
         if p < EVO_SUBGIANT_FRAC_MASSIVE {
             let q = p / EVO_SUBGIANT_FRAC_MASSIVE;
             (
@@ -230,9 +231,8 @@ pub fn star_state(m_init: f64, m: f64, age_gyr: f64) -> StarState {
                 t0 + (t_sg - t0) * smoothstep(q),
                 StellarPhase::Subgiant,
             )
-        } else if p < EVO_WR_FRAC_MASSIVE {
-            let q =
-                (p - EVO_SUBGIANT_FRAC_MASSIVE) / (EVO_WR_FRAC_MASSIVE - EVO_SUBGIANT_FRAC_MASSIVE);
+        } else if p < wr_frac || wr_frac >= 1.0 {
+            let q = (p - EVO_SUBGIANT_FRAC_MASSIVE) / (wr_frac - EVO_SUBGIANT_FRAC_MASSIVE);
             (
                 smooth_r(r_sg, r_rsg, q),
                 t_sg + (EVO_SUPERGIANT_T - t_sg) * smoothstep(q),
@@ -321,6 +321,17 @@ pub(super) fn star_mass_at(m_init: f64, age_gyr: f64) -> f64 {
 /// Non-stars return `None`. This mirrors `star_state`'s branch choice,
 /// so callers that only need the phase skip the (more expensive)
 /// radius/luminosity computation.
+/// Post-MS progress at which a massive star becomes a Wolf–Rayet star, or 1
+/// (never) below `EVO_WR_MIN_M`: those stars keep their red-supergiant
+/// envelope to core collapse.
+fn wr_start_frac(m_init: f64) -> f64 {
+    if m_init >= EVO_WR_MIN_M {
+        EVO_WR_FRAC_MASSIVE
+    } else {
+        1.0
+    }
+}
+
 pub fn phase_of(b: &Bodies, i: usize) -> Option<StellarPhase> {
     if b.kind[i] != BodyKind::Star {
         return None;
@@ -334,7 +345,7 @@ pub fn phase_of(b: &Bodies, i: usize) -> Option<StellarPhase> {
     Some(if b.m_init[i] >= EVO_MASSIVE_M {
         if p < EVO_SUBGIANT_FRAC_MASSIVE {
             StellarPhase::Subgiant
-        } else if p < EVO_WR_FRAC_MASSIVE {
+        } else if p < wr_start_frac(b.m_init[i]) || wr_start_frac(b.m_init[i]) >= 1.0 {
             StellarPhase::RedSupergiant
         } else {
             StellarPhase::WolfRayet
@@ -532,17 +543,20 @@ pub(super) fn add_mass_to_star(b: &mut Bodies, i: usize, dm: f64) {
     }
 }
 
-/// Move `dm` from donor `d` to accretor `a`.
+/// Move `dm` from donor `d` to accretor `a`, of which the accretor keeps
+/// `dm_acc` (≤ `dm`; a compact accretor is Eddington-limited, see
+/// `eddington_rate`). The rest leaves the system from the accretor with its
+/// orbital motion ("isotropic re-emission", the standard model of the outflow
+/// a super-Eddington accretor drives).
 ///
-/// Compact accretors (WD, NS, BH) retain only `MT_EFF_COMPACT`; the
-/// rest is carried out of the system by the donor's wind (not tracked).
-///
-/// Momentum bookkeeping: the accretor absorbs the incoming mass at the
-/// donor's velocity. Because the mass moves along the line of centers,
-/// that transfer would change the system's angular momentum, so an
-/// equal-and-opposite corrective impulse is applied to donor and
-/// accretor to cancel the change. Linear and angular momentum are both
-/// conserved as a result.
+/// The orbit responds as orbit-averaged transfer does: the pair's
+/// centre-of-mass momentum and its orbital angular momentum change only by
+/// what the lost mass carries, and the relative orbit keeps its eccentricity,
+/// orientation and phase. Conservative transfer therefore follows
+/// `a ∝ (M_d M_a)⁻²` and leaves a circular binary circular. A per-step
+/// momentum kick (the earlier scheme) moved a few per cent of the donor every
+/// ~1/7 of an Algol orbit and pumped e to ~0.3; real Roche-lobe binaries are
+/// circular.
 ///
 /// After the transfer, the accretor's fate is checked:
 ///   * super-Chandrasekhar white dwarf → Type Ia supernova (destroyed);
@@ -550,44 +564,72 @@ pub(super) fn add_mass_to_star(b: &mut Bodies, i: usize, dm: f64) {
 ///   * brown dwarf crossing the hydrogen-burning limit → ignites.
 ///
 /// Returns true if the accretor was destroyed.
-pub(super) fn transfer_mass(b: &mut Bodies, d: usize, a: usize, dm: f64) -> bool {
-    let eff = if matches!(
-        b.kind[a],
-        BodyKind::WhiteDwarf | BodyKind::NeutronStar | BodyKind::BlackHole
-    ) {
-        MT_EFF_COMPACT
+pub(super) fn transfer_mass(b: &mut Bodies, d: usize, a: usize, dm: f64, dm_acc: f64) -> bool {
+    let dm_acc = dm_acc.clamp(0.0, dm);
+    let lost = dm - dm_acc;
+    let (md, ma) = (b.m[d], b.m[a]);
+    let mt = md + ma;
+    let m_d = md - dm;
+    let m_a = ma + dm_acc;
+    let mt2 = m_d + m_a;
+    let pd = [b.x[d], b.y[d], b.z[d]];
+    let pa = [b.x[a], b.y[a], b.z[a]];
+    let vd = [b.vx[d], b.vy[d], b.vz[d]];
+    let va = [b.vx[a], b.vy[a], b.vz[a]];
+    let mut com = [0.0; 3];
+    let mut vcom = [0.0; 3];
+    let mut r = [0.0; 3];
+    let mut v = [0.0; 3];
+    for k in 0..3 {
+        // The lost mass leaves from the accretor with its velocity.
+        com[k] = (md * pd[k] + ma * pa[k] - lost * pa[k]) / mt2;
+        vcom[k] = (md * vd[k] + ma * va[k] - lost * va[k]) / mt2;
+        r[k] = pd[k] - pa[k];
+        v[k] = vd[k] - va[k];
+    }
+    let h = [
+        r[1] * v[2] - r[2] * v[1],
+        r[2] * v[0] - r[0] * v[2],
+        r[0] * v[1] - r[1] * v[0],
+    ];
+    let hm = h[0].hypot(h[1]).hypot(h[2]);
+    // Orbital angular momentum, J = μ h, less what the lost mass carries. The
+    // accretor sits at -(m_d/M) r from the centre of mass, so the loss is
+    // parallel to h; the M/M' factor is the exact shift of the centre of
+    // mass when that mass is removed.
+    let mu = md * ma / mt;
+    let mu2 = m_d * m_a / mt2;
+    let j2 = mu - lost * (md / mt).powi(2) * mt / mt2;
+    let h2 = j2 / mu2 * hm;
+    // Same conic: r scales with the semi-latus rectum p = h²/(GM) and v with
+    // √(GM/p), which keeps e and the true anomaly.
+    let (kr, kv) = if hm > 0.0 && h2 > 0.0 && mt2 > 0.0 {
+        let kr = (h2 / hm).powi(2) * mt / mt2;
+        (kr, (mt2 / mt / kr).sqrt())
     } else {
-        1.0
+        (1.0, 1.0)
     };
-    let dm_acc = dm * eff;
-    let m_d = b.m[d] - dm;
-    let m_a_old = b.m[a];
-    let m_a = m_a_old + dm_acc;
-    let (vdx, vdy, vdz) = (b.vx[d], b.vy[d], b.vz[d]);
-
-    // New accretor velocity from momentum mixing.
-    let vax = (m_a_old * b.vx[a] + dm_acc * vdx) / m_a;
-    let vay = (m_a_old * b.vy[a] + dm_acc * vdy) / m_a;
-    let vaz = (m_a_old * b.vz[a] + dm_acc * vdz) / m_a;
-
-    // Tangential component of the donor velocity relative to the
-    // accretor, used to build the corrective impulse pair.
-    let sx = b.x[d] - b.x[a];
-    let sy = b.y[d] - b.y[a];
-    let sz = b.z[d] - b.z[a];
-    let s = sx.hypot(sy).hypot(sz).max(1e-12);
-    let (hx, hy, hz) = (sx / s, sy / s, sz / s);
-    let along = vdx * hx + vdy * hy + vdz * hz;
-    let px = dm_acc * (vdx - along * hx);
-    let py = dm_acc * (vdy - along * hy);
-    let pz = dm_acc * (vdz - along * hz);
-
-    b.vx[d] += px / m_d;
-    b.vy[d] += py / m_d;
-    b.vz[d] += pz / m_d;
-    b.vx[a] = vax - px / m_a;
-    b.vy[a] = vay - py / m_a;
-    b.vz[a] = vaz - pz / m_a;
+    let (fd, fa) = (m_a / mt2, m_d / mt2);
+    let new_pd: [f64; 3] = std::array::from_fn(|k| com[k] + fd * kr * r[k]);
+    let new_pa: [f64; 3] = std::array::from_fn(|k| com[k] - fa * kr * r[k]);
+    b.x[d] = new_pd[0];
+    b.y[d] = new_pd[1];
+    b.z[d] = new_pd[2];
+    b.x[a] = new_pa[0];
+    b.y[a] = new_pa[1];
+    b.z[a] = new_pa[2];
+    b._px[d] += new_pd[0] - pd[0];
+    b._py[d] += new_pd[1] - pd[1];
+    b._pz[d] += new_pd[2] - pd[2];
+    b._px[a] += new_pa[0] - pa[0];
+    b._py[a] += new_pa[1] - pa[1];
+    b._pz[a] += new_pa[2] - pa[2];
+    b.vx[d] = vcom[0] + fd * kv * v[0];
+    b.vy[d] = vcom[1] + fd * kv * v[1];
+    b.vz[d] = vcom[2] + fd * kv * v[2];
+    b.vx[a] = vcom[0] - fa * kv * v[0];
+    b.vy[a] = vcom[1] - fa * kv * v[1];
+    b.vz[a] = vcom[2] - fa * kv * v[2];
 
     b.set_mass(d, m_d);
     if b.kind[a] == BodyKind::Star {
@@ -623,6 +665,50 @@ pub(super) fn transfer_mass(b: &mut Bodies, d: usize, a: usize, dm: f64) -> bool
         _ => {}
     }
     false
+}
+
+/// Simulation time `dt` in years.
+fn years(dt: f64) -> f64 {
+    dt * time_unit_s() / (SECONDS_PER_GYR / 1e9)
+}
+
+/// Kelvin–Helmholtz time of star `i`, in years: `G M² / (R L)`.
+fn kelvin_helmholtz_yr(b: &Bodies, i: usize) -> f64 {
+    let m = b.m[i] / M_SUN_ME;
+    let r = b.r[i] / R_SUN_GM;
+    let l = luminosity_of(b, i);
+    let t = KH_TIME_SUN_YR * m * m / (r * l);
+    if t > 0.0 { t } else { f64::INFINITY }
+}
+
+/// Eddington-limited accretion rate of body `i`, in M☉/yr. The radiative
+/// efficiency is `η = GM/(Rc²)` for a white dwarf or neutron star and 0.1
+/// for a black hole (a thin disk to the innermost stable orbit). A 10 M☉ hole
+/// takes ~2.6e-7 M☉/yr, a 1.4 M☉ neutron star ~2e-8, a 0.6 M☉ white dwarf
+/// ~1e-5.
+pub fn eddington_rate(b: &Bodies, i: usize) -> f64 {
+    let eta = match b.kind[i] {
+        BodyKind::BlackHole => 0.1,
+        _ => {
+            let c = c_sim();
+            (G * b.m[i] / (b.r[i] * c * c)).clamp(1e-5, 0.4)
+        }
+    };
+    EDDINGTON_MDOT_PER_MSUN / eta * (b.m[i] / M_SUN_ME)
+}
+
+/// Most mass accretor `a` can take in `dt`: unlimited for a star, the
+/// Eddington rate (on the evolution clock) for a white dwarf, neutron star or
+/// black hole. The excess is blown out of the system.
+fn accretion_cap(b: &Bodies, a: usize, dt: f64) -> f64 {
+    if matches!(
+        b.kind[a],
+        BodyKind::WhiteDwarf | BodyKind::NeutronStar | BodyKind::BlackHole
+    ) {
+        eddington_rate(b, a) * M_SUN_ME * years(dt) * clock_speedup(b)
+    } else {
+        f64::INFINITY
+    }
 }
 
 /// Least mass the donor can reach before transfer stalls.
@@ -726,10 +812,18 @@ pub(super) fn mass_transfer_step(b: &mut Bodies, dt: f64) -> bool {
         let room = (b.m[d] - floor).max(0.0);
         let t_dyn = (rd.powi(3) / (G * b.m[d])).sqrt();
         let rate = MT_RATE_COEFF * b.m[d] / t_dyn * x.powi(3);
-        let dm = (rate * dt).min(MT_MAX_FRAC_PER_STEP * b.m[d]).min(room);
+        // Physical ceiling: the donor's thermal (Kelvin–Helmholtz) rate, on
+        // the evolution clock. Below it the transfer regulates itself through
+        // the orbit: it runs only as fast as the donor's growth and the lobe's
+        // response keep it overflowing.
+        let thermal = clock_speedup(b) * years(dt) * b.m[d] / kelvin_helmholtz_yr(b, d);
+        let dm = (rate * dt)
+            .min(MT_MAX_FRAC_PER_STEP * b.m[d])
+            .min(room)
+            .min(thermal);
         if dm > 0.0 {
             mark_energy(b);
-            if transfer_mass(b, d, a, dm) {
+            if transfer_mass(b, d, a, dm, accretion_cap(b, a, dt).min(dm)) {
                 destroyed = true;
             }
             changed = true;

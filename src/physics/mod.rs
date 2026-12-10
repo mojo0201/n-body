@@ -440,6 +440,11 @@ pub const EVO_AGB_FRAC_LOW: f64 = 0.70;
 pub const EVO_SUBGIANT_FRAC_MASSIVE: f64 = 0.20;
 /// Post-MS progress where a red supergiant becomes a Wolf–Rayet star.
 pub const EVO_WR_FRAC_MASSIVE: f64 = 0.80;
+/// Least initial mass of a single star that sheds its hydrogen envelope and
+/// becomes a Wolf–Rayet star (~25 M☉ at solar metallicity; Crowther 2007,
+/// Ekström et al. 2012). Lighter massive stars (8–25 M☉) die as red
+/// supergiants in Type II-P supernovae (Smartt 2009).
+pub const EVO_WR_MIN_M: f64 = 25.0 * M_SUN_ME;
 
 /// Fraction of its mass a massive star loses in winds before it explodes.
 pub const EVO_WIND_LOSS_MASSIVE: f64 = 0.2;
@@ -515,9 +520,27 @@ pub const MT_RATE_COEFF: f64 = 10.0;
 /// A donor loses at most this fraction of its mass in one step.
 pub const MT_MAX_FRAC_PER_STEP: f64 = 0.02;
 
-/// Fraction of the transferred mass that a white dwarf, neutron star or black
-/// hole keeps (the rest is ejected from the system).
-pub const MT_EFF_COMPACT: f64 = 0.5;
+/// `G M☉² / (R☉ L☉)` in years: the Kelvin–Helmholtz time of the Sun. A
+/// donor cannot give up mass faster than `M / τ_KH` for long: its envelope
+/// would fall out of thermal equilibrium (the rapid phase of Algol transfer
+/// runs at about this rate).
+pub const KH_TIME_SUN_YR: f64 = 3.14e7;
+
+/// Electron-scattering Eddington accretion rate per solar mass at an
+/// efficiency of 1, in M☉/yr: `4πG M☉ / (κ c)` with κ = 0.34 cm²/g. Divide
+/// by the accretor's radiative efficiency η.
+pub const EDDINGTON_MDOT_PER_MSUN: f64 = 2.59e-9;
+
+/// Speed of the stellar-evolution clock relative to real time, never below 1.
+/// The slow processes the stars and their disks drive (Roche-lobe transfer,
+/// gas-disk migration) run on this clock, so an aging multiplier compresses
+/// them together with the evolution that drives them, and the app's default
+/// 1× is real time.
+pub fn clock_speedup(b: &Bodies) -> f64 {
+    let real = time_unit_s() / SECONDS_PER_GYR;
+    let f = b.evolution_rate / real;
+    if f > 1.0 { f } else { 1.0 }
+}
 
 /// A star can only overflow if a companion is within this many stellar radii.
 pub const MT_NEAR_RADII: f64 = 25.0;

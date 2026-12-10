@@ -125,11 +125,37 @@ fn al_low_mass_late_phases_are_ordered_and_continuous() {
     assert!(agb.temperature < rgb.temperature);
 }
 
-/// Massive stars go subgiant → red supergiant → Wolf–Rayet. The stripped
-/// envelope is hot, compact and still luminous.
+/// A single star of 8–25 M☉ keeps its red-supergiant envelope to core
+/// collapse (the Type II-P progenitors of Smartt 2009); it never becomes a
+/// Wolf–Rayet star.
+#[test]
+fn al_mid_mass_massive_star_dies_a_red_supergiant() {
+    let m = 18.0 * M_SUN_ME;
+    let t_ms = star_lifetime_gyr(BodyKind::Star, m);
+    let post = t_ms * EVO_POST_MS_FRAC_MASSIVE;
+    let at = |q: f64| star_state(m, m * 0.8, t_ms + post * q);
+    let early = at(0.5);
+    let late = at(0.999);
+    assert_eq!(early.phase, StellarPhase::RedSupergiant);
+    assert_eq!(late.phase, StellarPhase::RedSupergiant);
+    let r_sun = late.radius_gm / R_SUN_GM;
+    assert!(
+        (500.0..=1500.0).contains(&r_sun),
+        "pre-collapse radius {r_sun:.0} R_sun"
+    );
+    assert!(
+        late.temperature < 4500.0,
+        "pre-collapse T {}",
+        late.temperature
+    );
+    assert!(late.radius_gm >= early.radius_gm);
+}
+
+/// Massive stars above ~25 M☉ go subgiant → red supergiant → Wolf–Rayet. The
+/// stripped envelope is hot, compact and still luminous.
 #[test]
 fn al_massive_late_phases_include_wolf_rayet() {
-    let m = 20.0 * M_SUN_ME;
+    let m = 30.0 * M_SUN_ME;
     let t_ms = star_lifetime_gyr(BodyKind::Star, m);
     let post = t_ms * EVO_POST_MS_FRAC_MASSIVE;
     let at = |q: f64| star_state(m, m * 0.8, t_ms + post * q);
@@ -409,11 +435,11 @@ fn al_roche_lobe_matches_eggleton() {
 // ---------------------------------------------------------------------------
 
 /// `transfer_mass` must conserve linear and angular momentum *of the
-/// whole system*, accounting for the fraction of the transferred mass
-/// that is carried away by the donor's wind (fraction `1 − MT_EFF_COMPACT`,
-/// travelling at the donor's velocity). The test builds a non-trivial
-/// two-body configuration (non-zero positions and velocities, off-axis)
-/// so that a bug that forgets one of the two impulses will show up.
+/// whole system*, accounting for the part of the transferred mass the
+/// accretor does not keep, which leaves from the accretor with its velocity
+/// (isotropic re-emission). The test builds a non-trivial two-body
+/// configuration (non-zero positions and velocities, off-axis), so a slip in
+/// the centre-of-mass or orbital bookkeeping shows up.
 #[test]
 fn al_transfer_conserves_momentum_and_angular_momentum() {
     let mut b = Bodies::with_capacity(2);
@@ -430,13 +456,16 @@ fn al_transfer_conserves_momentum_and_angular_momentum() {
     };
     let before = totals(&b);
     let dm = 0.01 * M_SUN_ME;
-    assert!(!transfer_mass(&mut b, d, a, dm), "under Chandrasekhar");
+    assert!(
+        !transfer_mass(&mut b, d, a, dm, 0.5 * dm),
+        "under Chandrasekhar"
+    );
     let after = totals(&b);
-    // The mass lost from the system moves with the donor's velocity,
-    // so add its (would-be) contribution back before comparing.
-    let lost = dm * (1.0 - MT_EFF_COMPACT);
-    let (px, py) = (after.0 + lost * 1.0, after.1 + lost * 2.0);
-    let l = after.2 + lost * (10.0 * 2.0 - (-20.0) * 1.0);
+    // The mass lost from the system leaves from the accretor (100, 50) with
+    // its velocity (-3, 0.5): add its contribution back before comparing.
+    let lost = 0.5 * dm;
+    let (px, py) = (after.0 + lost * -3.0, after.1 + lost * 0.5);
+    let l = after.2 + lost * (100.0 * 0.5 - 50.0 * -3.0);
     let scale = before.0.abs().max(before.1.abs()).max(before.2.abs());
     assert!(
         (px - before.0).abs() < 1e-9 * scale,
@@ -451,6 +480,58 @@ fn al_transfer_conserves_momentum_and_angular_momentum() {
     assert!((l - before.2).abs() < 1e-9 * scale, "L {l} vs {}", before.2);
 }
 
+/// Orbit-averaged transfer keeps a circular binary circular and moves it
+/// along the conservative track `a ∝ (M_d M_a)⁻²` (orbital angular momentum
+/// conserved), in many small steps over a fraction of an orbit each. The
+/// old per-step momentum kick pumped an Algol's e to ~0.3.
+#[test]
+fn al_conservative_transfer_keeps_the_orbit_circular() {
+    let mut b = Bodies::with_capacity(2);
+    let au = au_in_gm();
+    let d = b.push(0.0, 0.0, 0.0, 0.0, 1.2 * M_SUN_ME, BodyKind::Star);
+    let a = super::super::presets::push_orbit(&mut b, d, 0.02, 0.0, 0.9 * M_SUN_ME, 0.0);
+    b.kind[a] = BodyKind::Star;
+    let sep0 = (b.x[a] - b.x[d]).hypot(b.y[a] - b.y[d]);
+    let prod0 = b.m[d] * b.m[a];
+    let m_tot = b.m[d] + b.m[a];
+    for _ in 0..200 {
+        let dm = 0.003 * M_SUN_ME;
+        transfer_mass(&mut b, d, a, dm, dm);
+        // As `evolve_stars` does after a transfer: the forces are stale.
+        compute_accel(&mut b);
+        advance(&mut b, DT * 0.1);
+    }
+    let o = orbit_info(&b, a, d);
+    let expect = sep0 * (prod0 / (b.m[d] * b.m[a])).powi(2);
+    assert!((b.m[d] + b.m[a] - m_tot).abs() < 1e-9 * m_tot, "mass");
+    assert!(o.ecc < 1e-3, "e {:.4}", o.ecc);
+    assert!(
+        (o.semi_major / expect - 1.0).abs() < 1e-3,
+        "a {:.5} AU vs conservative {:.5} AU",
+        o.semi_major / au,
+        expect / au
+    );
+}
+
+/// A black hole fed far above its Eddington rate keeps only the Eddington
+/// share; the rest is blown out of the system.
+#[test]
+fn al_black_hole_accretion_is_eddington_limited() {
+    let mut b = Bodies::with_capacity(2);
+    let h = b.push(0.0, 0.0, 0.0, 0.0, 10.0 * M_SUN_ME, BodyKind::BlackHole);
+    let rate = eddington_rate(&b, h);
+    assert!(
+        (2.0e-7..3.2e-7).contains(&rate),
+        "10 M_sun Eddington {rate:.2e} M_sun/yr"
+    );
+    let wd = b.push(1.0, 0.0, 0.0, 0.0, 0.6 * M_SUN_ME, BodyKind::WhiteDwarf);
+    let rate_wd = eddington_rate(&b, wd);
+    assert!(
+        (1e-6..1e-4).contains(&rate_wd),
+        "WD Eddington {rate_wd:.2e} M_sun/yr"
+    );
+}
+
 /// A WD that crosses the Chandrasekhar mass must explode as Type Ia:
 /// `transfer_mass` returns `true`, the body is flagged dead, and an
 /// event is logged. The 0.05 M☉ transfer × `MT_EFF_COMPACT` is enough
@@ -461,7 +542,7 @@ fn al_white_dwarf_crossing_the_limit_explodes() {
     let d = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
     let a = b.push(100.0, 0.0, 0.0, 0.0, 1.39 * M_SUN_ME, BodyKind::WhiteDwarf);
     assert!(
-        transfer_mass(&mut b, d, a, 0.05 * M_SUN_ME),
+        transfer_mass(&mut b, d, a, 0.05 * M_SUN_ME, 0.05 * M_SUN_ME),
         "should trigger Type Ia"
     );
     assert!(b.dead[a]);
@@ -975,7 +1056,7 @@ fn al_bd_ignites_when_crossing_the_hydrogen_limit() {
     let m_bd = (STAR_M_MIN - 0.001 * M_SUN_ME).max(1.0);
     let a = b.push(100.0, 0.0, 0.0, 0.0, m_bd, BodyKind::BrownDwarf);
     let dm = 0.01 * M_SUN_ME; // pushes it above STAR_M_MIN
-    assert!(!transfer_mass(&mut b, d, a, dm));
+    assert!(!transfer_mass(&mut b, d, a, dm, dm));
     assert_eq!(b.kind[a], BodyKind::Star);
     assert_eq!(b.age_gyr[a], 0.0);
     assert!(
@@ -986,9 +1067,6 @@ fn al_bd_ignites_when_crossing_the_hydrogen_limit() {
 }
 
 /// A neutron star that accretes past `NS_M_MAX` must collapse to a BH.
-/// The transfer amount is computed from the gap-to-limit divided by
-/// `MT_EFF_COMPACT` plus a margin, so the test is insensitive to the
-/// exact efficiency constant.
 #[test]
 fn al_ns_accreting_too_much_collapses_to_bh() {
     let mut b = Bodies::with_capacity(2);
@@ -1001,9 +1079,8 @@ fn al_ns_accreting_too_much_collapses_to_bh() {
         NS_M_MAX * 0.999,
         BodyKind::NeutronStar,
     );
-    // Enough mass (accounting for retention) to exceed the limit.
-    let dm = (NS_M_MAX - b.m[a]) / MT_EFF_COMPACT + 0.1 * M_SUN_ME;
-    assert!(!transfer_mass(&mut b, d, a, dm));
+    let dm = (NS_M_MAX - b.m[a]) + 0.1 * M_SUN_ME;
+    assert!(!transfer_mass(&mut b, d, a, dm, dm));
     assert_eq!(b.kind[a], BodyKind::BlackHole);
     assert!(
         b.events
@@ -1096,6 +1173,9 @@ fn al_type_ia_via_mass_transfer_step() {
     b.push(0.0, 0.0, 0.0, 0.0, m1, BodyKind::Star);
     b.push(sep, 0.0, 0.0, 0.0, m2_old, BodyKind::WhiteDwarf);
     b.mass_transfer = true;
+    // The transfer runs on the evolution clock (thermal and Eddington caps);
+    // a 10⁶ aging multiplier lets the ~10⁻³ M☉ arrive within a few steps.
+    set_evolution_rate(&mut b, evolution_rate_for_aging(1e6));
     compute_accel(&mut b);
     rebase_energy(&mut b);
 

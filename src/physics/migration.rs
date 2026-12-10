@@ -90,7 +90,48 @@ pub(super) fn migration_timescale(m: f64, a_au: f64) -> f64 {
 /// kinetic-energy change goes into `energy_offset`, and the host takes the
 /// opposite impulse so linear momentum is kept.
 pub(super) fn gas_disk_migration(b: &mut Bodies, dt: f64) {
-    apply_disk_torques(b, dt, None, 0.0, true);
+    apply_disk_torques(b, dt, None, 0.0, true, None);
+}
+
+/// Viscous time `1/(α h² Ω)` at 1 AU, in years, for α = 10⁻³ and h = 0.05: the
+/// rate a gap-opening (Type II) giant drifts with the disk's own accretion
+/// flow (Lin & Papaloizou 1986). It grows as `a^1.5`.
+const TAU_VISC_1AU_YR: f64 = 6.4e4;
+
+/// Local disk mass `4πΣa²` of the minimum-mass solar nebula at 1 AU, in M⊕
+/// (Σ = 1700 g/cm² · a^-1.5, so it grows as `a^0.5`). A giant heavier than
+/// this slows its own Type II drift (Syer & Clarke 1995).
+const DISK_LOCAL_MASS_1AU: f64 = 800.0;
+
+/// Physical migration time (time units) of a planet of `m` M⊕ at `a_au`: Type
+/// I below 100 M⊕ (`tau_a` without the speed-up), the viscous Type II time,
+/// slowed by the planet's inertia, above 300 M⊕, and a log blend between
+/// (the gap opens gradually). A Jupiter at 3 AU takes ~4×10⁵ yr.
+fn tau_physical(m: f64, a_au: f64) -> f64 {
+    let tau_i = TAU_I_REF / m.max(1e-3) * a_au;
+    if !(m > 100.0) {
+        return tau_i;
+    }
+    let yr = SECONDS_PER_GYR / 1e9 / time_unit_s();
+    let tau_ii =
+        TAU_VISC_1AU_YR * yr * a_au.powf(1.5) * (1.0 + m / (DISK_LOCAL_MASS_1AU * a_au.sqrt()));
+    let w = smoothstep01((m - 100.0) / 200.0);
+    (tau_i.ln() * (1.0 - w) + tau_ii.ln() * w).exp()
+}
+
+/// The live integrator's gas-disk migration: physical Type I/II times on the
+/// stellar-evolution clock (`clock_speedup`, the same clock that disperses
+/// the disk), with the fixed `MIGRATION_SPEEDUP` only in accelerated mode.
+/// Physical mode at the default 1× aging is real time. The spawn-time passes
+/// keep `gas_disk_migration`, so generated systems are unchanged.
+pub(super) fn live_gas_disk_migration(b: &mut Bodies, dt: f64) {
+    let boost = if physical_mode() {
+        1.0
+    } else {
+        MIGRATION_SPEEDUP
+    };
+    let speed = clock_speedup(b) * boost;
+    apply_disk_torques(b, dt, None, 0.0, true, Some(speed));
 }
 
 /// `gas_disk_migration` with the disk strength and planet selection exposed.
@@ -99,13 +140,16 @@ pub(super) fn gas_disk_migration(b: &mut Bodies, dt: f64) {
 /// host's age (`None` is the live/early-evolution path). Only planets of at
 /// least `min_mass` (M⊕) migrate. `damp_ecc = false` leaves the eccentricity
 /// damping out, which is what the spawn-time formation-history pass wants: it
-/// moves giants inward without circularising every orbit.
+/// moves giants inward without circularising every orbit. `physical =
+/// Some(speed)` uses the physical migration times divided by `speed` (the live
+/// path); `None` keeps the sped-up spawn-time times.
 pub(super) fn apply_disk_torques(
     b: &mut Bodies,
     dt: f64,
     level: Option<f64>,
     min_mass: f64,
     damp_ecc: bool,
+    physical: Option<f64>,
 ) {
     let n = b.len();
     if n < 2 || !b.parent_cache_valid {
@@ -151,7 +195,10 @@ pub(super) fn apply_disk_torques(
         // Torque switch-off at the inner edge (cavity).
         let a_in = (3.0 * b.r[h]).max(0.05 * au);
         let f_mig = smoothstep01((a_sma - a_in) / (0.3 * a_in));
-        let tau = tau_a(b.m[j], a_au.max(1e-3)) / g;
+        let tau = match physical {
+            Some(speed) => tau_physical(b.m[j], a_au.max(1e-3)) / speed,
+            None => tau_a(b.m[j], a_au.max(1e-3)),
+        } / g;
         let tau_e = tau / ECC_DAMP_RATIO;
         let v = v2.sqrt();
         let vr_dot = dvx * dx + dvy * dy + dvz * dz; // v·r
