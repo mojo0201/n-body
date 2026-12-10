@@ -958,11 +958,12 @@ pub const DISK_ACCRETION_WINDOW: f64 = 8_000.0 * DT;
 
 /// Base lifetime anchor of a circumplanetary impact-disk gas, in years. The
 /// actual lifetime scales with the disk mass and post-shock vapour fraction
-/// through `disk_gas_years`; this is the ~10 yr protolunar-disk anchor. The gas
-/// drives the disk drag and the pebble headwind. The live path's Moon
-/// completion now fires when the oligarch reaches its isolation mass (while the
-/// bound disk still exists), not when this gas lifetime expires; the drag's
-/// `disk_gas_until` remains the physical gas model input.
+/// through `disk_gas_years`. The anchor is the short end of the published
+/// range: Charnoz & Michaut (2015, Icarus 260, 440) condense the protolunar
+/// vapour in ~10 yr, while Salmon & Canup (2012, ApJ 760, 83) and Pahlevan &
+/// Stevenson (2007, EPSL 262, 438) give ~10^2 yr (up to 10^3 yr) for the
+/// vapour to cool or deplete. The gas drives the disk drag and the pebble
+/// headwind, and `Bodies::disk_gas_until` is the deadline it sets.
 pub const DISK_GAS_YEARS: f64 = 10.0;
 pub const DISK_GAS_MIN_MASS: f64 = 0.005;
 /// Gravitational-mass scale for pebble-fluid tracers.
@@ -1367,10 +1368,14 @@ pub(super) fn shock_temperature(e_heat: f64, m_tot: f64, t0: f64) -> f64 {
 }
 
 /// Gas lifetime of a disk in years. The base is the ~10 yr protolunar-disk
-/// anchor; the lifetime grows with the disk mass (a bigger disk holds its
-/// vapour longer) and with the vapour fraction, which is estimated from the
-/// post-shock temperature (silicate vaporisation starts ~1 500 K and is
-/// complete by ~4 000 K). Clamped to the plausible 5–40 yr range.
+/// anchor (`DISK_GAS_YEARS`); the lifetime grows with the disk mass (a bigger
+/// disk holds its vapour longer) and with the vapour fraction, which is
+/// estimated from the post-shock temperature (silicate vaporisation starts
+/// ~1 500 K and is complete by ~4 000 K). Clamped to 5–40 yr. The 40 yr cap
+/// is a model stability limit, not a physical one: the published lifetimes
+/// reach 10^2–10^3 yr, but a longer gas phase keeps the headwind draining the
+/// resolved disk and drags the assembled Moon into Earth (see the disk-drag
+/// notes in `src/physics/AGENTS.md`).
 pub(super) fn disk_gas_years(m_disk: f64, t_disk: f64) -> f64 {
     let mass = (m_disk / DISK_GAS_MIN_MASS).clamp(0.5, 2.0).sqrt();
     let vapor = ((t_disk - 1500.0) / 2500.0).clamp(0.0, 1.0);
