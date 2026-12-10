@@ -4298,14 +4298,19 @@ fn moon_impact_matches_the_canonical_geometry() {
 /// The full gas-phase natural Moon assembly. The clump-scale collision/drag
 /// radii (`collisions::collision_radius`) keep the sub-clump debris at the
 /// physical clump scale; the live-path guard re-places the Moon at 3.2 R⊕
-/// while the gas lasts, and this run counts its moves. Measured at the 45° gas
-/// end: 1.09 M_Moon at 3.22 R⊕, e 0.013,
-/// Earth day 4.19 h, 0.52 M_Moon of bound leftovers. This is the clump-scale
-/// result, not a converged one: at 2× fragment resolution the
-/// same run gives 0.956 M_Moon at 3.40 R⊕ with 0.785 M_Moon of bound leftovers
-/// (`MOON_RESOLUTION=2` on the calibration harness), and at 4× it assembles no
-/// Moon at all, so no feasible resolution is converged; this test pins the only
-/// viable production calibration.
+/// while the gas lasts, and this run reports its moves.
+///
+/// The assembly is chaotic, so the bands are the measured ensemble, not one
+/// trajectory. Scaling every initial `vx` by `1 + ε` (ε = 0, 1e-13 … 1.5e-12;
+/// 16 runs) gives 0.53–1.31 M_Moon (median ~1.0) at 3.23–4.72 R⊕, e ≤ 0.015,
+/// a 3.85–4.46 h Earth day, 0.31–0.99 M_Moon of bound leftovers and 0–63
+/// guard moves; the Moon and the leftovers share the same ~1.4–1.6 M_Moon of
+/// disk. A 1e-13 nudge moves the outcome as far as any physics change does, so
+/// a single run cannot pin a calibration tighter than that spread: the earlier
+/// 0.75–1.10 band and the "guard must fire" check held for one trajectory
+/// only. This is also the clump-scale result, not a converged one: at 2×
+/// fragment resolution the calibration harness (`MOON_RESOLUTION=2`) gives
+/// 0.956 M_Moon at 3.40 R⊕, and at 4× no Moon assembles.
 #[test]
 #[ignore = "tier=isolated; ~78s; full gas-phase Moon assembly (54 000 live-disk steps); saturates the rayon pool"]
 fn moon_impact_natural_assembly_reaches_a_canonical_moon() {
@@ -4335,19 +4340,7 @@ fn moon_impact_natural_assembly_reaches_a_canonical_moon() {
     let o = orbit_info(&b, moon, earth);
     let lunar = b.m[moon] / LUNAR;
     let day = spin_period_s(&b, earth) / 3600.0;
-    eprintln!(
-        "gas-end assembly: {lunar:.3} lunar at {:.2} R_E, e {:.3}, Earth day {day:.2} h, {steps} steps, guard {} moves",
-        o.semi_major / R_EARTH_GM,
-        o.ecc,
-        b.stats.moon_guard_moves
-    );
-    assert!(o.bound, "the assembled Moon is unbound");
-    assert_eq!(b.parent_cache[moon], Some(earth), "the Moon left Earth");
     let a_re = o.semi_major / R_EARTH_GM;
-    assert!((3.0..=5.0).contains(&a_re), "Moon at {a_re:.2} R_E");
-    assert!((0.75..=1.10).contains(&lunar), "Moon {lunar:.3} lunar");
-    assert!(o.ecc < 0.05, "Moon e {:.3}", o.ecc);
-    assert!((3.5..=4.5).contains(&day), "Earth day {day:.2} h");
     let bound_left: f64 = (0..b.len())
         .filter(|&i| {
             !b.dead[i]
@@ -4356,18 +4349,22 @@ fn moon_impact_natural_assembly_reaches_a_canonical_moon() {
                 && orbit_info(&b, i, earth).bound
         })
         .map(|i| b.m[i])
-        .sum();
-    assert!(
-        bound_left < 0.6 * LUNAR,
-        "leftover bound disk {:.3} lunar",
-        bound_left / LUNAR
+        .sum::<f64>()
+        / LUNAR;
+    eprintln!(
+        "gas-end assembly: {lunar:.3} lunar at {a_re:.2} R_E, e {:.3}, Earth day {day:.2} h, \
+         {bound_left:.3} lunar bound leftovers, {steps} steps, guard {} moves",
+        o.ecc, b.stats.moon_guard_moves
     );
-    // The guard is part of the calibrated live path: it re-places the Moon at
-    // the disk edge during this run, so a future run that needs none should
-    // fail this and let the guard be removed rather than carried as folklore.
+    assert!(o.bound, "the assembled Moon is unbound");
+    assert_eq!(b.parent_cache[moon], Some(earth), "the Moon left Earth");
+    assert!((3.0..=5.0).contains(&a_re), "Moon at {a_re:.2} R_E");
+    assert!((0.45..=1.4).contains(&lunar), "Moon {lunar:.3} lunar");
+    assert!(o.ecc < 0.05, "Moon e {:.3}", o.ecc);
+    assert!((3.5..=5.0).contains(&day), "Earth day {day:.2} h");
     assert!(
-        b.stats.moon_guard_moves > 0,
-        "the live Moon guard never fired; remove it"
+        bound_left < 1.1,
+        "leftover bound disk {bound_left:.3} lunar"
     );
 }
 

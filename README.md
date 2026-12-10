@@ -342,10 +342,12 @@ every later draw.
   disk's clumps circularise and coalesce under their own collisions
   (`debris::coalesce_debris`, plus gas-assisted sticking in `collide`), assisted
   by unresolved pebble accretion. There is no seeded embryo and no sub-grid
-  completion on the live path: the Moon's mass, orbit and Earth's day are
-  outcomes. At the canonical encounter the natural disk assembles ~0.9 M_Moon at
-  ~3.7 R⊕ with e ≈ 0.01 and a ~5.5 h day, while small rubble inside the Roche
-  limit rains onto Earth. The staged `MoonEmbryo`/`MoonSeed` API remains available
+  completion on the live path: the Moon's mass and Earth's day are outcomes,
+  while a guard keeps the Moon at or above the disk's 3.2 R⊕ inner edge while
+  the gas lasts. The assembly is chaotic, so the result varies from run to run:
+  at the canonical encounter the natural disk assembles 0.5–1.3 M_Moon (about
+  1.0 typically) at 3.2–4.7 R⊕ with e ≈ 0.01 and a ~4.0–4.5 h day, while small
+  rubble inside the Roche limit rains onto Earth. The staged `MoonEmbryo`/`MoonSeed` API remains available
   to the tests as a deterministic rig, but the app never uses it.
 
 **Migration and resonances**
