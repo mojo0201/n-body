@@ -246,9 +246,14 @@ pub fn surface_look(b: &Bodies, i: usize) -> SurfaceLook {
         BodyKind::Star => SurfaceLook::plain(Surface::Star, star_color(b, i)),
         BodyKind::BrownDwarf => {
             // Brown dwarfs are banded like giants and glow by their own heat.
+            // Their clouds are silicate and iron condensates (L) or clear (T),
+            // never Jupiter's brown ammonia belts: the bands are only darker
+            // and brighter stripes of the dwarf's own colour (Apai et al.
+            // 2017's banded variability).
             let c = crate::render::base_color(b, i);
-            let mut l = SurfaceLook::gas_giant(c, 120.0, seed);
+            let mut l = SurfaceLook::gas_giant(c, 1000.0, seed);
             l.params[0] = 0.3;
+            l.params[3] = 0.0;
             l.emissive = 1.0;
             l.mean = c;
             l.atm = NO_ATM;
@@ -1094,6 +1099,24 @@ mod tests {
             }
         }
         assert!((60..140).contains(&bright), "{bright} bright of {n}");
+    }
+
+    /// No rocky body is blue, and a brown dwarf's bands are its own colour,
+    /// not Jupiter's brown ammonia belts.
+    #[test]
+    fn rocks_are_not_blue_and_brown_dwarfs_have_no_ammonia_belts() {
+        let mut b = Bodies::with_capacity(0);
+        spawn_solar_system(&mut b);
+        b.refresh_parent_cache();
+        let e = named(&b, "Earth");
+        b.origin[e] = BodyOrigin::NearEarth;
+        let c = crate::render::base_color(&b, e);
+        assert!(c[2] < c[0], "rock is warmer than blue: {c:?}");
+        let k = b.push(0.0, 0.0, 0.0, 0.0, 15_000.0, BodyKind::BrownDwarf);
+        b.age_gyr[k] = 3.0;
+        let l = surface_look(&b, k);
+        assert_eq!(l.surface, Surface::GasGiant);
+        assert_eq!(l.params[3], 0.0, "{l:?}");
     }
 
     /// Pluto is stained with tholins; Europa, much closer in, is clean ice.

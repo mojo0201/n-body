@@ -911,15 +911,12 @@ pub(crate) fn base_color(b: &Bodies, i: usize) -> [f32; 3] {
                 BodyClass::M => [0.60, 0.60, 0.62],   // metallic: silvery
                 BodyClass::V => [0.55, 0.45, 0.35],   // basaltic: brown
                 BodyClass::Icy => [0.68, 0.78, 0.88], // ice: pale blue-white
-                // Impact and tidal rubble is rock, not a planet: the distance
-                // tint below made a fresh protolunar disk pale blue.
+                // Impact and tidal rubble is shocked basalt.
                 BodyClass::Rocky if b.origin[i].is_rubble() => BASALT,
-                BodyClass::Rocky => {
-                    // Inner planets keep the existing distance tint.
-                    let d = physics::host_distance(b, i) as f32;
-                    let t = (d / 800.0).clamp(0.0, 1.0);
-                    [0.4 + 0.4 * t, 0.6, 1.0 - 0.5 * t]
-                }
+                // Any other rocky body (a near-Earth object, or a planet the
+                // climate model cannot judge yet) is bare silicate rock. The
+                // old distance tint drew them pale blue, a colour no rock has.
+                BodyClass::Rocky => [0.50, 0.46, 0.41],
             }
         }
     }
