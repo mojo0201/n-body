@@ -327,7 +327,37 @@ fn moon_calibration_search() {
 /// One gas-end outcome of the production scenario: `(Moon mass in M_Moon,
 /// a in R⊕, e, Earth day in h, bound leftovers in M_Moon)`, or `None` when no
 /// named Moon survives.
-type Outcome = Option<(f64, f64, f64, f64, f64)>;
+/// One ensemble run's result. Masses in lunar masses, `a` in Earth radii.
+#[derive(Clone, Copy)]
+struct Run {
+    mass: f64,
+    a: f64,
+    ecc: f64,
+    day_h: f64,
+    /// Bound impact debris other than the Moon.
+    left: f64,
+    /// Moon mass gained after `LATE_AFTER_YEARS`, once the Roche-exterior
+    /// bodies have assembled (Salmon & Canup's stage 1 takes ~1 yr): the
+    /// growth the Roche-interior disk's moonlets drive.
+    late: f64,
+    /// Years from the impact to the first moonlet (NaN: none).
+    first_spawn_yr: f64,
+    /// Years from the impact to the end of the run.
+    years: f64,
+    /// Mass still in the inner disk at the end.
+    disk_left: f64,
+}
+
+type Outcome = Option<Run>;
+
+/// Default length of an ensemble run when `MOON_RUN_YEARS` is unset: the run
+/// ends when the gas is gone and the Roche-interior disk is spent, or at this
+/// many years after the impact.
+const RUN_YEARS_CAP: f64 = 400.0;
+
+/// The Moon's mass at this many years after the impact is the baseline for
+/// [`Run::late`].
+const LATE_AFTER_YEARS: f64 = 5.0;
 
 /// Print a trace row every this many steps after the impact (`MOON_TRACE=1`).
 const TRACE_EVERY: usize = 500;
@@ -354,15 +384,32 @@ fn ensemble_run(eps: f64, gas_years: Option<f64>, run_years: Option<f64>, trace:
     // `MOON_RUN_YEARS` keeps integrating past the gas end (years from the
     // impact), to follow the Moon and the leftover clumps once the gas is gone.
     let gas_end = b.disk_gas_until;
-    let end = run_years.map_or(gas_end, |y| {
-        gas_end.max(t_impact + y * SECONDS_PER_GYR / 1e9 / time_unit_s())
+    let yr = SECONDS_PER_GYR / 1e9 / time_unit_s();
+    let end = run_years.map_or(t_impact + RUN_YEARS_CAP * yr, |y| {
+        gas_end.max(t_impact + y * yr)
     });
+    // Without `MOON_RUN_YEARS` the run stops once the gas is gone and the
+    // Roche-interior disk has nothing left to spawn.
+    let done = |b: &Bodies| run_years.is_none() && b.time >= gas_end && b.inner_disk.is_none();
+    let moon_mass = |b: &Bodies| {
+        (0..b.len())
+            .find(|&i| !b.dead[i] && b.name[i].as_deref() == Some("Moon"))
+            .map_or(0.0, |i| b.m[i])
+    };
+    let mut first_spawn_yr = f64::NAN;
+    let mut m_early: Option<f64> = None;
     let mut since = 0;
     // Windowed jump detector: the Moon's orbit is only ~3 base steps, so an
     // encounter spreads a drop over several steps. Compare a across
     // `JUMP_WINDOW` steps and follow the closest rubble body through it.
     let mut win: Option<Window> = None;
-    while b.time < end && steps < 2_000_000 {
+    while b.time < end && steps < 2_000_000 && !done(&b) {
+        if first_spawn_yr.is_nan() && b.inner_disk.is_some_and(|d| d.spawned > 0) {
+            first_spawn_yr = (b.time - t_impact) / yr;
+        }
+        if m_early.is_none() && b.time >= t_impact + LATE_AFTER_YEARS * yr {
+            m_early = Some(moon_mass(&b));
+        }
         if trace && win.is_none() {
             win = Window::open(&b);
         }
@@ -400,14 +447,19 @@ fn ensemble_run(eps: f64, gas_years: Option<f64>, run_years: Option<f64>, trace:
         })
         .map(|i| b.m[i])
         .sum();
-    Some((
-        b.m[moon] / LUNAR,
-        o.semi_major / R_EARTH_GM,
-        o.ecc,
-        spin_period_s(&b, e) / 3600.0,
+    let m_first = m_early.unwrap_or(b.m[moon]);
+    Some(Run {
+        mass: b.m[moon] / LUNAR,
+        a: o.semi_major / R_EARTH_GM,
+        ecc: o.ecc,
+        day_h: spin_period_s(&b, e) / 3600.0,
         // An empty f64 sum is -0.0; normalise it for the printed rows.
-        left / LUNAR + 0.0,
-    ))
+        left: left / LUNAR + 0.0,
+        late: (b.m[moon] - m_first).max(0.0) / LUNAR,
+        first_spawn_yr,
+        years: (b.time - t_impact) / yr,
+        disk_left: b.inner_disk.map_or(0.0, |d| d.mass) / LUNAR,
+    })
 }
 
 /// One trace row (read-only: refreshing the parent cache here would perturb
@@ -594,17 +646,26 @@ fn moon_calibration_ensemble() {
         });
         for (e, o) in &done {
             match o {
-                Some((m, a, ecc, day, left)) => println!(
-                    "MOON,ensemble,{e:.3e},{m:.4},{a:.3},{ecc:.4},{day:.2},{left:.4},{resolution:.2},{st_used:.3}"
+                Some(r) => println!(
+                    "MOON,ensemble,{e:.3e},{:.4},{:.3},{:.4},{:.2},{:.4},{resolution:.2},{st_used:.3},{:.4},{:.1},{:.1},{:.4}",
+                    r.mass,
+                    r.a,
+                    r.ecc,
+                    r.day_h,
+                    r.left,
+                    r.late,
+                    r.first_spawn_yr,
+                    r.years,
+                    r.disk_left
                 ),
-                None => println!("MOON,ensemble,{e:.3e},none,,,,,{resolution:.2},{st_used:.3}"),
+                None => println!("MOON,ensemble,{e:.3e},none,,,,,{resolution:.2},{st_used:.3},,,,"),
             }
         }
         outcomes.extend(done);
     }
     let ok: Vec<_> = outcomes.iter().filter_map(|(_, o)| *o).collect();
-    let col = |f: fn(&(f64, f64, f64, f64, f64)) -> f64| {
-        let mut v: Vec<f64> = ok.iter().map(f).collect();
+    let col = |f: fn(&Run) -> f64| {
+        let mut v: Vec<f64> = ok.iter().map(f).filter(|v| v.is_finite()).collect();
         v.sort_by(f64::total_cmp);
         v
     };
@@ -628,12 +689,18 @@ fn moon_calibration_ensemble() {
         ok.len(),
         gas_years.map_or("impact".to_string(), |y| format!("{y}"))
     );
-    stat("mass_lunar", col(|o| o.0));
-    stat("a_re", col(|o| o.1));
-    stat("ecc", col(|o| o.2));
-    stat("day_h", col(|o| o.3));
-    stat("left_lunar", col(|o| o.4));
-    stat("moon_plus_left", col(|o| o.0 + o.4));
+    stat("mass_lunar", col(|o| o.mass));
+    stat("a_re", col(|o| o.a));
+    stat("a_over_roche", col(|o| o.a / 2.89));
+    stat("ecc", col(|o| o.ecc));
+    stat("day_h", col(|o| o.day_h));
+    stat("left_lunar", col(|o| o.left));
+    stat("moon_plus_left", col(|o| o.mass + o.left));
+    stat("late_lunar", col(|o| o.late));
+    stat("late_share", col(|o| o.late / o.mass.max(1e-12)));
+    stat("first_moonlet_yr", col(|o| o.first_spawn_yr));
+    stat("run_years", col(|o| o.years));
+    stat("disk_left_lunar", col(|o| o.disk_left));
 }
 
 /// `MOON_PROBE=eps,years,steps`: run the production scenario to `years` after

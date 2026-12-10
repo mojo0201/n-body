@@ -3644,9 +3644,10 @@ fn moon_disk_condenses_over_steps() {
 /// seeded embryo and no sub-grid completion, so this smoke checks the outcome
 /// the natural path must deliver within the early gas window: a bound lunar-
 /// scale satellite on a low-eccentricity orbit, an emergent ~4 h Earth day,
-/// and mass conservation. This 6000-step smoke (1.7 yr) reaches 0.67 M_Moon at
-/// 3.82 R_E, e 0.007, with a 4.13 h day; the full gas-era result is the
-/// ensemble pinned by `moon_impact_natural_assembly_reaches_a_canonical_moon`.
+/// and mass conservation. This 6000-step smoke (1.7 yr) reaches 0.53 M_Moon at
+/// 4.26 R_E, e 0.006, with a 3.98 h day; the gas-end result is pinned by
+/// `moon_impact_natural_assembly_reaches_a_canonical_moon` and the finished
+/// Moon by `moon_impact_inner_disk_era_completes_the_moon`.
 #[test]
 #[ignore = "tier=isolated; ~16s; natural Moon assembly smoke (6 000 live-disk steps); saturates the rayon pool"]
 fn moon_impact_natural_assembly_smoke() {
@@ -4300,14 +4301,14 @@ fn moon_impact_matches_the_canonical_geometry() {
 /// debris at the physical clump scale, and the molten disk's fluid Roche limit
 /// (`debris::disk_roche_limit`, ~2.9 R⊕) keeps clumps from sticking inside it.
 ///
-/// The assembly is chaotic, so the bands are the measured ensemble, not one
-/// trajectory. Scaling every initial `vx` by `1 + ε` (ε = 0, 1e-13 … 1.5e-12;
-/// 16 runs, `scripts/moon-calibrate.sh --ensemble 16`) gives 0.75–1.58 M_Moon
-/// (median 1.03) at 3.85–4.69 R⊕ (median 4.01), e 0.009–0.018, a 4.13–4.15 h
-/// Earth day and 0–0.87 M_Moon of bound leftovers; the Moon and the
-/// leftovers share ~1.56–1.62 M_Moon of disk. A 1e-13 nudge moves the outcome
-/// as far as any physics change does, so a single run cannot pin a calibration
-/// tighter than that spread. The lower a bound is the fluid Roche limit: a Moon
+/// This is the end of stage 1 of the Salmon & Canup (2012) assembly: most of
+/// the impact disk was seeded inside the Roche limit, so the Moon is still
+/// short of its final mass and the inner disk holds most of the rest. One run
+/// gives 0.79 M_Moon at 4.37 R⊕, e 0.009, a 3.95 h day, no bound leftovers and
+/// 0.88 M_Moon in the inner disk. The assembly is chaotic (a 1e-13 nudge to the
+/// initial velocities moves the outcome as far as any physics change does), so
+/// the bands are wide; the finished Moon's 16-run ensemble is quoted on
+/// `moon_impact_inner_disk_era_completes_the_moon`. The lower a bound is the fluid Roche limit: a Moon
 /// inside it is the failure the removed inner-edge guard used to paper over
 /// (its drops were a stale-parent drag kick and an annulus-averaged pebble
 /// kick, both fixed). This is the clump-scale result, not a converged one.
@@ -4356,15 +4357,91 @@ fn moon_impact_natural_assembly_reaches_a_canonical_moon() {
          {bound_left:.3} lunar bound leftovers, {steps} steps",
         o.ecc
     );
+    let inner = b.inner_disk.map_or(0.0, |d| d.mass) / LUNAR;
+    eprintln!("inner disk at the gas end: {inner:.3} lunar");
     assert!(o.bound, "the assembled Moon is unbound");
     assert_eq!(b.parent_cache[moon], Some(earth), "the Moon left Earth");
     assert!((3.0..=5.5).contains(&a_re), "Moon at {a_re:.2} R_E");
-    assert!((0.7..=1.6).contains(&lunar), "Moon {lunar:.3} lunar");
+    assert!((0.5..=1.2).contains(&lunar), "Moon {lunar:.3} lunar");
     assert!(o.ecc < 0.05, "Moon e {:.3}", o.ecc);
-    assert!((3.8..=4.5).contains(&day), "Earth day {day:.2} h");
+    assert!((3.4..=4.5).contains(&day), "Earth day {day:.2} h");
     assert!(
         bound_left < 1.0,
         "leftover bound disk {bound_left:.3} lunar"
+    );
+    // Stage 2: the Moon confines the Roche-interior disk, which is still
+    // most of its initial mass at the gas end.
+    assert!(
+        (0.5..=1.2).contains(&inner),
+        "inner disk {inner:.3} lunar at the gas end"
+    );
+}
+
+/// The whole three-stage assembly of Salmon & Canup (2012): the Roche-exterior
+/// bodies build most of the Moon within ~10 years, the Moon then confines the
+/// Roche-interior disk through its Lindblad resonances and recedes while the
+/// disk drains onto Earth, and after a few decades the disk spreads back past
+/// the Roche limit and feeds the Moon moonlets for centuries. Bands from the
+/// 16-run ensemble (`scripts/moon-calibrate.sh --ensemble 16`, run to 400
+/// years): 0.84–0.93 M_Moon at 4.69–4.96 R⊕, e 0.002–0.019, a 3.69–3.72 h day,
+/// 21–34 % of the Moon arriving after year 5 and ~0.10 M_Moon left in the
+/// inner disk; see `src/physics/AGENTS.md`.
+#[test]
+#[ignore = "tier=soak; ~480s; 400 years of the live Moon disk (1.4 million steps)"]
+fn moon_impact_inner_disk_era_completes_the_moon() {
+    let _mode = physical();
+    let sc = find_scenario("moon_impact").unwrap();
+    let mut b = Bodies::with_capacity(0);
+    sc.spawn(&mut b);
+    let run = sc.apply(&mut b);
+    let _drag = DiskDragMode::set(run.disk_drag);
+    let mut steps = 0;
+    while b.stats.impacts == 0 && steps < 20_000 {
+        advance(&mut b, DT);
+        steps += 1;
+    }
+    assert!(
+        b.stats.impacts > 0,
+        "Theia never produced a disruptive impact"
+    );
+    let yr = SECONDS_PER_GYR / 1e9 / time_unit_s();
+    let t_impact = b.time;
+    let disk0 = b.inner_disk.expect("the impact seeded no inner disk").mass / LUNAR;
+    let moon_mass = |b: &Bodies| b.m[scenario_body(b, "Moon")] / LUNAR;
+    let mut m10 = None;
+    while b.time < t_impact + 400.0 * yr {
+        advance(&mut b, DT);
+        if m10.is_none() && b.time >= t_impact + 10.0 * yr {
+            m10 = Some(moon_mass(&b));
+        }
+    }
+    b.refresh_parent_cache();
+    let earth = scenario_body(&b, "Earth");
+    let moon = scenario_body(&b, "Moon");
+    let o = orbit_info(&b, moon, earth);
+    let lunar = b.m[moon] / LUNAR;
+    let m10 = m10.unwrap();
+    let a_re = o.semi_major / R_EARTH_GM;
+    let day = spin_period_s(&b, earth) / 3600.0;
+    let d = b.inner_disk;
+    let (disk_left, spawned) = d.map_or((0.0, 0), |d| (d.mass / LUNAR, d.spawned));
+    eprintln!(
+        "inner-disk era: {disk0:.3} lunar disk -> Moon {m10:.3} at 10 yr, {lunar:.3} at 400 yr, \
+         a {a_re:.2} R_E, e {:.3}, day {day:.2} h, disk left {disk_left:.3}, {spawned} moonlets",
+        o.ecc
+    );
+    assert!(o.bound, "the Moon is unbound");
+    assert!((0.75..=1.1).contains(&lunar), "Moon {lunar:.3} lunar");
+    assert!((4.2..=5.5).contains(&a_re), "Moon at {a_re:.2} R_E");
+    assert!(o.ecc < 0.05, "Moon e {:.3}", o.ecc);
+    assert!((3.4..=4.2).contains(&day), "Earth day {day:.2} h");
+    assert!(
+        lunar - m10 > 0.05,
+        "the inner disk fed the Moon nothing after 10 yr ({m10:.3} -> {lunar:.3})"
+    );
+    assert!(
+        disk_left < 0.5 * disk0,
+        "the inner disk kept {disk_left:.3} of {disk0:.3} lunar"
     );
 }
 
