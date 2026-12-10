@@ -88,7 +88,8 @@ fn i_radius_laws() {
 ///
 /// Sources, in order: main sequence — Pecaut & Mamajek (2013) for the low-mass
 /// end, Schmidt-Kaler for the OB stars; white dwarfs — 40 Eri B, Procyon B
-/// and Sirius B (measured), plus zero-temperature C/O models at 1.4 M☉;
+/// Sirius B and ZTF J1901+1458 (measured), plus the zero-temperature
+/// Nauenberg C/O relation at 1.4 M☉;
 /// neutron stars — NICER PSR J0030+0451 and PSR J0740+6620; planets — the
 /// measured radii of Venus, Earth, Mars, Neptune, Saturn and Jupiter; brown
 /// dwarfs — field objects at the hydrogen and deuterium limits; black holes —
@@ -146,10 +147,19 @@ fn i_mass_radius_reference_table() {
         0.05,
         "Sirius B",
     );
-    // Near the Chandrasekhar limit the radius collapses (~3 900 km, where a
-    // non-relativistic R ∝ M^-1/3 would still give 5 700 km).
+    // ZTF J1901+1458: 1.33–1.37 M☉, 2 140 (+160/−230) km (Caiazzo et al.
+    // 2021), the most massive white dwarf with a measured radius.
+    close(
+        km(physical_radius(BodyKind::WhiteDwarf, 1.35 * M_SUN_ME)),
+        2_140.0,
+        0.08,
+        "ZTF J1901+1458",
+    );
+    // Near the Chandrasekhar limit the radius collapses to the zero-temperature
+    // Nauenberg value (~1 510 km at 1.4 M☉, where a non-relativistic
+    // R ∝ M^-1/3 would still give 5 700 km).
     let r_ch = km(physical_radius(BodyKind::WhiteDwarf, 1.4 * M_SUN_ME));
-    close(r_ch, 3_900.0, 0.05, "1.4 M☉ white dwarf");
+    close(r_ch, 1_510.0, 0.05, "1.4 M☉ white dwarf");
 
     // ---- Neutron stars -----------------------------------------------------
     // PSR J0030+0451 (1.44 M☉, 13.02 km) and PSR J0740+6620 (2.08 M☉, 12.39 km):

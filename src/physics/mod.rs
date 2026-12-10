@@ -271,21 +271,29 @@ pub const WD_M_MAX: f64 = 1.4 * M_SUN_ME;
 /// White dwarf mass–radius anchors: `(M / M☉, R / R⊕)`.
 ///
 /// The classic `R ∝ M^(-1/3)` law is the *non-relativistic* degenerate result
-/// and is much too shallow: real white dwarfs steepen toward `R ∝ M^(-0.8)` as
-/// the electrons go relativistic on the way to the Chandrasekhar limit. The
-/// middle anchors are measured objects — 40 Eri B (0.573 M☉, 8 600 km),
-/// Procyon B (0.592 M☉, 8 600 km) and Sirius B (1.017 M☉, 5 840 km); the ends
-/// come from zero-temperature carbon/oxygen models, with the high-mass branch
-/// flattened by finite temperature and partial crystallization (a pure
-/// Chandrasekhar model would give ~1 500 km at 1.4 M☉ instead of 3 900).
-pub const WD_R_TABLE: [(f64, f64); 7] = [
-    (0.20, 2.40), // 15 300 km
-    (0.40, 1.73), // 11 000 km
-    (0.60, 1.37), //  8 700 km
-    (0.80, 1.10), //  7 000 km
-    (1.00, 0.93), //  5 900 km
-    (1.20, 0.75), //  4 800 km
-    (1.40, 0.61), //  3 900 km
+/// and is much too shallow: the radius collapses as the electrons go
+/// relativistic on the way to the Chandrasekhar limit. The anchors are
+/// measured objects where they exist — 40 Eri B (0.573 M☉, 8 600 km),
+/// Procyon B (0.592 M☉, 8 600 km), Sirius B (1.017 M☉, 5 840 km) and
+/// ZTF J1901+1458 (1.33–1.37 M☉, 2 140 +160/−230 km; Caiazzo et al. 2021) —
+/// and above 1 M☉ otherwise the zero-temperature Nauenberg (1972) relation for
+/// a carbon/oxygen core (M_Ch = 1.44 M☉): 3 850 km at 1.2 M☉, 2 880 at 1.3,
+/// 2 290 at 1.35, 1 510 at 1.4. The rows sit a few per cent above it at 1.2
+/// and fade to it by 1.35, the way the finite-temperature correction does
+/// (Sirius B, at 25 000 K, is 9 % above the zero-temperature radius); a
+/// massive white dwarf's degenerate core is too stiff for its temperature to
+/// inflate it much, and crystallization does not enlarge it at all.
+pub const WD_R_TABLE: [(f64, f64); 10] = [
+    (0.20, 2.40),   // 15 300 km
+    (0.40, 1.73),   // 11 000 km
+    (0.60, 1.37),   //  8 700 km
+    (0.80, 1.10),   //  7 000 km
+    (1.00, 0.93),   //  5 900 km
+    (1.017, 0.917), // 5 840 km, Sirius B (measured)
+    (1.20, 0.628),  //  4 000 km
+    (1.30, 0.460),  //  2 930 km
+    (1.35, 0.345),  //  2 200 km, ZTF J1901+1458 (measured 2 140 km)
+    (1.40, 0.235),  //  1 500 km
 ];
 
 // ---- Neutron stars ---------------------------------------------------------
