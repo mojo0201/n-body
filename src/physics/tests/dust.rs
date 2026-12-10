@@ -399,6 +399,9 @@ fn grain_near_companion_star_is_removed() {
 /// sub-step loop.
 #[test]
 fn sequential_and_parallel_agree() {
+    // Both steps read the Poynting–Robertson boost, a process-wide mode
+    // switch; hold the mode lock so another test cannot flip it between them.
+    let _mode = accelerated();
     let make = |n: usize, seed: u128| -> (Bodies, DustField) {
         let mut b = Bodies::with_capacity(2);
         b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
