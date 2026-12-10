@@ -57,11 +57,21 @@ pub const EARLY_MAX_AGE_GYR: f64 = 0.5;
 
 /// Whether the system in `b` (its most massive host) is young enough to be
 /// an "early" system.
+///
+/// A remnant host never is: its `age_gyr` is the *cooling* age, so a white
+/// dwarf 0.1 Gyr past its progenitor's death read as a 0.1 Gyr system and
+/// got the gas-disk pass, although the system is at least the progenitor's
+/// lifetime old and its disk is long gone.
 pub fn is_early_system(b: &Bodies) -> bool {
     (0..b.len())
         .filter(|&i| !b.dead[i] && is_host_kind(b.kind[i]))
         .max_by(|&i, &j| b.m[i].total_cmp(&b.m[j]))
-        .is_some_and(|p| b.age_gyr[p] < EARLY_MAX_AGE_GYR)
+        .is_some_and(|p| {
+            !matches!(
+                b.kind[p],
+                BodyKind::WhiteDwarf | BodyKind::NeutronStar | BodyKind::BlackHole
+            ) && b.age_gyr[p] < EARLY_MAX_AGE_GYR
+        })
 }
 
 /// Multi-system spawns shrink the relaxation phase so the total cost stays

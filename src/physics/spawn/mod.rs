@@ -1426,7 +1426,12 @@ pub(super) fn sample_primary(rng: &mut XorShift) -> (f64, BodyKind) {
 /// keeps a pathological request from spinning forever.
 const CONDITIONED_PRIMARY_TRIES: usize = 4096;
 
-/// Draw a main-sequence primary whose total lifetime exceeds `age`.
+/// Draw a primary that is still on the main sequence at `age`.
+///
+/// The test is the main-sequence lifetime, not `star_total_life_gyr`: the
+/// total includes the giant branch, and a `SingleStar` / `Binary` request is
+/// for a main-sequence host. Accepting the total let ~1 % of draws arrive as
+/// red giants up to ~1.5 AU across, engulfing their own inner planets.
 ///
 /// `binary` asks for enough mass to leave room for a companion above the
 /// hydrogen-burning limit; the companion itself is still drawn from the
@@ -1445,7 +1450,7 @@ fn sample_star_for_age(rng: &mut XorShift, fixed_age: Option<f64>, binary: bool)
             continue;
         }
         let age = fixed_age.unwrap_or_else(|| sample_system_age(rng));
-        if age <= star_total_life_gyr(m) {
+        if age <= star_lifetime_gyr(BodyKind::Star, m) {
             return (m, age);
         }
     }
@@ -1455,7 +1460,7 @@ fn sample_star_for_age(rng: &mut XorShift, fixed_age: Option<f64>, binary: bool)
     let m = mass_floor;
     let age = fixed_age
         .unwrap_or(EARLY_MAX_AGE_GYR)
-        .min(star_total_life_gyr(m));
+        .min(star_lifetime_gyr(BodyKind::Star, m));
     (m, age)
 }
 
@@ -1795,15 +1800,28 @@ pub(super) fn prune_binary_unstable_planets(b: &mut Bodies, bi: &BinaryInfo) {
     if unstable.is_empty() {
         return;
     }
-    // Moons and ring particles ride with their planet.
+    // Moons and ring particles ride with their planet, and a moon's own
+    // satellites with the moon. The parent can sit later in the arrays than
+    // its child, so one index-order pass misses part of the tree: resolve
+    // each parent once, then propagate until nothing changes.
     let n = b.len();
     let mut kill = vec![false; n];
     for &p in &unstable {
         kill[p] = true;
     }
-    for i in 0..n {
-        if !kill[i] && !b.dead[i] && matches!(find_parent(b, i), Some(p) if kill[p]) {
-            kill[i] = true;
+    let parents: Vec<Option<usize>> = (0..n)
+        .map(|i| if b.dead[i] { None } else { find_parent(b, i) })
+        .collect();
+    loop {
+        let mut changed = false;
+        for i in 0..n {
+            if !kill[i] && matches!(parents[i], Some(p) if kill[p]) {
+                kill[i] = true;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
         }
     }
     for (i, k) in kill.into_iter().enumerate() {
@@ -1926,10 +1944,19 @@ pub(in crate::physics) fn spawn_system_opts_with(
     // brown-dwarf hosts get a brown-dwarf companion in ~20 % of cases.
     // Remnant hosts keep their single-body architectures. A conditioned
     // `SingleStar` suppresses the companion entirely; `Binary` forces one.
+    // The field draw only adds a companion when `BIN_MIN_BODIES` leaves room
+    // for its planets; an explicit `Binary` request is honoured whenever there
+    // is a body to spare, so a low body count yields a bare pair rather than
+    // a single star (and never a brown-dwarf stand-in from the channel below).
     let mut binary: Option<BinaryInfo> = None;
+    let companion_min_bodies = if options.primary == PrimaryClass::Binary {
+        1
+    } else {
+        BIN_MIN_BODIES
+    };
     let wants_companion = match options.primary {
         PrimaryClass::SingleStar => false,
-        PrimaryClass::Binary => kind == BodyKind::Star && remaining >= BIN_MIN_BODIES,
+        PrimaryClass::Binary => kind == BodyKind::Star,
         _ => {
             if kind == BodyKind::Star {
                 rng.next_f64() < binary_fraction(m_init / M_SUN_ME)
@@ -1940,7 +1967,7 @@ pub(in crate::physics) fn spawn_system_opts_with(
             }
         }
     };
-    if wants_companion && remaining >= BIN_MIN_BODIES {
+    if wants_companion && remaining >= companion_min_bodies {
         let prim_age = b.age_gyr[prim];
         binary = spawn_companion(b, prim, &mut rng, prim_age);
         if binary.is_some() {
@@ -1952,8 +1979,10 @@ pub(in crate::physics) fn spawn_system_opts_with(
     // population. Drawn from a private stream keyed on the seed, so a system
     // without the channel keeps its exact main-spawn sequence. `SingleStar`
     // means no companion at all, so that class skips the channel.
-    if options.primary != PrimaryClass::SingleStar
-        && binary.is_none()
+    if !matches!(
+        options.primary,
+        PrimaryClass::SingleStar | PrimaryClass::Binary
+    ) && binary.is_none()
         && kind == BodyKind::Star
         && remaining >= BIN_MIN_BODIES
     {
@@ -2100,17 +2129,10 @@ pub(in crate::physics) fn spawn_system_opts_with(
     // draw to the main stream.
     let mut live_rng = XorShift::new(seed ^ 0x4C49_5645_4C59);
     let live_scatter = live_rng.next_f64() < 0.12;
-    // The default path keeps its historical young-host rule exactly. An
-    // explicit option set additionally refuses early evolution for remnant
-    // primaries: a cooling white dwarf can be younger than 0.5 Gyr, but it
-    // has no gas disk or young stellar system left to evolve.
-    let options_allow_early = options == SpawnOptions::default()
-        || (options.allows_early_evolution()
-            && !matches!(
-                kind,
-                BodyKind::WhiteDwarf | BodyKind::NeutronStar | BodyKind::BlackHole
-            ));
-    if relax_frac > 0.0 && options_allow_early && is_early_system(b) && !live_scatter {
+    // `is_early_system` refuses remnant hosts on every path (a cooling white
+    // dwarf can be younger than 0.5 Gyr, but it has no gas disk or young
+    // system left to evolve); the options add their own age gate.
+    if relax_frac > 0.0 && options.allows_early_evolution() && is_early_system(b) && !live_scatter {
         evolve_early_scaled(b, relax_frac);
         if let Some(bi) = &binary {
             prune_binary_unstable_planets(b, bi);

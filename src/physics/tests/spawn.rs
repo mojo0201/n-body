@@ -170,6 +170,86 @@ fn g_ic_conditioned_primary_classes_are_physical() {
     }
 }
 
+/// `SingleStar` and `Binary` promise a main-sequence host. The rejection test
+/// used to compare against the total lifetime, which includes the giant
+/// branch, and let about 1 % of draws arrive as red giants (seed 6 · 7919
+/// spawned a 1.19 M☉ giant 220 Gm across).
+#[test]
+fn g_ic_single_and_binary_hosts_are_main_sequence() {
+    for class in [PrimaryClass::SingleStar, PrimaryClass::Binary] {
+        for seed in 1..=300u128 {
+            let mut b = Bodies::with_capacity(8);
+            spawn_system_opts_with(
+                &mut b,
+                8,
+                seed * 7919,
+                0.0,
+                SpawnOptions {
+                    primary: class,
+                    age_gyr: None,
+                },
+            );
+            for i in (0..b.len()).filter(|&i| b.kind[i] == BodyKind::Star) {
+                let t_ms = star_lifetime_gyr(BodyKind::Star, b.m_init[i]);
+                assert!(
+                    b.age_gyr[i] <= t_ms,
+                    "{class:?} seed {seed}: star {i} of {:.2} M☉ is {:.2} Gyr old, \
+                     past its {t_ms:.2} Gyr main sequence",
+                    b.m_init[i] / M_SUN_ME,
+                    b.age_gyr[i],
+                );
+            }
+        }
+    }
+}
+
+/// An explicit `Binary` request gets a stellar companion at any body count
+/// that has room for one, not only when `BIN_MIN_BODIES` planets also fit;
+/// below that it used to fall back to a single star or a brown dwarf.
+#[test]
+fn g_ic_binary_request_is_honoured_at_low_body_counts() {
+    for body_count in 2..=BIN_MIN_BODIES {
+        for seed in 1..=8u128 {
+            let mut b = Bodies::with_capacity(body_count);
+            let info = spawn_system_opts_with(
+                &mut b,
+                body_count,
+                seed,
+                0.0,
+                SpawnOptions {
+                    primary: PrimaryClass::Binary,
+                    age_gyr: None,
+                },
+            );
+            let bi = info
+                .binary
+                .unwrap_or_else(|| panic!("{body_count} bodies, seed {seed}: no companion"));
+            assert_eq!(b.kind[bi.companion], BodyKind::Star);
+            assert!(b.len() <= body_count, "{} > {body_count} bodies", b.len());
+        }
+    }
+}
+
+/// A remnant's `age_gyr` is its cooling age, so a young-looking white dwarf
+/// is not a young system: the early (gas-disk) pass must not run on it.
+#[test]
+fn g_ic_remnant_hosts_are_never_early_systems() {
+    for kind in [
+        BodyKind::WhiteDwarf,
+        BodyKind::NeutronStar,
+        BodyKind::BlackHole,
+    ] {
+        let mut b = Bodies::with_capacity(1);
+        let i = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, kind);
+        b.age_gyr[i] = 0.1 * EARLY_MAX_AGE_GYR;
+        assert!(!is_early_system(&b), "{kind:?} with a young cooling age");
+    }
+    let mut b = Bodies::with_capacity(1);
+    let i = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    b.age_gyr[i] = 0.1 * EARLY_MAX_AGE_GYR;
+    assert!(is_early_system(&b), "a young star is still early");
+}
+
 /// A fixed age conditions the mass draw rather than being stored as an
 /// arbitrary age on an incompatible star.
 #[test]
