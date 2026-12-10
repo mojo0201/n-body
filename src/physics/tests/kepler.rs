@@ -187,7 +187,7 @@ fn i_mass_radius_reference_table() {
     close(planet(1.0), 1.0, 0.02, "Earth");
     close(planet(0.107), 0.532, 0.08, "Mars");
     close(planet(17.1), 3.88, 0.05, "Neptune");
-    close(planet(95.2), 9.45, 0.05, "Saturn");
+    close(planet(95.2), 9.14, 0.02, "Saturn");
     close(planet(318.0), 10.97, 0.02, "Jupiter");
 
     // ---- Brown dwarfs: 0.90 R♃ at the deuterium limit, 0.84 at the H limit --

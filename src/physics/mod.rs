@@ -1009,15 +1009,16 @@ pub const JUPITER_R_EARTH: f64 = 10.97;
 ///
 /// A cold giant's radius saturates near 1 R♃ between roughly 1 and 10 M♃
 /// (Fortney et al. 2007) and turns over slowly above that, which no single
-/// power law reproduces — hence a table. The anchors are measured planets
-/// (Neptune 17.1 M⊕ / 3.88 R⊕, Saturn 95.2 / 9.45, Jupiter 318 / 10.97) plus
+/// power law reproduces — hence a table. The anchors are the measured
+/// volumetric mean radii (Neptune 17.1 M⊕ / 3.88 R⊕, Saturn 95.2 / 9.14,
+/// Jupiter 318 / 10.97) plus
 /// the model turnover points 1 000 / 11.4 and 3 180 / 11.2. The first anchor
 /// continues the rocky law at `ROCKY_R_M_MAX`, so the mass–radius law stays
 /// continuous (and monotone) across the join.
 pub const GIANT_R_TABLE: [(f64, f64); 6] = [
     (ROCKY_R_M_MAX, 1.221), // (2.04)^0.279 — rocky branch endpoint
     (17.1, 3.88),           // Neptune
-    (95.2, 9.45),           // Saturn
+    (95.2, 9.14),           // Saturn, 58 232 km mean (not 60 268 equatorial)
     (318.0, 10.97),         // Jupiter
     (1000.0, 11.4),         // ~3 M♃ turnover
     (3180.0, 11.2),         // ~10 M♃
