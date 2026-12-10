@@ -324,7 +324,13 @@ every later draw.
 **Binaries**
 - Roche-lobe mass transfer. If the donor is too heavy relative to its partner
   (q > 3 main-sequence donor, q > 1.4 giant donor) the transfer is unstable and the
-  pair merges in a common envelope.
+  pair merges in a common envelope. Stable transfer is orbit-averaged, so a
+  circular binary stays circular and conservative transfer follows
+  a ∝ (M_d M_a)⁻². The donor gives up mass no faster than its thermal
+  (Kelvin–Helmholtz) rate, and a white dwarf, neutron star or black hole keeps
+  at most its Eddington rate; the rest is blown out of the system. Both limits
+  run on the stellar-evolution clock, so at 1× aging the transfer takes its
+  real 10⁵–10⁷ years and the aging multiplier speeds it up.
 
 **Circumplanetary disks**
 - Debris bound to a planet is dragged toward the circular orbit about it by the
@@ -366,7 +372,10 @@ every later draw.
   planet: orbits shrink (Type I, ∝ 1/mass up to 100 M⊕, slower Type II above), eccentricities
   damp 50× faster, and the torque switches off at an inner edge of max(3 R_host, 0.05 AU).
   Planets stack at the edge and converging pairs are captured into resonances.
-  Timescales are shortened 300× (`MIGRATION_SPEEDUP`) so it is visible.
+  Giants that open a gap drift at the disk's viscous rate (Type II, ~4×10⁵ yr
+  for Jupiter at 3 AU). Migration runs on the stellar-evolution clock, like the
+  disk's own dispersal, so physical mode at 1× aging is real time; accelerated
+  mode adds a fixed 300× (`MIGRATION_SPEEDUP`).
 - Spawn already places ~30 % of compact chains just wide of 3:2 or 2:1.
 - Old giant hosts get an orbit-averaged **formation-history pass** at spawn
   (`P_MIGRATION_HISTORY`, 60 %): each giant's orbit is shrunk by 10–30 % (the
@@ -643,7 +652,10 @@ planet; the ring particles remain live bodies for gravity and collisions.
 
 Real tidal, Poynting–Robertson and Yarkovsky rates are far too slow to see, so they
 are multiplied by boosts (`TIDAL_BOOST` 10⁶, `PR_DRAG_BOOST` 100, `YARKOVSKY_BOOST`
-10⁴; planet-tide boost is 10⁻² of the stellar one). Physical mode sets all of them
+10⁴, `MIGRATION_SPEEDUP` 300; planet-tide boost is 10⁻² of the stellar one).
+Gas-disk migration and Roche-lobe transfer also run on the stellar-evolution
+clock, so the aging multiplier speeds them up along with the stars and disks
+that drive them; the scenarios that show them set it. Physical mode sets all of them
 to 1 and turns belt grinding off (`belt_grind_per_orbit()` returns 0). The app
 starts in physical mode, so out of the box **nothing** dissipates within a session:
 a hot Jupiter inspiral takes ~Gyr. The dock's "accelerated tides and drag"
@@ -672,7 +684,7 @@ body count while building it, so its cap holds for whatever the preset contains
 
 ```
 cargo run --release --bin nbody-rust       # the app
-cargo test --lib                           # 980 unit tests
+cargo test --lib                           # 983 unit tests
 cargo test --bins                          # the 5 render-thread regressions
 cargo clippy --all-targets -- -D warnings  # what CI enforces
 scripts/ci.sh                              # the whole gate
@@ -744,7 +756,9 @@ scripts/tests.sh --all                     # the 33 ignored tests, by tier
   star's rotation is its birth spin and nothing else: no spin-down, no magnetic
   field, so a magnetar and a radio pulsar are the same body here.
 - **Late stellar phases (reduced).** The subgiant, red-giant, asymptotic-giant,
-  red-supergiant and Wolf–Rayet labels and radius/temperature tracks exist, but
+  red-supergiant and Wolf–Rayet labels and radius/temperature tracks exist
+  (Wolf–Rayet only for stars above ~25 M☉; lighter massive stars die as red
+  supergiants), but
   the mass-loss rates are still the old envelope prescriptions. A supernova is
   a kind swap (`become_remnant`) followed by a compressed dust ejecta shell
   (the planetary-nebula / supernova-remnant proxy); there is no resolved gas
