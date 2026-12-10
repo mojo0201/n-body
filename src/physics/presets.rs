@@ -825,8 +825,10 @@ pub struct CompanionPreset {
 /// `total_mass_earth`*, which is used as both the inner and the outer budget
 /// (`BeltPreset::to_spec`). The spawner multiplies, it does not renormalise,
 /// so a preset's fractions should sum to 1.0 (Hildas then take
-/// `belts::HILDA_MASS_FRAC` on top); `preset_belt_fractions_sum_to_one` holds
-/// the shipped files to that.
+/// `belts::HILDA_MASS_FRAC` of the inner belt's mass on top);
+/// `preset_belt_fractions_sum_to_one` holds the shipped files to that. The
+/// inner belt is only the *unnamed* asteroids: the preset's named ones
+/// (Ceres, Vesta, ...) are not subtracted from it.
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BeltPreset {
@@ -836,7 +838,8 @@ pub struct BeltPreset {
     pub host: Option<String>,
     /// The budget each `mass_frac` is a fraction of, in Earth masses. One
     /// number serves both reservoirs, so `0.05` with an inner `mass_frac` of
-    /// 0.008 means a 4e-4 M⊕ asteroid belt *and* a 0.05 M⊕ Kuiper belt.
+    /// 0.0026 means a 1.3e-4 M⊕ asteroid belt, and the outer populations
+    /// share what their own fractions take of the same 0.05 M⊕.
     pub total_mass_earth: f64,
     /// Number of belt bodies to spawn. Default is `PRESET_BELT_BUDGET`.
     #[serde(default)]
@@ -1143,10 +1146,28 @@ impl BeltPreset {
     /// panics on a shipped typo; user presets call this and surface the error
     /// in the library instead of taking down the app.
     pub fn try_to_spec(&self) -> Result<BeltSpec, String> {
+        // `BeltSpec::total_mass` is the inner (asteroid, Trojan, Hilda)
+        // budget, as in a generated system. A preset authors one budget for
+        // both reservoirs, so with an inner belt its mass becomes that budget
+        // and the inner and Trojan fractions are rescaled to keep their
+        // spawned masses. Without the rescale the Hildas (`HILDA_MASS_FRAC`
+        // of `total_mass`) took 0.2 % of the Kuiper-dominated total: 1e-4 M⊕
+        // in the Solar System, a quarter of its asteroid belt.
+        let inner_budget = self
+            .inner
+            .as_ref()
+            .map(|i| self.total_mass_earth * i.mass_frac)
+            .filter(|m| *m > 0.0);
+        let total_mass = inner_budget.unwrap_or(self.total_mass_earth);
+        let rescale = self.total_mass_earth / total_mass;
         let inner = self.inner.as_ref().map(|i| InnerBelt {
             a_lo_au: i.a_lo_au,
             a_hi_au: i.a_hi_au,
-            mass_frac: i.mass_frac,
+            mass_frac: if inner_budget.is_some() {
+                1.0
+            } else {
+                i.mass_frac
+            },
             e_sigma: 0.10,
             plaw: MASS_PLAW_ASTEROID,
             m_min: MASS_ASTEROID_MIN,
@@ -1194,7 +1215,7 @@ impl BeltPreset {
         };
         Ok(BeltSpec {
             archetype: BeltArchetype::SolarType,
-            total_mass: self.total_mass_earth,
+            total_mass,
             outer_mass: self.total_mass_earth,
             inner,
             outer,
@@ -1204,7 +1225,7 @@ impl BeltPreset {
                 .map(|t| Trojan {
                     giant_a_au: t.giant_a_au,
                     leading_frac: 0.5,
-                    mass_frac: t.mass_frac,
+                    mass_frac: t.mass_frac * rescale,
                 })
                 .collect(),
             gaps: self
@@ -1296,6 +1317,12 @@ pub struct PlanetPreset {
     /// so a pinned comet does not shift the phase stream for later bodies.
     #[serde(default)]
     pub phase: Option<f64>,
+    /// Mean-motion resonance with a planet listed earlier: the phase is
+    /// derived from that planet's instead of drawn, so a resonant pair
+    /// (Pluto and Neptune) starts at its libration centre rather than at a
+    /// random, possibly close, conjunction. Overrides `phase`.
+    #[serde(default)]
+    pub resonance: Option<ResonancePreset>,
     /// Moons of this planet. Each moon's `a_au` is measured from the
     /// planet, not the star.
     #[serde(default)]
@@ -1396,6 +1423,64 @@ pub struct MoonPreset {
     /// from the planet's equator basis.
     #[serde(default)]
     pub node_deg: f64,
+    /// Mean-motion resonance with a moon of the same planet listed earlier
+    /// (Hyperion with Titan). Preset moons have their periapsis on the
+    /// plane's node line, so the partner must share this moon's plane
+    /// (`inc_from`, `inc_deg`, `node_deg`) for the angle to mean anything.
+    #[serde(default)]
+    pub resonance: Option<ResonancePreset>,
+}
+
+/// A p:q mean-motion resonance between a body and an inner partner placed
+/// before it. The body's phase is chosen so that its resonant angle
+///
+/// `φ = p·λ − q·λ_with − (p − q)·ϖ`
+///
+/// equals `angle_deg` at spawn, where `λ` is a mean longitude and `ϖ` is the
+/// body's own longitude of periapsis (the angle that librates for Pluto
+/// about 180°, Pluto's conjunctions with Neptune falling near its
+/// aphelion). The main-stream phase draw is still consumed, so the bodies
+/// after it keep their phases.
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResonancePreset {
+    /// Name of the inner partner.
+    pub with: String,
+    /// Outer integer of the period ratio `p:q`, `p > q ≥ 1`.
+    pub p: u32,
+    pub q: u32,
+    /// Resonant angle at spawn, degrees.
+    pub angle_deg: f64,
+}
+
+/// Mean anomaly (radians) that puts a body with longitude of periapsis
+/// `varpi` at the resonance's angle, given its partner's mean longitude.
+/// `None` (with a warning) when the resonance is malformed or its partner
+/// has not been placed.
+fn resonant_mean_anomaly(
+    r: &ResonancePreset,
+    who: &str,
+    varpi: f64,
+    placed: &[(String, f64)],
+    warnings: &mut Vec<String>,
+) -> Option<f64> {
+    if !(r.p > r.q && r.q >= 1) || !r.angle_deg.is_finite() {
+        warnings.push(format!(
+            "preset: {who} declares an invalid {}:{} resonance; drawing its phase",
+            r.p, r.q
+        ));
+        return None;
+    }
+    let Some(&(_, lambda_with)) = placed.iter().find(|(n, _)| *n == r.with) else {
+        warnings.push(format!(
+            "preset: {who} resonates with '{}', which is not listed before it; drawing its phase",
+            r.with
+        ));
+        return None;
+    };
+    let (p, q) = (r.p as f64, r.q as f64);
+    let lambda = (r.angle_deg.to_radians() + q * lambda_with + (p - q) * varpi) / p;
+    Some((lambda - varpi).rem_euclid(std::f64::consts::TAU))
 }
 
 /// The Solar System, embedded from `assets/presets/solar_system.json` at
@@ -1709,8 +1794,11 @@ pub(super) fn spawn_from_preset_bodies(
         // Carried for the ring stream: a ring must not draw from `b.rng`.
         phase_seed,
     };
+    // (name, mean longitude at spawn) of every planet placed so far, for
+    // `PlanetPreset::resonance`.
+    let mut longitudes: Vec<(String, f64)> = Vec::with_capacity(preset.planets.len());
     for p in &preset.planets {
-        place_preset_planet(b, preset, &ctx, p, &mut warnings);
+        place_preset_planet(b, preset, &ctx, p, &mut longitudes, &mut warnings);
     }
     if let Some(belt_preset) = &preset.belts {
         spawn_preset_belts(b, preset, belt_preset, &ctx, &star_idxs, &mut warnings);
@@ -1857,6 +1945,7 @@ fn place_preset_planet(
     preset: &SystemPreset,
     ctx: &PlanetContext,
     p: &PlanetPreset,
+    longitudes: &mut Vec<(String, f64)>,
     warnings: &mut Vec<String>,
 ) {
     // `phase: Some(..)` pins the mean anomaly without consuming an RNG draw.
@@ -1869,6 +1958,19 @@ fn place_preset_planet(
     };
     let host = resolve_planet_host(preset, ctx, p, warnings);
     let circumbinary = host.circumbinary;
+    // The orbit's longitude of periapsis: `omega_deg` is one when a node is
+    // given, and with no node the argument of periapsis equals it. A
+    // circumbinary orbit is placed with its periapsis on +x.
+    let varpi = if circumbinary {
+        0.0
+    } else {
+        p.omega_deg.to_radians()
+    };
+    let angle = match &p.resonance {
+        Some(r) => resonant_mean_anomaly(r, &p.name, varpi, longitudes, warnings).unwrap_or(angle),
+        None => angle,
+    };
+    longitudes.push((p.name.clone(), varpi + angle));
     let idx = if circumbinary {
         push_circumbinary(b, p.a_au, p.e, p.m_earth, angle)
     } else {
@@ -2089,8 +2191,20 @@ fn place_preset_moons(
     let mut members: Vec<usize> = vec![planet];
     // (index, semi-major axis) of the moons placed so far, outward-in.
     let mut placed: Vec<(usize, f64)> = Vec::with_capacity(p.moons.len());
+    // (name, mean longitude in the moon's own plane) of the moons placed so
+    // far, for `MoonPreset::resonance`. A preset moon's periapsis lies on its
+    // plane's node line, so its mean longitude there is its mean anomaly.
+    let mut longitudes: Vec<(String, f64)> = Vec::with_capacity(p.moons.len());
     for moon in &p.moons {
-        let mangle = b.rng.next_f64() * std::f64::consts::TAU;
+        // Always drawn, so a resonant moon keeps the later draws in place.
+        let drawn = b.rng.next_f64() * std::f64::consts::TAU;
+        let mangle = match &moon.resonance {
+            Some(r) => {
+                resonant_mean_anomaly(r, &moon.name, 0.0, &longitudes, warnings).unwrap_or(drawn)
+            }
+            None => drawn,
+        };
+        longitudes.push((moon.name.clone(), mangle));
         let normal = if moon.inc_from == MoonPlane::Equator {
             satellite_plane_normal(b, planet)
         } else if circumbinary {

@@ -517,7 +517,10 @@ fn moon_schema_round_trips() {
 }
 
 /// The Solar System preset carries the measured axial tilts, and each stored
-/// pole is the stated angle away from that planet's orbital normal.
+/// pole is the stated angle away from that planet's orbital normal. The
+/// normal is the planet-moon barycentre's: the pole is set before the moons
+/// are placed, and Charon (12 % of Pluto) swings Pluto's own heliocentric
+/// orbit by up to ~0.2° with its phase.
 #[test]
 fn solar_planets_have_measured_obliquities() {
     let mut b = Bodies::with_capacity(0);
@@ -536,7 +539,29 @@ fn solar_planets_have_measured_obliquities() {
     ] {
         let i = find_named(&b, name).unwrap_or_else(|| panic!("missing {name}"));
         let pole = b.pole[i].unwrap_or_else(|| panic!("{name} has no pole"));
-        let n = planet_orbital_normal(&b, i);
+        let sun = find_named(&b, "Sun").unwrap();
+        let group: Vec<usize> = (0..b.len())
+            .filter(|&k| k == i || find_parent(&b, k) == Some(i))
+            .collect();
+        let m: f64 = group.iter().map(|&k| b.m[k]).sum();
+        let com = |f: &dyn Fn(usize) -> f64| group.iter().map(|&k| b.m[k] * f(k)).sum::<f64>() / m;
+        let r = [
+            com(&|k| b.x[k] - b.x[sun]),
+            com(&|k| b.y[k] - b.y[sun]),
+            com(&|k| b.z[k] - b.z[sun]),
+        ];
+        let v = [
+            com(&|k| b.vx[k] - b.vx[sun]),
+            com(&|k| b.vy[k] - b.vy[sun]),
+            com(&|k| b.vz[k] - b.vz[sun]),
+        ];
+        let h = [
+            r[1] * v[2] - r[2] * v[1],
+            r[2] * v[0] - r[0] * v[2],
+            r[0] * v[1] - r[1] * v[0],
+        ];
+        let hn = (h[0] * h[0] + h[1] * h[1] + h[2] * h[2]).sqrt();
+        let n = [h[0] / hn, h[1] / hn, h[2] / hn];
         let dot = (pole[0] * n[0] + pole[1] * n[1] + pole[2] * n[2]).clamp(-1.0, 1.0);
         let got = dot.acos().to_degrees();
         assert!(
@@ -3135,7 +3160,7 @@ fn preset_planet_masses_and_densities_stay_physical() {
 /// `BeltPreset::to_spec` uses `total_mass_earth` as *both* the inner and the
 /// outer budget and multiplies each `mass_frac` without renormalising, so a
 /// preset whose fractions sum to 1.3 quietly spawns 1.3x its declared mass.
-/// Hildas then take `HILDA_MASS_FRAC` (0.05 %) on top, inside the window.
+/// Hildas then take `HILDA_MASS_FRAC` of the inner belt's mass on top.
 #[test]
 fn preset_belt_fractions_sum_to_one() {
     for (slug, preset) in load_presets() {
@@ -4844,4 +4869,123 @@ fn stellar_flyby_scenario_strips_the_giant() {
     );
     assert!(a > 50.0, "giant a {a:.1} AU");
     assert!(!os.bound, "the passing star was captured (e {:.2})", os.ecc);
+}
+
+/// Resonant angle `p·λ − q·λ_in − (p − q)·ϖ` of `outer` against `inner`
+/// about `host`, with `ϖ` the outer body's: the angle
+/// `ResonancePreset` pins.
+fn outer_resonant_angle(b: &Bodies, outer: &str, inner: &str, host: &str, p: u32, q: u32) -> f64 {
+    let h = find_named(b, host).unwrap();
+    let o = orbit_angles(b, find_named(b, outer).unwrap(), h).unwrap();
+    let i = orbit_angles(b, find_named(b, inner).unwrap(), h).unwrap();
+    let (p, q) = (p as f64, q as f64);
+    wrap_tau(p * o.mean_longitude - q * i.mean_longitude - (p - q) * (o.node + o.arg_peri))
+}
+
+/// Pluto and the other plutinos start at the 3:2 libration centre with
+/// Neptune, and Hyperion at the 4:3 centre with Titan, for every phase seed.
+/// With drawn phases a seed put Pluto 8.6 AU from Neptune (the resonance
+/// keeps them at least ~17 AU apart) and brought Hyperion within 71 000 km
+/// of Titan, inside about 1.4 of Titan's Hill radii.
+#[test]
+fn solar_resonant_bodies_start_at_their_libration_centre() {
+    for seed in 1u128..=4 {
+        let mut b = Bodies::with_capacity(0);
+        spawn_solar_system_seeded(&mut b, seed);
+        for (outer, inner, host, p, q) in [
+            ("Pluto", "Neptune", "Sun", 3, 2),
+            ("Orcus", "Neptune", "Sun", 3, 2),
+            ("Ixion", "Neptune", "Sun", 3, 2),
+            ("Hyperion", "Titan", "Saturn", 4, 3),
+        ] {
+            let phi = outer_resonant_angle(&b, outer, inner, host, p, q);
+            let off = (phi - std::f64::consts::PI).abs();
+            assert!(
+                off < 0.15,
+                "seed {seed}: {outer}'s {p}:{q} angle with {inner} is {:.1} deg, want 180",
+                phi.to_degrees()
+            );
+        }
+    }
+}
+
+/// A resonance only replaces the drawn phase: the main stream still takes the
+/// draw, so the bodies placed after a resonant one keep their phases.
+#[test]
+fn preset_resonance_keeps_later_phases() {
+    let base = solar_system_preset();
+    let mut plain = base.clone();
+    for p in &mut plain.planets {
+        p.resonance = None;
+        for m in &mut p.moons {
+            m.resonance = None;
+        }
+    }
+    let (mut a, mut c) = (Bodies::with_capacity(0), Bodies::with_capacity(0));
+    spawn_from_preset_bodies(&mut a, &base, 7);
+    spawn_from_preset_bodies(&mut c, &plain, 7);
+    for (name, host) in [
+        ("Haumea", "Sun"),
+        ("Eris", "Sun"),
+        ("1P/Halley", "Sun"),
+        ("Iapetus", "Saturn"),
+        ("Phoebe", "Saturn"),
+    ] {
+        let lambda = |b: &Bodies| {
+            let (i, h) = (find_named(b, name).unwrap(), find_named(b, host).unwrap());
+            orbit_angles(b, i, h).unwrap().mean_longitude
+        };
+        let d = wrap_tau(lambda(&a) - lambda(&c) + std::f64::consts::PI) - std::f64::consts::PI;
+        assert!(d.abs() < 1e-6, "{name}: mean longitude moved by {d} rad");
+    }
+    assert_eq!(a.len(), c.len());
+}
+
+/// A preset with an inner belt hands the spawner that belt's mass as the
+/// inner budget, keeping the inner and Trojan masses it authored, so the
+/// Hildas take their share of the asteroid belt rather than of a
+/// Kuiper-dominated total.
+#[test]
+fn preset_inner_budget_is_the_asteroid_belt() {
+    let bp = solar_system_preset().belts.unwrap();
+    let spec = bp.to_spec();
+    let inner = bp.inner.as_ref().unwrap();
+    let want_inner = bp.total_mass_earth * inner.mass_frac;
+    let got_inner = spec.total_mass * spec.inner.as_ref().unwrap().mass_frac;
+    assert!(
+        (got_inner - want_inner).abs() < 1e-15,
+        "{got_inner} vs {want_inner}"
+    );
+    let want_trojan = bp.total_mass_earth * bp.trojans[0].mass_frac;
+    let got_trojan = spec.total_mass * spec.trojans[0].mass_frac;
+    assert!(
+        (got_trojan - want_trojan).abs() < 1e-15,
+        "{got_trojan} vs {want_trojan}"
+    );
+    assert_eq!(spec.outer_mass, bp.total_mass_earth);
+    // Hildas are 0.2 % of the asteroid belt, not of the 0.05 M⊕ budget.
+    let hildas = spec.total_mass * spawn::belts::HILDA_MASS_FRAC;
+    assert!(
+        (hildas - 0.002 * want_inner).abs() < 1e-15,
+        "Hildas {hildas} M⊕"
+    );
+}
+
+/// Ring opacity follows the ring's optical depth: Saturn's massive ring is
+/// largely opaque, the dusty ~1e-12 rings of Jupiter, Uranus and Neptune are
+/// all but invisible (they were drawn at a fixed 0.62, as solid as Saturn's).
+#[test]
+fn solar_ring_opacity_follows_optical_depth() {
+    let mut b = Bodies::with_capacity(0);
+    spawn_solar_system(&mut b);
+    let opacity = |name: &str| {
+        let p = find_named(&b, name).unwrap();
+        b.rings.iter().find(|r| r.primary == p).unwrap().opacity
+    };
+    let saturn = opacity("Saturn");
+    assert!((0.5..0.9).contains(&saturn), "Saturn {saturn}");
+    for faint in ["Jupiter", "Uranus", "Neptune"] {
+        let o = opacity(faint);
+        assert!(o < 0.01, "{faint} {o}");
+    }
 }

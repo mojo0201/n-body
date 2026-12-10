@@ -371,12 +371,39 @@ fn add_ring_about(
                 r_in: r_in * r0,
                 r_out: r_out * r0,
                 normal: [normal[0] / len, normal[1] / len, normal[2] / len],
-                opacity: 0.62,
+                opacity: ring_opacity(m_total, r_in * r0, r_out * r0),
                 color: [0.82, 0.80, 0.72],
             });
         }
     }
     out
+}
+
+/// Radius of a typical ring particle for the optical depth, in metres.
+/// Saturn's particles run from centimetres to metres; the small ones carry
+/// the area, which puts the area-weighted size well under the ~1 m mass-
+/// weighted one.
+const RING_PARTICLE_RADIUS_M: f64 = 0.25;
+
+/// Density of a ring particle (water ice), kg/m³.
+const RING_PARTICLE_DENSITY: f64 = 900.0;
+
+/// Face-on opacity of a ring of `m_total` Earth masses spread evenly between
+/// `r_in` and `r_out` (Gm): `1 − exp(−τ)` with the optical depth of a
+/// monolayer of equal spheres, `τ = 3Σ / (4ρa)`.
+///
+/// Saturn's ring (2.6e-8 of the planet) comes to τ ≈ 1.2, opacity ≈ 0.7; the
+/// ~1e-12 dusty rings of Jupiter, Uranus and Neptune to τ ~ 1e-4, which is
+/// why they are invisible except in forward scattering. Every ring used to be
+/// drawn at a fixed 0.62, so those three looked as solid as Saturn's.
+pub(crate) fn ring_opacity(m_total: f64, r_in: f64, r_out: f64) -> f32 {
+    let area = std::f64::consts::PI * ((r_out * 1e9).powi(2) - (r_in * 1e9).powi(2));
+    if !(area > 0.0) || !(m_total > 0.0) {
+        return 0.0;
+    }
+    let sigma = m_total * MASS_KG / area;
+    let tau = 3.0 * sigma / (4.0 * RING_PARTICLE_DENSITY * RING_PARTICLE_RADIUS_M);
+    (1.0 - (-tau).exp()).clamp(0.0, 0.98) as f32
 }
 
 pub(super) fn sample_rayleigh(rng: &mut XorShift, sigma: f64) -> f64 {
