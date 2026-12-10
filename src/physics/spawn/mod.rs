@@ -1692,6 +1692,102 @@ pub fn binary_fraction(m_sun: f64) -> f64 {
     }
 }
 
+/// Remove the planets the early-evolution pass scattered out of the binary's
+/// stable zone, with their moons and rings.
+///
+/// The spawner places every planet of the 0–companion pair inside the
+/// Holman–Wiegert zone with `HW_MARGIN_S` / `HW_MARGIN_P`, but the early pass
+/// integrates the young system and can scatter one onto a companion-crossing
+/// orbit (seed 793 left an S-type planet at a = 61 AU against a 3.85 AU limit).
+/// Such a planet is ejected or destroyed within a few hundred binary periods,
+/// so the pass's job — handing the live simulation a relaxed system — is not
+/// done while it remains: it is counted as ejected here, with the same margins
+/// it was placed with. Planets of a third star are not this pair's and are
+/// left alone. No random draw is taken, so the system stream is unchanged.
+pub(super) fn prune_binary_unstable_planets(b: &mut Bodies, bi: &BinaryInfo) {
+    let (h0, h1) = (0usize, bi.companion);
+    if h1 >= b.len() || h0 == h1 {
+        return;
+    }
+    let au = AU_KM / LEN_KM;
+    let state = |b: &Bodies, i: usize| (b.x[i], b.y[i], b.z[i], b.vx[i], b.vy[i], b.vz[i], b.m[i]);
+    let osc_a = |b: &Bodies, i: usize, c: (f64, f64, f64, f64, f64, f64, f64)| {
+        let (dx, dy, dz) = (b.x[i] - c.0, b.y[i] - c.1, b.z[i] - c.2);
+        let (dvx, dvy, dvz) = (b.vx[i] - c.3, b.vy[i] - c.4, b.vz[i] - c.5);
+        let r = (dx * dx + dy * dy + dz * dz).sqrt();
+        let v2 = dvx * dvx + dvy * dvy + dvz * dvz;
+        1.0 / (2.0 / r - v2 / (G * c.6))
+    };
+    let dist = |b: &Bodies, i: usize, j: usize| {
+        ((b.x[i] - b.x[j]).powi(2) + (b.y[i] - b.y[j]).powi(2) + (b.z[i] - b.z[j]).powi(2)).sqrt()
+    };
+    let mt = b.m[h0] + b.m[h1];
+    let mut unstable: Vec<usize> = Vec::new();
+    for i in 0..b.len() {
+        if b.dead[i]
+            || i == h0
+            || i == h1
+            || b.origin[i] != BodyOrigin::Spawned
+            || !matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet)
+        {
+            continue;
+        }
+        if !matches!(find_parent(b, i), Some(p) if p == h0 || p == h1) {
+            continue;
+        }
+        let ok = match bi.arch {
+            BinaryArch::PType => {
+                let bary = (
+                    (b.m[h0] * b.x[h0] + b.m[h1] * b.x[h1]) / mt,
+                    (b.m[h0] * b.y[h0] + b.m[h1] * b.y[h1]) / mt,
+                    (b.m[h0] * b.z[h0] + b.m[h1] * b.z[h1]) / mt,
+                    (b.m[h0] * b.vx[h0] + b.m[h1] * b.vx[h1]) / mt,
+                    (b.m[h0] * b.vy[h0] + b.m[h1] * b.vy[h1]) / mt,
+                    (b.m[h0] * b.vz[h0] + b.m[h1] * b.vz[h1]) / mt,
+                    mt,
+                );
+                osc_a(b, i, bary) >= HW_MARGIN_P * bi.a_crit_au * au
+            }
+            BinaryArch::STypePrimary | BinaryArch::STypeSecondary => {
+                // The nearer star is the one the planet orbits; each side has
+                // its own limit, with the other star as the perturber.
+                let (host, other) = if dist(b, i, h1) < dist(b, i, h0) {
+                    (h1, h0)
+                } else {
+                    (h0, h1)
+                };
+                let lim = HW_MARGIN_S * hw_critical_s(bi.a_au, bi.ecc, b.m[other] / mt) * au;
+                let a = osc_a(b, i, state(b, host));
+                a > 0.0 && a <= lim
+            }
+        };
+        if !ok {
+            unstable.push(i);
+        }
+    }
+    if unstable.is_empty() {
+        return;
+    }
+    // Moons and ring particles ride with their planet.
+    let n = b.len();
+    let mut kill = vec![false; n];
+    for &p in &unstable {
+        kill[p] = true;
+    }
+    for i in 0..n {
+        if !kill[i] && !b.dead[i] && matches!(find_parent(b, i), Some(p) if kill[p]) {
+            kill[i] = true;
+        }
+    }
+    for (i, k) in kill.into_iter().enumerate() {
+        if k {
+            b.dead[i] = true;
+        }
+    }
+    b.parent_cache_valid = false;
+    b.compact();
+}
+
 /// Holman & Wiegert (1999) critical semi-major axis for a planet orbiting one
 /// star of a binary (S-type). `mu` is the perturber's mass fraction
 /// m_pert / (m_host + m_pert). Result in the units of `a_b`.
@@ -1989,6 +2085,9 @@ pub(in crate::physics) fn spawn_system_opts_with(
             ));
     if relax_frac > 0.0 && options_allow_early && is_early_system(b) && !live_scatter {
         evolve_early_scaled(b, relax_frac);
+        if let Some(bi) = &binary {
+            prune_binary_unstable_planets(b, bi);
+        }
         recenter_com(b);
     }
     // Lock the planets and moons whose own tide has had time to despin them

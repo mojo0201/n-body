@@ -4621,3 +4621,47 @@ fn p_push_after_copy_from_keeps_the_parent_cache_invariant() {
         dst.len()
     );
 }
+
+/// The early pass can scatter a binary's planet out of the Holman–Wiegert
+/// zone (seed 793 left one at 61 AU against a 3.85 AU limit). The spawner
+/// counts such a planet as ejected, with its moons, using the same margin it
+/// placed planets with, and leaves the planets inside the zone untouched.
+#[test]
+fn prune_drops_planets_scattered_out_of_the_binary_zone() {
+    let mut b = Bodies::with_capacity(8);
+    let p = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let c = push_orbit(&mut b, p, 20.0, 0.0, 0.5 * M_SUN_ME, 0.0);
+    b.kind[c] = BodyKind::Star;
+    let mu = b.m[c] / (b.m[p] + b.m[c]);
+    let a_crit = spawn::hw_critical_s(20.0, 0.0, mu);
+    let lim = HW_MARGIN_S * a_crit;
+    // One planet well inside the zone, one scattered past it (still bound to
+    // the primary, on the side away from the companion), and its moon.
+    let inside = push_orbit(&mut b, p, 0.5 * lim, 0.0, 1.0, 0.0);
+    let outside = push_orbit(&mut b, p, 1.3 * lim, 0.0, 1.0, std::f64::consts::PI);
+    let moon = push_orbit(&mut b, outside, 0.002, 0.0, 0.01, 0.0);
+    let (id_in, id_out, id_moon) = (b.id[inside], b.id[outside], b.id[moon]);
+    b.refresh_parent_cache();
+    assert_eq!(find_parent(&b, outside), Some(p), "test setup: parent");
+    assert_eq!(find_parent(&b, moon), Some(outside), "test setup: moon");
+    let bi = spawn::BinaryInfo {
+        companion: c,
+        period_days: 0.0,
+        a_au: 20.0,
+        ecc: 0.0,
+        mass_ratio: 0.5,
+        arch: spawn::BinaryArch::STypePrimary,
+        a_crit_au: a_crit,
+    };
+    spawn::prune_binary_unstable_planets(&mut b, &bi);
+    assert!(
+        b.index_of_id(id_in).is_some(),
+        "the stable planet was removed"
+    );
+    assert!(
+        b.index_of_id(id_out).is_none(),
+        "the scattered planet survived"
+    );
+    assert!(b.index_of_id(id_moon).is_none(), "its moon survived");
+    assert_eq!(b.len(), 3, "both stars and the stable planet remain");
+}
