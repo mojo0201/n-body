@@ -294,7 +294,8 @@ every later draw.
   takes angular momentum from the orbit into the host's spin (inward migration
   while the host rotates slower than the orbit, outward while it spins faster),
   and the planet's bulge despins it toward corotation — tidal locking — and
-  circularises the orbit. Tides act inside `TIDAL_MAX_RADII` (50 host radii).
+  circularises the orbit (Hut 1981's eccentricity term, so a fast-spinning
+  host cannot pump a synchronous moon's eccentricity). Tides act inside `TIDAL_MAX_RADII` (50 host radii).
   Close binary stars circularise during the run.
 - Planet-raised tides run at `PLANET_BOOST_REL` (10⁻² of the stellar rate):
   planets are far more dissipative than stars.
@@ -345,12 +346,15 @@ every later draw.
   completion on the live path: the Moon's mass, its orbit and Earth's day are
   all outcomes. The molten disk cannot clump inside its fluid Roche limit
   (~2.9 R⊕), so the Moon assembles outside it. The assembly is chaotic, so the
-  result varies from run to run: at the canonical encounter the natural disk
-  assembles 0.75–1.6 M_Moon (about 1.0 typically) at 3.9–4.7 R⊕ with
-  e ≈ 0.01 and a ~4.1 h day. Small rubble that drifts inside the Roche limit
-  joins a Roche-interior melt disk (Salmon & Canup 2012), which is not drawn as
-  bodies: it spreads viscously over decades, drains partly onto Earth and spawns
-  new moonlets at the Roche limit, while its resonances push the Moon outward.
+  result varies from run to run. The Moon forms in three stages, as in
+  Salmon & Canup (2012). Most of the impact disk starts inside the Roche limit
+  as a molten melt disk, drawn as a glowing ring rather than as bodies. The
+  outer clumps build most of the Moon within about a decade. The Moon's
+  resonances then hold the melt disk back while the Moon recedes. Finally the
+  melt disk spreads to the Roche limit and feeds the Moon new moonlets for
+  centuries. Over 16 slightly perturbed runs to 400 years, the canonical
+  encounter gives 0.84–0.93 M_Moon at 4.7–5.0 R⊕, e ≈ 0.01 and a ~3.7 h day,
+  with about 30 % of the Moon arriving from the melt disk.
   Impact-heated rock glows orange and fades as it cools radiatively (a
   300 km clump in decades, Earth over centuries). The staged `MoonEmbryo`/`MoonSeed` API remains available
   to the tests as a deterministic rig, but the app never uses it.
@@ -578,17 +582,18 @@ and pause entirely to the user. The impact produces the circumplanetary
 disk directly: several hundred resolved fragments appear on their orbits at the
 contact step and assemble the Moon through their own gas-phase coagulation, gas
 drag, the disk's satellite torque and pebble accretion over the disk's gas
-lifetime; once the gas is gone the outcome is fixed. Nothing re-places or tops
-up the Moon. The tuned
+lifetime. Most of the disk mass starts inside the Roche limit as a glowing melt
+ring. After the gas is gone, that ring keeps spawning moonlets that join the Moon
+for centuries. Nothing re-places or tops up the Moon. The tuned
 encounter is the canonical 45° impact (b ≈ 0.707, ~1.12 v_esc, a ~166-day
-approach). Measured at the clump resolution over 16 slightly perturbed runs:
-0.75–1.58 lunar (median 1.03) at 3.9–4.7 R⊕ (median 4.0), e ≈ 0.01, with
-0–0.87 lunar still bound in other clumps and an emergent ~4.1 h Earth day.
+approach). Measured at the clump resolution over 16 slightly perturbed runs to
+400 years: 0.84–0.93 lunar (median 0.90) at 4.7–5.0 R⊕, e ≈ 0.01, with an
+emergent ~3.7 h Earth day; about 30 % of the Moon comes from the melt ring.
 The assembly is not fully converged (a 2× sub-clump run gives 0.96 lunar, a 4×
 one none); the resolution uncertainty is documented in `src/physics/AGENTS.md`.
 At 0.25× the
-disk phase takes several minutes; raise the speed when you want it to move
-faster. The Sun is the ~50 Myr-old young Sun of the impact era (~70 % of today's
+gas phase takes several minutes; the melt-ring era runs for centuries of
+simulated time, so raise the speed to the maximum to watch the Moon finish. The Sun is the ~50 Myr-old young Sun of the impact era (~70 % of today's
 luminosity), and stellar aging is frozen so it does not evolve during the
 approach.
 
@@ -667,11 +672,11 @@ body count while building it, so its cap holds for whatever the preset contains
 
 ```
 cargo run --release --bin nbody-rust       # the app
-cargo test --lib                           # 978 unit tests
+cargo test --lib                           # 980 unit tests
 cargo test --bins                          # the 5 render-thread regressions
 cargo clippy --all-targets -- -D warnings  # what CI enforces
 scripts/ci.sh                              # the whole gate
-scripts/tests.sh --all                     # the 32 ignored tests, by tier
+scripts/tests.sh --all                     # the 33 ignored tests, by tier
 ```
 
 - The tests live in `src/physics/tests/`, one module per area: forces and the

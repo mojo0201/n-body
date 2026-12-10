@@ -18,10 +18,10 @@ Build and run:
 
 Test:
 
-- `cargo test --lib` — 978 unit tests (~30 s on 12 cores). Each ignored test
+- `cargo test --lib` — 980 unit tests (~30 s on 12 cores). Each ignored test
   declares its tier in its own reason (`tier=isolated|population|soak; ~Ns; why`),
   so this command *is* the unit tier by construction.
-- `scripts/tests.sh --tier isolated|population|soak` — the 32 ignored tests, one
+- `scripts/tests.sh --tier isolated|population|soak` — the 33 ignored tests, one
   process each, timed against the `~Ns` in their tag. `--all` runs every tier,
   `--list` prints the table, `--check` verifies the tags against the crate's
   `#[ignore]` set, `--audit` times every unit test and fails on anything over
