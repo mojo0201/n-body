@@ -2217,7 +2217,7 @@ pub(super) fn inside_common_roche(b: &Bodies, i: usize, j: usize) -> bool {
     }
     let (dx, dy, dz) = (b.x[i] - b.x[p], b.y[i] - b.y[p], b.z[i] - b.z[p]);
     let d = (dx * dx + dy * dy + dz * dz).sqrt();
-    d < roche_limit(b, i, p).max(roche_limit(b, j, p))
+    d < disk_roche_limit(b, i, p).max(disk_roche_limit(b, j, p))
 }
 
 /// Planet-class bodies that participate in the impact model. Dwarf planets

@@ -93,7 +93,7 @@ pub(super) fn roche_infall(b: &mut Bodies) {
         }
         let (dx, dy, dz) = (b.x[i] - b.x[h], b.y[i] - b.y[h], b.z[i] - b.z[h]);
         let d = (dx * dx + dy * dy + dz * dz).sqrt();
-        if d > 0.0 && d < roche_limit(b, i, h) {
+        if d > 0.0 && d < disk_roche_limit(b, i, h) {
             victims.push((b.id[h], b.id[i]));
         }
     }
@@ -415,6 +415,27 @@ pub fn roche_limit(b: &Bodies, i: usize, p: usize) -> f64 {
     let w = rigidity(density_gcc(b, i));
     let coeff = ROCHE_FLUID * (1.0 - w) + ROCHE_RIGID * w;
     coeff * b.r[i] * (b.m[p] / b.m[i]).cbrt()
+}
+
+/// The Roche limit that governs accretion in a circumplanetary impact disk.
+///
+/// While the disk holds gas its material is molten and vapour-rich, so it is
+/// fluid whatever its bulk density: the protolunar disk's Roche limit is the
+/// fluid value, ~2.9 R⊕ (Kokubo et al. 2000; Salmon & Canup 2012). The
+/// density-blended `roche_limit` reads a 3.34 g/cm³ clump as 74 % rigid and
+/// put the limit at ~1.85 R⊕, so clumps accreted freely in the fluid zone and
+/// the Moon could assemble inside it. Outside the gas window, around another
+/// host, or for anything but impact debris, this is `roche_limit`.
+pub(super) fn disk_roche_limit(b: &Bodies, i: usize, p: usize) -> f64 {
+    let molten = b.origin[i] == BodyOrigin::ImpactDebris
+        && b.disk_gas_until.is_finite()
+        && b.time < b.disk_gas_until
+        && b.disk_gas_host.is_some_and(|id| b.id[p] == id);
+    if molten {
+        ROCHE_FLUID * b.r[i] * (b.m[p] / b.m[i]).cbrt()
+    } else {
+        roche_limit(b, i, p)
+    }
 }
 
 /// Break up planet-class bodies that enter the Roche limit of a
