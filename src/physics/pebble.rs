@@ -74,7 +74,7 @@ pub(super) fn pebble_accretion(b: &mut Bodies, dt: f64) {
         let Some(host) = b.parent_cache.get(i).copied().flatten() else {
             continue;
         };
-        if host >= n || !is_planet_kind(b.kind[host]) {
+        if host >= n || !is_disk_host(b, host) {
             continue;
         }
         // Only disk-like orbits can be the Moon's nucleus. The impact also
@@ -112,7 +112,7 @@ pub(super) fn pebble_accretion(b: &mut Bodies, dt: f64) {
     let Some(host) = b.parent_cache.get(sat).copied().flatten() else {
         return;
     };
-    if host >= n || b.dead[host] || !is_planet_kind(b.kind[host]) {
+    if host >= n || b.dead[host] || !is_disk_host(b, host) {
         return;
     }
     let (sx, sy, sz) = (

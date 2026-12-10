@@ -97,7 +97,7 @@ pub(super) fn disk_satellite_torque(b: &mut Bodies, dt: f64) {
     let Some(host) = b.parent_cache.get(sat).copied().flatten() else {
         return;
     };
-    if host >= n || b.dead[host] || !is_planet_kind(b.kind[host]) {
+    if host >= n || b.dead[host] || !is_disk_host(b, host) {
         return;
     }
     let (sx, sy, sz) = (
@@ -312,7 +312,7 @@ pub(super) fn disk_drag(b: &mut Bodies, dt: f64) {
         let Some(h) = b.parent_cache.get(i).copied().flatten() else {
             continue;
         };
-        if h >= n || b.dead[h] || !is_planet_kind(b.kind[h]) {
+        if h >= n || b.dead[h] || !is_disk_host(b, h) {
             continue;
         }
         let (dx, dy, dz) = (b.x[i] - b.x[h], b.y[i] - b.y[h], b.z[i] - b.z[h]);
@@ -324,6 +324,14 @@ pub(super) fn disk_drag(b: &mut Bodies, dt: f64) {
         let (dvx, dvy, dvz) = (b.vx[i] - b.vx[h], b.vy[i] - b.vy[h], b.vz[i] - b.vz[h]);
         let v2 = dvx * dvx + dvy * dvy + dvz * dvz;
         if !(v2 > 0.0) {
+            continue;
+        }
+        // Only a body bound to its host is in that host's disk. The parent
+        // cache is rebuilt every 100 steps, so between rebuilds it can still
+        // name a host that a body has already left; dragging such a body
+        // toward a circular orbit about that host is a strong unphysical
+        // impulse on both.
+        if !(0.5 * v2 < G * (b.m[h] + b.m[i]) / r) {
             continue;
         }
         // Prograde circular direction in the body's own orbital plane:
@@ -416,6 +424,17 @@ pub(super) fn disk_drag(b: &mut Bodies, dt: f64) {
             b.stats.energy_offset += kinetic_of(b, i) + kinetic_of(b, h) - ke0;
         }
     }
+}
+
+/// A body that can carry a circumplanetary gas disk: a planet-class body that
+/// is not itself rubble. Disk clumps are created as `BodyKind::Planet`, and
+/// the parent cache names one as the host of anything that passes close to
+/// it; a clump has no gas disk, and treating it as one let the drag
+/// circularise a passing clump about the Moon, whose reaction kick drained
+/// the Moon's orbit (5–25 % per encounter).
+#[inline]
+pub(super) fn is_disk_host(b: &Bodies, h: usize) -> bool {
+    is_planet_kind(b.kind[h]) && !b.origin[h].is_rubble()
 }
 
 /// Planet-class test, kept local so this module does not depend on the
