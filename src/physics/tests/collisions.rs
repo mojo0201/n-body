@@ -2349,22 +2349,6 @@ fn c_giant_impact_seeds_the_roche_interior_disk() {
     let rec = b.last_impact.expect("impact record");
     let d = b.inner_disk.expect("the impact made no inner disk");
     assert_eq!(d.host, b.id[0]);
-    // The renderer draws the disk forming from the impact site, so the
-    // impact records when and where it struck.
-    let birth = b
-        .inner_disk_birth
-        .expect("no birth record for the new disk");
-    assert!(
-        birth.time <= b.time && birth.time >= b.time - DT,
-        "birth at {}",
-        birth.time
-    );
-    let site = birth.site[0].hypot(birth.site[1]).hypot(birth.site[2]);
-    assert!(
-        site > 0.5 * b.r[0] && site < 3.0 * b.r[0],
-        "site {site} vs radius {}",
-        b.r[0]
-    );
     let frac = d.mass / rec.m_disk;
     assert!(
         (0.5..=0.9).contains(&frac),

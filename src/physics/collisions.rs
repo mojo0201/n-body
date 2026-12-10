@@ -2489,10 +2489,6 @@ pub(super) fn collide(
     }
     let rel_pos = (b.x[j] - b.x[i], b.y[j] - b.y[i], b.z[j] - b.z[i]);
     let plane = impact_plane(rel_pos, (rvx, rvy, rvz));
-    // Where the impactor struck, seen from the larger body: the inner disk's
-    // formation arc starts here.
-    let side = if big == i { 1.0 } else { -1.0 };
-    let impact_site = [side * rel_pos.0, side * rel_pos.1, side * rel_pos.2];
     let idg = (b.id[i], b.id[j]);
     // The impactor's class still exists before the merge; the fragments split
     // their material between the two parents by mass fraction (the density is
@@ -2597,14 +2593,7 @@ pub(super) fn collide(
         } else {
             b.spin_vec(rem)
         };
-        let fresh = b.inner_disk.is_none();
         let l_in = super::inner_disk::seed(b, rem, d.m_inner, normal);
-        if fresh && b.inner_disk.is_some() {
-            b.inner_disk_birth = Some(super::inner_disk::DiskBirth {
-                time: b.time,
-                site: impact_site,
-            });
-        }
         for k in 0..3 {
             record.l_disk[k] += l_in[k];
         }

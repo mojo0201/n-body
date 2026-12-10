@@ -8,7 +8,7 @@ cases, see `AGENTS.test-authoring.md`.
 
 ## Commands
 
-- `cargo test --lib` — 981 unit tests. Five binary-level regressions (`world_replaced` drops the job in flight; a playing replay keeps the frame loop awake; `pick` resolves the body under the cursor; a bulk delete cannot leave follow mode on a stale index; the trail tip follows the interpolated position) live in the bin target and run under `cargo test --bins` — `scripts/ci.sh` runs both suites, because `--lib` cannot see them.
+- `cargo test --lib` — 980 unit tests. Five binary-level regressions (`world_replaced` drops the job in flight; a playing replay keeps the frame loop awake; `pick` resolves the body under the cursor; a bulk delete cannot leave follow mode on a stale index; the trail tip follows the interpolated position) live in the bin target and run under `cargo test --bins` — `scripts/ci.sh` runs both suites, because `--lib` cannot see them.
 - `cargo test --lib physics::tests::<module>::<name>` — one test.
 - `scripts/tests.sh --tier isolated|population|soak` — the 33 ignored tests, one
   process each, timed against the `~Ns` each test records in its
