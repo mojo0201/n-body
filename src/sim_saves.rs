@@ -349,7 +349,7 @@ impl SimState {
         self.yaw = a.yaw;
         self.pitch = view::wrap_pitch(a.pitch);
         self.zoom = a.zoom.clamp(ZOOM_MIN, ZOOM_MAX);
-        self.speed = a.speed.clamp(0.01, 100.0);
+        self.speed = a.speed.clamp(0.001, 100.0);
         self.paused = a.paused;
         if let Some(seed) = physics::seed_from_base62(&a.seed) {
             self.seed = seed;

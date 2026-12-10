@@ -194,7 +194,7 @@ impl SimState {
             physics::advance(b, physics::DT);
         }
         if let Some(s) = act.speed {
-            self.speed = s.clamp(0.01, 100.0);
+            self.speed = s.clamp(0.001, 100.0);
         }
         if let Some(v) = act.vsync {
             self.vsync = v;

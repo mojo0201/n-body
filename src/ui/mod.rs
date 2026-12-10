@@ -1905,13 +1905,22 @@ fn section_simulation(
                 act.step_once = true;
             }
         });
-        // Speed slider is logarithmic: the useful range spans 0.01× to
+        // Speed slider is logarithmic: the useful range spans 0.001× to
         // 100×, and a linear slider would spend 99 % of its length on
-        // 0.01×–2×.
+        // 0.001×–2×. The slow end exists for events that last hours of
+        // simulated time, such as a giant impact's disk wrapping round the
+        // planet (a step is ~2.5 h, ~4 s of wall time at 0.001×).
         let mut speed_log = view.speed.log10();
-        let slider = egui::Slider::new(&mut speed_log, -2.0..=2.0)
+        let slider = egui::Slider::new(&mut speed_log, -3.0..=2.0)
             .text("speed")
-            .custom_formatter(|v, _| format!("{:.2}×", 10f64.powf(v)));
+            .custom_formatter(|v, _| {
+                let s = 10f64.powf(v);
+                if s < 0.0095 {
+                    format!("{s:.3}×")
+                } else {
+                    format!("{s:.2}×")
+                }
+            });
         if ui.add(slider).changed() {
             // Only emit an action when the value actually changed, so
             // dragging the slider doesn't spam `act.speed` every frame.
