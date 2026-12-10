@@ -1332,7 +1332,7 @@ fn c_giant_impact_records_the_published_disk_l_share() {
         .expect("canonical impact must be inside the published wedge");
     eprintln!("disk L share measured {frac:.3}, published target {target:.3}");
     assert!(
-        (0.1..=0.95).contains(&target),
+        (0.05..=0.95).contains(&target),
         "published target {target} outside the table range"
     );
     assert!(

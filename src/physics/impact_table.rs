@@ -18,7 +18,17 @@
 //!
 //! * Canup (2004, Icarus 168, 433): a Mars-mass impactor (`gamma` ~ 0.1) at
 //!   45 deg (`b` ~ 0.7) and `v` ~ 1.0-1.2 `v_esc` leaves a 1-3 lunar-mass
-//!   disk, i.e. 0.12-0.30 of the impactor.
+//!   disk, i.e. 0.12-0.30 of the impactor, holding 0.30-0.37 `L_EM` of the
+//!   ~1.2-1.3 `L_EM` the pair brings in: a disk share of ~0.24-0.30. The
+//!   canonical row takes 0.25.
+//! * Nakajima & Stevenson (2014, EPSL 403, 168): the standard case
+//!   (`gamma` 0.13, `b` 0.75, `v` 1.0) leaves a 1.35 lunar-mass disk with
+//!   `L_D` ~ 0.26, consistent with the canonical row.
+//!
+//! The angular-momentum column is the published canonical share, with the
+//! other rows' shares scaled from it in proportion to their earlier relative
+//! values (head-on lowest, grazing highest, faster lower); only the canonical
+//! point is directly anchored.
 //! * Canup (2008, Icarus 196, 518): the disk peaks at grazing angles; a
 //!   near-head-on impact leaves almost nothing.
 //! * Reufer et al. (2012, Icarus 221, 296): a faster encounter leaves less
@@ -36,15 +46,15 @@
 
 const ROWS: &[(f64, f64, f64, f64, f64, f64)] = &[
     // (gamma, b_contact, v/v_esc, m_disk/m_impactor, L_disk/L_pair, f_iron_disk)
-    (0.05, 0.50, 1.0, 0.05, 0.55, 0.020),
-    (0.05, 0.70, 1.0, 0.10, 0.65, 0.020),
-    (0.05, 0.85, 1.0, 0.06, 0.70, 0.010),
-    (0.107, 0.20, 1.0, 0.01, 0.30, 0.040),
-    (0.107, 0.50, 1.0, 0.12, 0.60, 0.030),
-    (0.107, 0.70, 1.0, 0.25, 0.72, 0.020),
-    (0.107, 0.70, 1.3, 0.10, 0.55, 0.030),
-    (0.107, 0.85, 1.0, 0.16, 0.78, 0.010),
-    (0.15, 0.70, 1.0, 0.28, 0.75, 0.020),
+    (0.05, 0.50, 1.0, 0.05, 0.19, 0.020),
+    (0.05, 0.70, 1.0, 0.10, 0.23, 0.020),
+    (0.05, 0.85, 1.0, 0.06, 0.24, 0.010),
+    (0.107, 0.20, 1.0, 0.01, 0.10, 0.040),
+    (0.107, 0.50, 1.0, 0.12, 0.21, 0.030),
+    (0.107, 0.70, 1.0, 0.25, 0.25, 0.020),
+    (0.107, 0.70, 1.3, 0.10, 0.19, 0.030),
+    (0.107, 0.85, 1.0, 0.16, 0.27, 0.010),
+    (0.15, 0.70, 1.0, 0.28, 0.26, 0.020),
 ];
 
 /// The interpolated giant-impact outcome inside the Moon-forming wedge.
@@ -86,7 +96,7 @@ pub(super) fn disk_outcome(gamma: f64, b: f64, v_ratio: f64) -> Option<DiskOutco
     }
     Some(DiskOutcome {
         mass_fraction: (m / wsum).clamp(0.0, 0.4),
-        l_fraction: (l / wsum).clamp(0.1, 0.95),
+        l_fraction: (l / wsum).clamp(0.05, 0.95),
         iron_fraction: (fe / wsum).clamp(0.0, 0.06),
     })
 }
@@ -217,7 +227,7 @@ mod tests {
     fn impact_table_carries_l_and_iron_columns() {
         let canonical = disk_outcome(0.107, 0.70, 1.0).expect("canonical point");
         assert!(
-            (0.6..=0.8).contains(&canonical.l_fraction),
+            (0.22..=0.30).contains(&canonical.l_fraction),
             "canonical L share {}",
             canonical.l_fraction
         );
