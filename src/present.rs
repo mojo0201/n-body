@@ -68,6 +68,12 @@ pub struct RenderPositions<'a> {
 }
 
 impl RenderPositions<'_> {
+    /// Simulation time the overlay draws: the last completed state's, less
+    /// the part of the step still being interpolated toward it.
+    pub fn time(&self) -> f64 {
+        self.bodies.time - (1.0 - self.alpha.clamp(0.0, 1.0)) * self.dt
+    }
+
     /// Radius of body `i` at the presentation time.
     ///
     /// A body that is only in the `to` snapshot (a tracer released by the

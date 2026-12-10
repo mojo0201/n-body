@@ -21,6 +21,7 @@ pub mod history;
 pub mod physics;
 pub mod present;
 pub mod render;
+pub mod surface;
 pub mod theme;
 pub mod ui;
 pub mod view;

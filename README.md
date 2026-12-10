@@ -30,6 +30,7 @@ The physics is exercised headlessly by `cargo test --lib` and gated by
 src/main.rs            window, wgpu setup, render/physics thread split
 src/lib.rs             library surface for the binaries and the tests
 src/render.rs/.wgsl    instanced renderer; black-hole ray tracer; colours
+src/surface.rs         what a body's drawn surface is (climate → surface kind)
 src/sim_thread.rs      physics thread: owns the step loop, lock slices
 src/sim_frame.rs       per-frame readout published to the UI
 src/sim_actions.rs     UI actions → simulation changes
@@ -148,6 +149,42 @@ every later draw.
   `hot Jupiter` → `ultra-hot Jupiter`. With no host light to judge by (a black
   hole, or a parent cache that is stale after an edit) the label falls back to
   the mass class alone.
+- A planet or moon is *drawn* from the same climate (`surface::surface_look`):
+  banded gas giants (fewer, muted bands on colder, hazier ones; ultra-hot ones
+  dark by reflection and seen by their glow, brightest on the day side when
+  locked), methane-blue ice giants (slightly bluer when colder), pale hazy
+  warm sub-Neptunes, cloud-decked runaway greenhouses, ocean worlds with
+  continents, clouds, caps and a sun glint, global oceans on icy worlds that
+  migrated inward, snowballs, eyeball worlds (tidally locked: open sea under
+  the star, ice beyond), dry deserts under thick air (moist-greenhouse or
+  M-dwarf water loss), dusty Mars-like deserts, cratered airless rock with
+  maria, lava worlds (molten only on the day side when locked), orange haze
+  (Titan), ice shells (clean with lineae when tidally resurfaced, dark and
+  cratered when not, tholin-stained far out) and sulphur volcanism on tidally
+  heated moons. Evaporating planets trail a tail: a faint hydrogen cloud from
+  a hot gas envelope (drawn although it shines only in the ultraviolet) or a
+  dust tail from a small disintegrating rocky planet. Generated giants get the
+  rings real giants have, mostly faint and dark, sometimes a bright icy one
+  when cold; preset and named planets keep only their own. White dwarfs take
+  their colour from their cooling age and T-type brown dwarfs are magenta. A
+  young system looks young: no land plants before ~0.5–2 Gyr,
+  a near-global ocean with basalt islands (Hadean), no maria on its moons and
+  fewer craters, and unoxidised grey dust on its deserts. An impact-melted
+  body follows its own cooling (`temp_k`): a magma ocean of crust plates and
+  glowing cracks (in a rock-vapour glow above ~1800 K), then, on a world that
+  holds air, a steam deck until ~300 K, then its climate look again; the Moon
+  scenario's Earth spends ~1000 years molten. The texture is procedural noise on the body-fixed sphere, seeded
+  from the body id, so each world keeps its own look and turns with its spin;
+  detail is added as the disc grows on screen. Lighting is Lommel–Seeliger on
+  airless bodies, with atmospheric limb glow and terminator reddening, tinted
+  by the star's colour. Rings are drawn by optical depth: the
+  spawned ring's opacity is `1 − exp(−τ)` with τ = 3Σ/(4ρa) for 0.25 m ice
+  particles (Saturn's measured ring gives ~0.7, the other giants' are nearly
+  invisible), with a seeded radial structure (thin inner ring, dense main ring,
+  a division, ringlets), a dark unlit face, and the planet's shadow. Clumps
+  along the ringlets orbit at the Keplerian rate (inner ringlets overtake outer
+  ones), held to the same real-time cap as planet spin so a fast ring never
+  strobes.
 - Gas giants in ~70 % of systems carry 2–6 regular moons (the first pair in a
   2:1 commensurability, and neighbouring moons at least four mutual Hill radii
   apart), and ~10 % of those get a captured, retrograde
@@ -235,6 +272,13 @@ every later draw.
   nodes default to 0 and are measured from the orbit's ascending node; the
   measured magnitudes are what the ring/moon alignment pins, while the azimuth
   is not currently measured.
+- Solar System phases are drawn per spawn, so bodies held in a mean-motion
+  resonance derive theirs from their partner instead: a planet or moon can set
+  `"resonance": { "with": "Neptune", "p": 3, "q": 2, "angle_deg": 180 }`,
+  which places it with `p·λ − q·λ_with − (p − q)·ϖ` at that angle. Pluto,
+  Orcus and Ixion start at the 3:2 libration centre with Neptune and Hyperion
+  at the 4:3 centre with Titan; with drawn phases one seed started Pluto 8.6 AU
+  from Neptune and brought Hyperion within 1.4 Titan Hill radii of Titan.
 - The octree, osculating elements, moon orbits, orbit lines and the timeline are
   all 3D; nothing is projected onto the ecliptic.
 
@@ -409,12 +453,14 @@ every later draw.
   their mass, which starves a low-mass inner belt: the Solar System's main belt
   declared 0.8 % of the belt mass and got 87 of its 1000 tracers, while the
   Kuiper belt took the rest. A preset can therefore pin a part's count with
-  `"tracers": n` (the Solar System asks for 300 main-belt tracers). A pin is a
+  `"tracers": n` (the Solar System asks for 300 main-belt and 200
+  cold-classical tracers; the cold classical belt holds only ~3e-4 M⊕ and
+  would otherwise get a handful). A pin is a
   *reallocation* — the count comes out of the same budget, so the system spawns
   no extra bodies and costs no extra step time. Procedurally generated belts
   never pin, so every seed keeps its exact layout. The Solar System's own budget
   is 1400, which puts it at 1533 bodies and ~10 steps/s; the belt is shared
-  300 main belt / 1020 Kuiper / 50 Trojan / 30 Hilda.
+  300 main belt / 1042 Kuiper / 28 Trojan / 30 Hilda.
 - A belt's *physical* mass comes from the belt model
   (`belt_mass_earth`, `belt_mass_earth_outer`); the tracers only sample it, so
   the body-count slider changes how finely a belt is resolved, not how massive

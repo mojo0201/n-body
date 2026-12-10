@@ -84,10 +84,25 @@ pub struct CameraUniform {
 pub struct BodyInstance {
     pub pos: [f32; 3],
     pub radius: f32,
+    /// Flat colour: what a body too small to show its surface is drawn as.
     pub color: [f32; 3],
     pub lit: f32,
     pub light: [f32; 3],
     pub _pad: f32,
+    /// Spin pole (world axes, unit) and the body's surface seed.
+    pub pole_seed: [f32; 4],
+    /// A body-fixed equatorial axis (world, unit, perpendicular to the pole)
+    /// that turns with the body, and the `surface::Surface` code.
+    pub axis_kind: [f32; 4],
+    /// Surface albedo and thermal glow (0..1).
+    pub albedo_emissive: [f32; 4],
+    /// Atmosphere colour and strength.
+    pub atm: [f32; 4],
+    /// Colour of the light that falls on the body, and the quad's extent in
+    /// body radii (above 1 when an atmosphere's halo shows past the limb).
+    pub sun: [f32; 4],
+    /// Per-surface parameters (`surface::SurfaceLook::params`).
+    pub params: [f32; 4],
 }
 
 /// One endpoint of an orbit or trail segment (`Unorm8x4` colour), stride 16.
@@ -180,18 +195,32 @@ pub struct BlackHoleInstance {
 /// One ring annulus. `center` is camera-relative world (the shader rotates it
 /// into view space), `normal` is world-space, and `near` selects the half in
 /// front of the planet (`1`) or behind it (`0`). Offsets: center 0, r_in 12,
-/// r_out 16, opacity 20, near 24, normal 28, color 40; stride 64.
+/// r_out 16, opacity 20, near 24, normal 28, color 40, light 52, extra 64;
+/// stride 80.
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable)]
 pub struct RingInstance {
     pub center: [f32; 3],
     pub r_in: f32,
     pub r_out: f32,
+    /// Face-on opacity, `1 − exp(−τ)` (`physics::Ring::opacity`).
     pub opacity: f32,
     pub near: f32,
     pub normal: [f32; 3],
     pub color: [f32; 3],
-    pub _pad: [f32; 3],
+    /// Unit direction from the planet to its lighting star (world axes).
+    pub light: [f32; 3],
+    /// Planet radius (its shadow falls on the ring), structure seed, glow
+    /// flag (1 = a self-luminous melt disk) and lit flag.
+    pub extra: [f32; 4],
+    /// In-plane axes (world): azimuth is measured from `axis_u` toward
+    /// `axis_v`, the sense the ring material orbits in.
+    pub axis_u: [f32; 3],
+    /// Orbital angle of the material at the outer edge (radians); a ringlet
+    /// at radius `r` has turned `turn · (r_out / r)^1.5`.
+    pub turn: f32,
+    pub axis_v: [f32; 3],
+    pub _pad: f32,
 }
 
 /// One vertex of a comet tail ribbon. `pos` is world space (the comet
@@ -222,7 +251,8 @@ pub struct CometVertex {
 // `offset_of!`/`size_of` on the struct above and against the `@location`s in
 // `render.wgsl`, so the three representations cannot drift apart.
 
-/// `BodyInstance`: pos, radius, color, lit, light. `_pad` has no attribute.
+/// `BodyInstance`: pos, radius, color, lit, light, then the six surface
+/// `vec4`s. `_pad` has no attribute.
 const BODY_ATTRIBUTES: &[wgpu::VertexAttribute] = &[
     wgpu::VertexAttribute {
         format: wgpu::VertexFormat::Float32x3,
@@ -248,6 +278,36 @@ const BODY_ATTRIBUTES: &[wgpu::VertexAttribute] = &[
         format: wgpu::VertexFormat::Float32x3,
         offset: 32,
         shader_location: 4,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 48,
+        shader_location: 5,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 64,
+        shader_location: 6,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 80,
+        shader_location: 7,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 96,
+        shader_location: 8,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 112,
+        shader_location: 9,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 128,
+        shader_location: 10,
     },
 ];
 
@@ -338,7 +398,7 @@ const HZ_ATTRIBUTES: &[wgpu::VertexAttribute] = &[
 ];
 
 /// `RingInstance`: center, inner/outer radius, opacity, near flag, normal,
-/// colour. The padding field has no attribute.
+/// colour, light direction, extra, in-plane axes and orbital angle.
 const RING_ATTRIBUTES: &[wgpu::VertexAttribute] = &[
     wgpu::VertexAttribute {
         format: wgpu::VertexFormat::Float32x3,
@@ -374,6 +434,31 @@ const RING_ATTRIBUTES: &[wgpu::VertexAttribute] = &[
         format: wgpu::VertexFormat::Float32x3,
         offset: 40,
         shader_location: 6,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x3,
+        offset: 52,
+        shader_location: 7,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 64,
+        shader_location: 8,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x3,
+        offset: 80,
+        shader_location: 9,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32,
+        offset: 92,
+        shader_location: 10,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x3,
+        offset: 96,
+        shader_location: 11,
     },
 ];
 
@@ -521,6 +606,12 @@ fn blackbody_to_rgb(t_kelvin: f64) -> [f32; 3] {
     ]
 }
 
+/// Hermite step from 0 at `e0` to 1 at `e1` (either order).
+fn smoothstep_f64(e0: f64, e1: f64, x: f64) -> f64 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 /// Piecewise-linear colour ramp over `ln T`.
 fn ramp(t: f64, stops: &[(f64, [f32; 3])]) -> [f32; 3] {
     if t <= stops[0].0 {
@@ -549,18 +640,13 @@ fn ramp(t: f64, stops: &[(f64, [f32; 3])]) -> [f32; 3] {
 /// glowing lava. Ice giants and icy worlds keep their class colour.
 fn planet_color_for_temp(t: f64, m: f64, class: BodyClass) -> Option<[f32; 3]> {
     if m >= 50.0 {
-        return Some(ramp(
-            t,
-            &[
-                (60.0, [0.80, 0.72, 0.58]),
-                (150.0, [0.86, 0.78, 0.62]),
-                (250.0, [0.93, 0.93, 0.90]),
-                (800.0, [0.60, 0.68, 0.82]),
-                (1400.0, [0.30, 0.42, 0.72]),
-                (1800.0, [0.20, 0.17, 0.17]),
-                (2500.0, [0.95, 0.40, 0.18]),
-            ],
-        ));
+        let glow = smoothstep_f64(1300.0, 2200.0, t) as f32;
+        let z = giant_zone_color(t);
+        return Some([
+            z[0] + (HOT_GIANT_GLOW[0] - z[0]) * 0.8 * glow,
+            z[1] + (HOT_GIANT_GLOW[1] - z[1]) * 0.8 * glow,
+            z[2] + (HOT_GIANT_GLOW[2] - z[2]) * 0.8 * glow,
+        ]);
     }
     if class == BodyClass::Rocky {
         return Some(ramp(
@@ -577,6 +663,29 @@ fn planet_color_for_temp(t: f64, m: f64, class: BodyClass) -> Option<[f32; 3]> {
         ));
     }
     None
+}
+
+/// Thermal glow of an ultra-hot giant's ~2000–2500 K photosphere, which is
+/// what one is seen by (`surface::giant_look`).
+pub(crate) const HOT_GIANT_GLOW: [f32; 3] = [1.0, 0.42, 0.16];
+
+/// Reflected cloud-top colour of a giant at equilibrium temperature `t` (K),
+/// by Sudarsky class (see `planet_color_for_temp`). `surface` draws the
+/// bands from it. Past ~1800 K the dayside reflects almost nothing (WASP-12 b's
+/// geometric albedo is < 0.1): the glow is emission, added separately.
+pub(crate) fn giant_zone_color(t: f64) -> [f32; 3] {
+    ramp(
+        t,
+        &[
+            (60.0, [0.80, 0.72, 0.58]),
+            (150.0, [0.86, 0.78, 0.62]),
+            (250.0, [0.93, 0.93, 0.90]),
+            (800.0, [0.60, 0.68, 0.82]),
+            (1400.0, [0.30, 0.42, 0.72]),
+            (1800.0, [0.20, 0.17, 0.17]),
+            (2500.0, [0.14, 0.11, 0.10]),
+        ],
+    )
 }
 
 /// How active a comet is at heliocentric distance `r_au`, as a fraction of its
@@ -631,16 +740,21 @@ fn bh_disk_fill(level: f64) -> f64 {
 
 /// Color for a body, by kind + subclass. Stars use spectral class (giants are
 /// red), brown dwarfs their temperature class, remnants fixed colours.
-/// Planets are tinted by distance from their host (blue near, warm far);
-/// belt and debris bodies have a fixed colour per origin. A planet-class body
+/// A planet is the disc-averaged colour of its surface (`surface::surface_look`),
+/// so a body too small to show its surface reads as the colour it averages to;
+/// belt and debris bodies have a fixed colour per class. A planet-class body
 /// still hot from an impact glows on top of that colour (`incandescent`).
 pub fn body_color(b: &Bodies, i: usize) -> [f32; 3] {
-    let base = base_color(b, i);
     if matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet) {
-        incandescent(base, b.temp_k[i])
+        planet_color(b, i, &crate::surface::surface_look(b, i))
     } else {
-        base
+        base_color(b, i)
     }
+}
+
+/// `body_color` of a planet whose look is already known.
+fn planet_color(b: &Bodies, i: usize, look: &crate::surface::SurfaceLook) -> [f32; 3] {
+    incandescent(look.mean, b.temp_k[i])
 }
 
 /// Grey-brown basalt: impact rubble is shocked, partly melted mantle rock.
@@ -670,7 +784,9 @@ fn incandescent(base: [f32; 3], t_k: f64) -> [f32; 3] {
     ]
 }
 
-fn base_color(b: &Bodies, i: usize) -> [f32; 3] {
+/// The class colour of a body before any surface model: what a star,
+/// remnant or small body is drawn with, and the palette `surface` starts from.
+pub(crate) fn base_color(b: &Bodies, i: usize) -> [f32; 3] {
     match b.kind[i] {
         BodyKind::Star => {
             if let Some(phase) = physics::phase_of(b, i) {
@@ -704,7 +820,18 @@ fn base_color(b: &Bodies, i: usize) -> [f32; 3] {
         BodyKind::BrownDwarf => {
             let t = physics::bd_state(b.m[i], b.age_gyr[i]).temperature;
             if t.is_finite() && t > 0.0 {
-                blackbody_to_rgb(t)
+                // Below ~1300 K (the T dwarfs) the sodium and potassium
+                // lines eat the yellow and green out of the spectrum, so a
+                // cool brown dwarf looks magenta, not the deep red of a
+                // blackbody (Burrows, Marley & Sharp 2000).
+                let magenta = smoothstep_f64(1300.0, 900.0, t) as f32;
+                let c = blackbody_to_rgb(t);
+                let m = [0.80, 0.22, 0.45];
+                [
+                    c[0] + (m[0] - c[0]) * magenta,
+                    c[1] + (m[1] - c[1]) * magenta,
+                    c[2] + (m[2] - c[2]) * magenta,
+                ]
             } else {
                 match physics::bd_class_for_temp(t) {
                     'M' => [0.85, 0.35, 0.15],
@@ -715,7 +842,16 @@ fn base_color(b: &Bodies, i: usize) -> [f32; 3] {
                 }
             }
         }
-        BodyKind::WhiteDwarf => [0.90, 0.92, 1.0],
+        // A white dwarf cools from blue-white through white to the orange
+        // of the oldest ones (~4000 K after ~10 Gyr).
+        BodyKind::WhiteDwarf => {
+            let t = physics::temperature_of(b, i);
+            if t.is_finite() && t > 0.0 {
+                blackbody_to_rgb(t)
+            } else {
+                [0.90, 0.92, 1.0]
+            }
+        }
         BodyKind::NeutronStar => [1.0, 0.95, 0.85],
         BodyKind::BlackHole => [1.0, 0.35, 0.35],
         BodyKind::Planet | BodyKind::DwarfPlanet => {
@@ -931,7 +1067,15 @@ pub fn build_comet_tails_with_positions(
     let z = view.zoom.max(1e-6);
     let vd = view.view_dir();
     for i in 0..b.len() {
-        if b.dead[i] || !b.origin[i].has_coma() {
+        if b.dead[i] {
+            continue;
+        }
+        if !b.origin[i].has_coma() {
+            if b.origin[i] == BodyOrigin::Spawned
+                && let Some(f) = crate::surface::outflow(b, i)
+            {
+                outflow_tail(&mut out, b, i, f, z, vd, positions);
+            }
             continue;
         }
         // A bound comet/active asteroid has a parent from the cache. An
@@ -1019,6 +1163,77 @@ pub fn build_comet_tails_with_positions(
     out
 }
 
+/// The tail of a planet losing material (`surface::outflow`), pointed away
+/// from its star and trailing its orbit.
+fn outflow_tail(
+    out: &mut Vec<CometVertex>,
+    b: &Bodies,
+    i: usize,
+    f: crate::surface::Outflow,
+    z: f64,
+    vd: [f64; 3],
+    positions: Option<&RenderPositions<'_>>,
+) {
+    let Some(h) = b.parent_cache.get(i).copied().flatten() else {
+        return;
+    };
+    if h >= b.len() || !physics::is_host_kind(b.kind[h]) {
+        return;
+    }
+    let (xi, yi, zi) = position_of(b, i, positions);
+    let (xh, yh, zh) = position_of(b, h, positions);
+    let (dx, dy, dz) = (xi - xh, yi - yh, zi - zh);
+    let d = dx.hypot(dy).hypot(dz);
+    if !(d > 0.0) || !d.is_finite() {
+        return;
+    }
+    let (vx, vy, vz) = (b.vx[i] - b.vx[h], b.vy[i] - b.vy[h], b.vz[i] - b.vz[h]);
+    let v = vx.hypot(vy).hypot(vz);
+    let lag = if v > 0.0 {
+        [vx / v, vy / v, vz / v]
+    } else {
+        [0.0; 3]
+    };
+    let r = positions.map(|p| p.radius(i)).unwrap_or(b.r[i]);
+    let w_px = 1.0 / z;
+    let spec = match f.kind {
+        // The escaping cloud: tens of planet radii, swept back by the stellar
+        // wind and the orbit (GJ 436 b's extends ~50 R_p).
+        crate::surface::OutflowKind::Gas => {
+            let len = r * (8.0 + 40.0 * f.strength);
+            TailSpec {
+                dir: [dx / d, dy / d, dz / d],
+                lag,
+                bend: 0.6,
+                len,
+                w0: r.max(w_px),
+                w1: (3.0 * r).max(w_px),
+                tint: [150, 205, 255],
+                alpha: 0.22 * f.strength,
+            }
+        }
+        // Dust: a long, strongly trailing tail, a good fraction of the orbit
+        // for the fastest-disintegrating planets (KIC 12557548 b).
+        crate::surface::OutflowKind::Dust => {
+            let len = 0.08 * d * f.strength.sqrt();
+            TailSpec {
+                dir: [dx / d, dy / d, dz / d],
+                lag,
+                bend: 1.2,
+                len,
+                w0: (1.5 * r).max(w_px),
+                w1: (0.012 * d).max(w_px),
+                tint: [255, 226, 190],
+                alpha: 0.45 * f.strength,
+            }
+        }
+    };
+    if spec.len * z < 2.0 {
+        return;
+    }
+    comet_ribbon(out, [xi, yi, zi], &spec, vd);
+}
+
 /// Minimum on-screen radius, in **pixels**, that the renderer guarantees for
 /// a body of this kind and origin. Shared with the UI overlays (the selection
 /// ring and label anchor) so they measure the same disc the sphere pipeline
@@ -1082,9 +1297,7 @@ impl BodyInstance {
                 pos: [1e12, 1e12, 0.0],
                 radius: 0.0,
                 color: [0.0; 3],
-                lit: 0.0,
-                light: [0.0; 3],
-                _pad: 0.0,
+                ..Self::flat_defaults(color)
             };
         }
         let zf = zoom.max(1e-6) as f64;
@@ -1092,11 +1305,61 @@ impl BodyInstance {
         Self {
             pos: [x as f32, y as f32, z as f32],
             radius: disp_r,
+            ..Self::flat_defaults(color)
+        }
+    }
+
+    /// A flat disc of `color`: no surface, no atmosphere, white light.
+    fn flat_defaults(color: [f32; 3]) -> Self {
+        Self {
+            pos: [0.0; 3],
+            radius: 0.0,
             color,
             lit: 0.0,
             light: [0.0; 3],
             _pad: 0.0,
+            pole_seed: [0.0, 0.0, 1.0, 0.0],
+            axis_kind: [1.0, 0.0, 0.0, crate::surface::Surface::Flat as u32 as f32],
+            albedo_emissive: [color[0], color[1], color[2], 0.0],
+            atm: [0.0; 4],
+            sun: [1.0, 1.0, 1.0, 1.0],
+            params: [0.0; 4],
         }
+    }
+
+    /// Draw this body with the surface `look`, turned so that `axis` (a unit
+    /// equatorial vector fixed to the body) points where it does now about
+    /// the unit `pole`.
+    pub fn with_surface(
+        mut self,
+        look: &crate::surface::SurfaceLook,
+        seed: f32,
+        pole: [f64; 3],
+        axis: [f64; 3],
+    ) -> Self {
+        let f = |v: [f64; 3]| [v[0] as f32, v[1] as f32, v[2] as f32];
+        let (p, a) = (f(pole), f(axis));
+        self.pole_seed = [p[0], p[1], p[2], seed];
+        let code = look.surface as u32
+            + if look.locked {
+                crate::surface::LOCKED_CODE
+            } else {
+                0
+            };
+        self.axis_kind = [a[0], a[1], a[2], code as f32];
+        let al = look.albedo;
+        self.albedo_emissive = [al[0], al[1], al[2], look.emissive];
+        self.atm = look.atm;
+        self.params = look.params;
+        self.sun[3] = 1.0 + look.atm_height.max(0.0);
+        self
+    }
+
+    /// The colour of the light falling on the body.
+    #[inline]
+    pub fn with_light_color(mut self, c: [f32; 3]) -> Self {
+        self.sun = [c[0], c[1], c[2], self.sun[3]];
+        self
     }
 
     /// Shade this body as a sphere lit from direction `dir` (world axes, unit
@@ -1135,6 +1398,181 @@ pub fn segments_to_vertices(segs: &[([f32; 3], [f32; 3], [u8; 4])]) -> Vec<Orbit
 // Renderer
 // ---------------------------------------------------------------------------
 
+/// Smallest on-screen radius, in pixels, at which a body is drawn with its
+/// surface. Below it the shader shows the flat colour anyway.
+const SURFACE_MIN_PX: f64 = 2.5;
+
+/// Fastest a surface is shown turning, in radians per real second (one turn
+/// in ~13 s).
+///
+/// One base step is ~2.5 hours, so at ordinary playback Earth turns ~36° a
+/// step and a few times a second: drawn at its true rate it would strobe.
+/// A body turns at its real rate whenever that is slower than this (slow
+/// playback, or a slow rotator such as Venus) and at this rate otherwise, so
+/// it always reads as a rotating world, never as a flicker.
+const VISUAL_SPIN_MAX: f64 = 0.5;
+
+/// The colour a star's light gives a lit surface: its colour with the peak
+/// channel at 1, softened toward white because the eye adapts to the light
+/// it sees by (a red dwarf's planet looks orange, not blood-red).
+fn light_tint(c: [f32; 3]) -> [f32; 3] {
+    let peak = c[0].max(c[1]).max(c[2]).max(1e-3);
+    let n = [c[0] / peak, c[1] / peak, c[2] / peak];
+    [0.35 + 0.65 * n[0], 0.35 + 0.65 * n[1], 0.35 + 0.65 * n[2]]
+}
+
+/// The step every surface turns by this frame (`SpinClock::begin_frame`).
+#[derive(Clone, Copy, Debug)]
+struct SpinStep {
+    /// Simulation time since the last frame (0 while paused).
+    dt_sim: f64,
+    /// Real time since the last frame.
+    dt_real: f64,
+    frame: u64,
+}
+
+/// Rotation angles of the bodies on screen, carried between frames.
+///
+/// The angle is integrated rather than computed from `time · ω`: a body's
+/// turn rate is capped at `VISUAL_SPIN_MAX` whenever the true rate would
+/// strobe, and a rate that changes with playback speed would make an angle
+/// computed from time jump. Entries unseen for a few seconds are dropped.
+#[derive(Default)]
+struct SpinClock {
+    angle: std::collections::HashMap<u64, (f64, u64)>,
+    /// Orbital angle of each ring's outer edge, by `ring_key`.
+    orbit: std::collections::HashMap<u64, (f64, u64)>,
+    last: Option<(Instant, f64)>,
+    frame: u64,
+    step: Option<SpinStep>,
+}
+
+impl SpinClock {
+    fn begin_frame(&mut self, t_sim: f64) -> SpinStep {
+        let now = Instant::now();
+        let (dt_real, dt_sim) = match self.last {
+            Some((at, t0)) => (
+                now.duration_since(at).as_secs_f64().min(0.25),
+                // A rewind (replay, a loaded world) turns nothing.
+                (t_sim - t0).max(0.0),
+            ),
+            None => (0.0, 0.0),
+        };
+        self.last = Some((now, t_sim));
+        self.frame += 1;
+        let step = SpinStep {
+            dt_sim,
+            dt_real,
+            frame: self.frame,
+        };
+        self.step = Some(step);
+        step
+    }
+
+    fn end_frame(&mut self) {
+        if self.frame.is_multiple_of(120) {
+            let f = self.frame;
+            self.angle.retain(|_, (_, seen)| f - *seen < 600);
+            self.orbit.retain(|_, (_, seen)| f - *seen < 600);
+        }
+    }
+
+    /// The orbital angle of a ring's outer edge after this frame. The
+    /// material orbits at `omega_out` there (rad per time unit) and
+    /// `inner_ratio` = (r_out / r_in)^1.5 times faster at the inner edge;
+    /// like a spin, the inner edge is held to `VISUAL_SPIN_MAX` of real time,
+    /// so a ring orbiting many times per frame still visibly turns the right
+    /// way instead of strobing.
+    fn ring_turn(&mut self, key: u64, omega_out: f64, inner_ratio: f64) -> f64 {
+        let Some(step) = self.step else {
+            return 0.0;
+        };
+        let cap = VISUAL_SPIN_MAX * step.dt_real / inner_ratio.max(1.0);
+        let turn = (omega_out * step.dt_sim).clamp(0.0, cap);
+        let e = self.orbit.entry(key).or_insert((0.0, step.frame));
+        if e.1 != step.frame {
+            // The shader scales this by a non-integer per ringlet, so it
+            // cannot wrap at 2π; wrapping at a large multiple keeps f32
+            // precision (~0.002 rad) at the cost of a jump every few hours.
+            e.0 = (e.0 + turn).rem_euclid(std::f64::consts::TAU * 4096.0);
+            e.1 = step.frame;
+        }
+        e.0
+    }
+
+    /// The pole of body `i` and its body-fixed equatorial axis, turned by
+    /// this frame's step.
+    fn orient(&mut self, b: &Bodies, i: usize, step: SpinStep) -> ([f64; 3], [f64; 3]) {
+        let spin = [b.spin_x[i], b.spin_y[i], b.spin[i]];
+        let pole = spin_pole(b, i);
+        // Turn rate about the pole: negative when the spin is retrograde to it.
+        let period = physics::spin_period_s(b, i);
+        let mut omega = if period.is_finite() && period > 0.0 {
+            std::f64::consts::TAU * physics::time_unit_s() / period
+        } else {
+            0.0
+        };
+        if spin[0] * pole[0] + spin[1] * pole[1] + spin[2] * pole[2] < 0.0 {
+            omega = -omega;
+        }
+        let cap = VISUAL_SPIN_MAX * step.dt_real;
+        let turn = (omega * step.dt_sim).clamp(-cap, cap);
+        let e = self.angle.entry(b.id[i]).or_insert((0.0, step.frame));
+        if e.1 != step.frame {
+            e.0 = (e.0 + turn).rem_euclid(std::f64::consts::TAU);
+            e.1 = step.frame;
+        }
+        let theta = e.0;
+        // A fixed equatorial reference, then turned by the angle.
+        let (e1, e2) = plane_axes(pole);
+        let (s, c) = theta.sin_cos();
+        let axis = [
+            c * e1[0] + s * e2[0],
+            c * e1[1] + s * e2[1],
+            c * e1[2] + s * e2[2],
+        ];
+        (pole, axis)
+    }
+}
+
+/// The unit axis body `i` is drawn turning about: its stored pole, else its
+/// spin direction, else +z.
+fn spin_pole(b: &Bodies, i: usize) -> [f64; 3] {
+    let unit = |v: [f64; 3]| {
+        let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        (n > 0.0 && n.is_finite()).then(|| [v[0] / n, v[1] / n, v[2] / n])
+    };
+    b.pole[i]
+        .and_then(unit)
+        .or_else(|| unit([b.spin_x[i], b.spin_y[i], b.spin[i]]))
+        .unwrap_or([0.0, 0.0, 1.0])
+}
+
+/// Two unit axes spanning the plane normal to the unit vector `n`, with
+/// `e1 × e2 = n`: a fixed reference for azimuths about `n`.
+fn plane_axes(n: [f64; 3]) -> ([f64; 3], [f64; 3]) {
+    let r = if n[2].abs() < 0.9 {
+        [0.0, 0.0, 1.0]
+    } else {
+        [1.0, 0.0, 0.0]
+    };
+    let cross = |a: [f64; 3], c: [f64; 3]| {
+        [
+            a[1] * c[2] - a[2] * c[1],
+            a[2] * c[0] - a[0] * c[2],
+            a[0] * c[1] - a[1] * c[0],
+        ]
+    };
+    let e = cross(n, r);
+    let len = (e[0] * e[0] + e[1] * e[1] + e[2] * e[2]).sqrt();
+    let e1 = if len > 0.0 && len.is_finite() {
+        [e[0] / len, e[1] / len, e[2] / len]
+    } else {
+        [1.0, 0.0, 0.0]
+    };
+    (e1, cross(n, e1))
+}
+
 /// All GPU resources for the scene. Buffers grow by `next_power_of_two()` and
 /// are never shrunk.
 pub struct Renderer {
@@ -1161,7 +1599,12 @@ pub struct Renderer {
     // Per-frame light sources (x, y, luminosity in L☉) and per-body
     // luminosity. Kept between frames to avoid new allocations.
     light_scratch: Vec<(f64, f64, f64, f64)>,
+    /// Colour of each light in `light_scratch`, normalised to a peak of 1.
+    light_color_scratch: Vec<[f32; 3]>,
     lum_scratch: Vec<f64>,
+    /// Rotation of each resolved body about its pole, by id: the angle and
+    /// the frame it was last drawn in (`SpinClock`).
+    spin: SpinClock,
     // Body colour computed once per frame (shared by bodies and glow).
     color_scratch: Vec<[f32; 3]>,
 
@@ -1854,6 +2297,8 @@ impl Renderer {
             body_depth: Vec::new(),
             body_split: 0,
             light_scratch: Vec::new(),
+            light_color_scratch: Vec::new(),
+            spin: SpinClock::default(),
             lum_scratch: Vec::new(),
             color_scratch: Vec::new(),
             orbit_pipeline,
@@ -1952,6 +2397,7 @@ impl Renderer {
         self.lum_scratch.clear();
         self.lum_scratch.resize(n, 0.0);
         self.light_scratch.clear();
+        self.light_color_scratch.clear();
         self.color_scratch.clear();
         self.color_scratch.resize(n, [0.0; 3]);
         for i in 0..n {
@@ -1971,7 +2417,31 @@ impl Renderer {
             self.lum_scratch[i] = l;
             let (lx, ly, lz) = position_of(b, i, positions);
             self.light_scratch.push((lx, ly, lz, l));
+            self.light_color_scratch.push(light_tint(base_color(b, i)));
         }
+    }
+
+    /// Unit direction from `at` to the light source that gives it the most
+    /// flux (luminosity / distance²), and that light's tint.
+    fn brightest_light(
+        lights: &[(f64, f64, f64, f64)],
+        tints: &[[f32; 3]],
+        at: [f64; 3],
+    ) -> Option<([f64; 3], [f32; 3])> {
+        let mut best: Option<(f64, [f64; 3], [f32; 3])> = None;
+        for (k, &(lx, ly, lz, l)) in lights.iter().enumerate() {
+            let (dx, dy, dz) = (lx - at[0], ly - at[1], lz - at[2]);
+            let d2 = dx * dx + dy * dy + dz * dz;
+            if !(d2 > 0.0) {
+                continue;
+            }
+            let flux = l / d2;
+            if best.is_none_or(|(f, _, _)| flux > f) {
+                let d = d2.sqrt();
+                best = Some((flux, [dx / d, dy / d, dz / d], tints[k]));
+            }
+        }
+        best.map(|(_, d, c)| (d, c))
     }
 
     /// Body discs, lit by the brightest star and sorted far to near.
@@ -1987,6 +2457,8 @@ impl Renderer {
         // Shading a planet costs one loop over the light sources. In a
         // dense cluster that would be too slow, so planets stay flat there.
         let shade_planets = self.light_scratch.len() as u64 * n as u64 <= 4_000_000;
+        let t_sim = positions.map(|p| p.time()).unwrap_or(b.time);
+        let spin_step = self.spin.begin_frame(t_sim);
 
         self.instance_scratch.clear();
         if self.instance_scratch.capacity() < n {
@@ -2006,9 +2478,15 @@ impl Renderer {
                 continue; // Handled by the dedicated pipeline
             }
             let (bx, by, bz) = position_of(b, i, positions);
-            let color = body_color(b, i);
+            let look = crate::surface::surface_look(b, i);
+            let color = if matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet) {
+                planet_color(b, i, &look)
+            } else {
+                base_color(b, i)
+            };
             self.color_scratch[i] = color;
             depth.push(view.project([bx, by, bz])[2]);
+            let r_draw = positions.map(|p| p.radius(i)).unwrap_or(b.r[i]);
             let mut inst = BodyInstance::new(
                 b.kind[i],
                 b.origin[i],
@@ -2016,28 +2494,27 @@ impl Renderer {
                 bx - cam[0],
                 by - cam[1],
                 bz - cam[2],
-                positions.map(|p| p.radius(i)).unwrap_or(b.r[i]),
+                r_draw,
                 zoom,
             );
+            // Only a body big enough to show its surface needs it turned;
+            // everything else is a dot and keeps the flat defaults.
+            if look.surface != crate::surface::Surface::Flat && r_draw * view.zoom >= SURFACE_MIN_PX
+            {
+                let (pole, axis) = self.spin.orient(b, i, spin_step);
+                let seed = crate::surface::seed_of(b.id[i]);
+                inst = inst.with_surface(&look, seed, pole, axis);
+            }
             // A planet is lit from the side of the star that gives it the
             // most light (luminosity / distance²).
             if shade_planets && matches!(b.kind[i], BodyKind::Planet | BodyKind::DwarfPlanet) {
-                let mut best_flux = 0.0f64;
-                let mut best_dir = [f64::NAN; 3];
-                for &(lx, ly, lz, l) in &self.light_scratch {
-                    let (dx, dy, dz) = (lx - bx, ly - by, lz - bz);
-                    let d2 = dx * dx + dy * dy + dz * dz;
-                    if d2 <= 0.0 {
-                        continue;
-                    }
-                    let flux = l / d2;
-                    if flux > best_flux {
-                        best_flux = flux;
-                        let d = d2.sqrt();
-                        best_dir = [dx / d, dy / d, dz / d];
-                    }
-                }
-                inst = inst.with_light(best_dir);
+                let (dir, tint) = Self::brightest_light(
+                    &self.light_scratch,
+                    &self.light_color_scratch,
+                    [bx, by, bz],
+                )
+                .unwrap_or(([f64::NAN; 3], [1.0; 3]));
+                inst = inst.with_light(dir).with_light_color(tint);
             }
             self.instance_scratch.push(inst);
         }
@@ -2056,6 +2533,7 @@ impl Renderer {
             std::mem::swap(&mut self.body_depth, depth);
         }
         self.body_count = self.instance_scratch.len() as u32;
+        self.spin.end_frame();
     }
 
     /// One habitable-zone billboard per live star.
@@ -2119,7 +2597,7 @@ impl Renderer {
         self.ring_far_count = 0;
         let zoom = view.zoom;
         let cam = view.cam;
-        for r in &b.rings {
+        for (k, r) in b.rings.iter().enumerate() {
             let p = r.primary;
             if p >= b.len() || b.dead[p] || !(r.r_out > 0.0) || !(r.r_in >= 0.0) {
                 continue;
@@ -2128,6 +2606,20 @@ impl Renderer {
                 continue; // too small to be worth a quad
             }
             let (bx, by, bz) = position_of(b, p, positions);
+            let light =
+                Self::brightest_light(&self.light_scratch, &self.light_color_scratch, [bx, by, bz]);
+            let r_planet = positions.map(|q| q.radius(p)).unwrap_or(b.r[p]);
+            // Keplerian rate at the outer edge, in radians per time unit.
+            let omega_out = (physics::G * b.m[p].max(0.0) / r.r_out.powi(3)).sqrt();
+            let inner_ratio = if r.r_in > 0.0 {
+                (r.r_out / r.r_in).powf(1.5)
+            } else {
+                1.0
+            };
+            let key = b.id[p] ^ (k as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let turn = self.spin.ring_turn(key, omega_out, inner_ratio);
+            let (au, av) = plane_axes(r.normal);
+            let f3 = |v: [f64; 3]| v.map(|c| c as f32);
             let inst = RingInstance {
                 center: [
                     (bx - cam[0]) as f32,
@@ -2140,13 +2632,74 @@ impl Renderer {
                 near: 0.0,
                 normal: [r.normal[0] as f32, r.normal[1] as f32, r.normal[2] as f32],
                 color: r.color,
-                _pad: [0.0; 3],
+                light: light.map_or([0.0; 3], |(d, _)| d.map(|c| c as f32)),
+                extra: [
+                    r_planet as f32,
+                    crate::surface::seed_of(b.id[p]),
+                    0.0,
+                    if light.is_some() { 1.0 } else { 0.0 },
+                ],
+                axis_u: f3(au),
+                turn: turn as f32,
+                axis_v: f3(av),
+                _pad: 0.0,
             };
             // Far halves first; the near halves are appended below, so the
             // caller can draw `0..ring_far_count` before the bodies and the
             // rest after them without a depth buffer. Reusing the vector
             // keeps this allocation-free in the steady state.
             self.ring_scratch.push(inst);
+        }
+        // Generated (unnamed) giants the simulation gave no ring get the faint (or,
+        // when cold, occasionally bright) ring a real giant has
+        // (`surface::natural_ring`). Presentation only: no body, no save.
+        for p in 0..b.len() {
+            if b.dead[p] || b.origin[p] != BodyOrigin::Spawned || !(b.m[p] > 10.0) {
+                continue;
+            }
+            let Some((k_in, k_out, opacity, color)) = crate::surface::natural_ring(b, p) else {
+                continue;
+            };
+            let r_planet = positions.map(|q| q.radius(p)).unwrap_or(b.r[p]);
+            let (r_in, r_out) = (k_in * b.r[p], k_out * b.r[p]);
+            if r_out * zoom < 3.0 {
+                continue;
+            }
+            let (bx, by, bz) = position_of(b, p, positions);
+            let light =
+                Self::brightest_light(&self.light_scratch, &self.light_color_scratch, [bx, by, bz]);
+            let omega_out = (physics::G * b.m[p].max(0.0) / r_out.powi(3)).sqrt();
+            let key = b.id[p] ^ 0x5EED_0FA1_2A6E;
+            let turn = self
+                .spin
+                .ring_turn(key, omega_out, (r_out / r_in).powf(1.5));
+            let normal = spin_pole(b, p);
+            let (au, av) = plane_axes(normal);
+            let f3 = |v: [f64; 3]| v.map(|c| c as f32);
+            self.ring_scratch.push(RingInstance {
+                center: [
+                    (bx - cam[0]) as f32,
+                    (by - cam[1]) as f32,
+                    (bz - cam[2]) as f32,
+                ],
+                r_in: r_in as f32,
+                r_out: r_out as f32,
+                opacity,
+                near: 0.0,
+                normal: f3(normal),
+                color,
+                light: light.map_or([0.0; 3], |(d, _)| d.map(|c| c as f32)),
+                extra: [
+                    r_planet as f32,
+                    crate::surface::seed_of(b.id[p]),
+                    0.0,
+                    if light.is_some() { 1.0 } else { 0.0 },
+                ],
+                axis_u: f3(au),
+                turn: turn as f32,
+                axis_v: f3(av),
+                _pad: 0.0,
+            });
         }
         // The Roche-interior melt disk of a giant impact is an analytic
         // reservoir, not bodies: draw it as a glowing annulus from the
@@ -2157,6 +2710,14 @@ impl Renderer {
         {
             let (bx, by, bz) = position_of(b, p, positions);
             let lunar = (mass / 0.0123).max(0.0);
+            let omega_out = (physics::G * b.m[p].max(0.0) / r_out.powi(3)).sqrt();
+            let inner_ratio = if r_in > 0.0 {
+                (r_out / r_in).powf(1.5)
+            } else {
+                1.0
+            };
+            let turn = self.spin.ring_turn(!b.id[p], omega_out, inner_ratio);
+            let (au, av) = plane_axes(normal);
             self.ring_scratch.push(RingInstance {
                 center: [
                     (bx - cam[0]) as f32,
@@ -2169,7 +2730,12 @@ impl Renderer {
                 near: 0.0,
                 normal: [normal[0] as f32, normal[1] as f32, normal[2] as f32],
                 color: blackbody_to_rgb(physics::inner_disk::INNER_DISK_T_PHOTOSPHERE),
-                _pad: [0.0; 3],
+                light: [0.0; 3],
+                extra: [b.r[p] as f32, 0.0, 1.0, 0.0],
+                axis_u: au.map(|c| c as f32),
+                turn: turn as f32,
+                axis_v: av.map(|c| c as f32),
+                _pad: 0.0,
             });
         }
         let far_count = self.ring_scratch.len();
@@ -2714,6 +3280,7 @@ mod tests {
         match f {
             wgpu::VertexFormat::Float32 => 4,
             wgpu::VertexFormat::Float32x3 => 12,
+            wgpu::VertexFormat::Float32x4 => 16,
             wgpu::VertexFormat::Unorm8x4 => 4,
             wgpu::VertexFormat::Uint32 => 4,
             other => panic!("layout test does not know {other:?}; teach it the size"),
@@ -2725,6 +3292,7 @@ mod tests {
         match f {
             wgpu::VertexFormat::Float32 => "f32",
             wgpu::VertexFormat::Float32x3 => "vec3<f32>",
+            wgpu::VertexFormat::Float32x4 => "vec4<f32>",
             wgpu::VertexFormat::Unorm8x4 => "vec4<f32>",
             wgpu::VertexFormat::Uint32 => "u32",
             other => panic!("layout test does not know {other:?}; teach it the type"),
@@ -2751,6 +3319,44 @@ mod tests {
             out.push((loc.parse().expect("location is not a number"), ty));
         }
         out
+    }
+
+    /// `render.wgsl` parses and validates. A shader error otherwise surfaces
+    /// only when the app creates its pipelines, so nothing in the test suite
+    /// or CI (which has no GPU) would notice a broken shader; naga is the
+    /// front end wgpu itself runs, so this is the same check without a
+    /// device.
+    #[test]
+    fn shader_parses_and_validates() {
+        use wgpu::naga;
+        let src = include_str!("render.wgsl");
+        let module = naga::front::wgsl::parse_str(src)
+            .unwrap_or_else(|e| panic!("render.wgsl: {}", e.emit_to_string(src)));
+        let info = naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::default(),
+        )
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("render.wgsl: {}", e.emit_to_string(src)));
+        // Every bind group layout here is `VERTEX`-only, which naga cannot
+        // see: a fragment shader reading one passes validation and then
+        // fails pipeline creation at startup. Pass the value as a varying.
+        for (k, ep) in module.entry_points.iter().enumerate() {
+            if ep.stage != naga::ShaderStage::Fragment {
+                continue;
+            }
+            let uses = info.get_entry_point(k);
+            for (h, var) in module.global_variables.iter() {
+                if var.binding.is_some() {
+                    assert!(
+                        uses[h].is_empty(),
+                        "fragment shader {} reads {:?}, which is bound for the vertex stage only",
+                        ep.name,
+                        var.name
+                    );
+                }
+            }
+        }
     }
 
     /// The Rust struct, its attribute table and the shader must agree.
@@ -2788,6 +3394,15 @@ mod tests {
                     (offset_of!(BodyInstance, color), size_of::<[f32; 3]>()),
                     (offset_of!(BodyInstance, lit), size_of::<f32>()),
                     (offset_of!(BodyInstance, light), size_of::<[f32; 3]>()),
+                    (offset_of!(BodyInstance, pole_seed), size_of::<[f32; 4]>()),
+                    (offset_of!(BodyInstance, axis_kind), size_of::<[f32; 4]>()),
+                    (
+                        offset_of!(BodyInstance, albedo_emissive),
+                        size_of::<[f32; 4]>(),
+                    ),
+                    (offset_of!(BodyInstance, atm), size_of::<[f32; 4]>()),
+                    (offset_of!(BodyInstance, sun), size_of::<[f32; 4]>()),
+                    (offset_of!(BodyInstance, params), size_of::<[f32; 4]>()),
                 ],
                 "Instance",
             ),
@@ -2861,6 +3476,11 @@ mod tests {
                     (offset_of!(RingInstance, near), size_of::<f32>()),
                     (offset_of!(RingInstance, normal), size_of::<[f32; 3]>()),
                     (offset_of!(RingInstance, color), size_of::<[f32; 3]>()),
+                    (offset_of!(RingInstance, light), size_of::<[f32; 3]>()),
+                    (offset_of!(RingInstance, extra), size_of::<[f32; 4]>()),
+                    (offset_of!(RingInstance, axis_u), size_of::<[f32; 3]>()),
+                    (offset_of!(RingInstance, turn), size_of::<f32>()),
+                    (offset_of!(RingInstance, axis_v), size_of::<[f32; 3]>()),
                 ],
                 "RingIn",
             ),

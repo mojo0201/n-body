@@ -139,16 +139,13 @@ pub fn surface_climate(
     }
 }
 
-/// Equilibrium temperature (K, Bond albedo 0.3) of body `i` from its host's
-/// light, including its own tidal heating. O(1): one parent-cache hop, plus one
-/// more for a moon.
+/// The light and tide a planet receives from its hosts: `(luminous host,
+/// stellar flux in S⊕, tidal heating in W, tide-raising host)`. O(1): one
+/// parent-cache hop, plus one more for a moon.
 ///
 /// `None` when there is nothing to judge by: a stale `parent_cache`, no bound
 /// host, or a host with no photosphere (a black hole returns zero luminosity).
-/// This is the single source of truth for the planet colour ramp
-/// (`render::body_color`), the panel's climate estimate and the thermal label
-/// (`naming::planet_thermal_class`), so all three always agree.
-pub fn planet_equilibrium_temp(b: &Bodies, i: usize) -> Option<f64> {
+fn host_irradiation(b: &Bodies, i: usize) -> Option<(usize, f64, f64, usize)> {
     if !b.parent_cache_valid {
         return None;
     }
@@ -181,6 +178,91 @@ pub fn planet_equilibrium_temp(b: &Bodies, i: usize) -> Option<f64> {
     } else {
         0.0
     };
-    let s = l / (d_au * d_au) + heating_flux_s(b.r[i], heat);
-    Some(equilibrium_temp(s))
+    Some((p, l / (d_au * d_au), heat, tide_host))
+}
+
+/// Equilibrium temperature (K, Bond albedo 0.3) of body `i` from its host's
+/// light, including its own tidal heating. O(1): one parent-cache hop, plus one
+/// more for a moon.
+///
+/// `None` when there is nothing to judge by: a stale `parent_cache`, no bound
+/// host, or a host with no photosphere (a black hole returns zero luminosity).
+/// This is the single source of truth for the planet colour ramp
+/// (`render::body_color`), the panel's climate estimate and the thermal label
+/// (`naming::planet_thermal_class`), so all three always agree.
+pub fn planet_equilibrium_temp(b: &Bodies, i: usize) -> Option<f64> {
+    let (_, s, heat, _) = host_irradiation(b, i)?;
+    Some(equilibrium_temp(s + heating_flux_s(b.r[i], heat)))
+}
+
+/// `surface_climate` of planet `i` lit by its own host only, plus what the
+/// renderer needs to pick a surface: the stellar flux (S⊕) and the share of
+/// the absorbed energy that is tidal heat (Io ~0.2, Europa ~0.02).
+///
+/// O(1) like `planet_equilibrium_temp`, which it agrees with. The inspector's
+/// estimate sums the flux of every star instead (`stellar_flux`), which a
+/// per-frame pass over every planet of a cluster cannot afford; the two differ
+/// only for a planet that a second star lights appreciably.
+#[derive(Clone, Copy, Debug)]
+pub struct PlanetClimate {
+    pub climate: SurfaceClimate,
+    pub flux_s: f64,
+    pub tidal_frac: f64,
+    /// Age of the star that lights the body, Gyr (0 when unknown).
+    pub host_age_gyr: f64,
+    /// Effective temperature of that star, K.
+    pub host_teff: f64,
+    /// Inner (moist-greenhouse) habitable-zone flux limit of that star, S⊕.
+    pub hz_in: f64,
+    /// The body orbits that star directly and turns once per orbit, so one
+    /// face is always lit (`is_star_locked`).
+    pub locked: bool,
+}
+
+/// Spin periods within this factor of the orbital period count as locked: an
+/// eccentric orbit settles a little off exact synchrony (pseudo-synchronous
+/// rotation, Hut 1981).
+const LOCK_TOLERANCE: f64 = 1.25;
+
+/// Whether planet `i` keeps one face to `host`: it turns once per orbit,
+/// with the orbit taken as circular at the current distance. The spin is
+/// what `tides::lock_despun_planets` and the live tide set, so this follows
+/// the tidal model rather than a separate estimate.
+pub fn is_star_locked(b: &Bodies, i: usize, host: usize) -> bool {
+    let spin = spin_period_s(b, i);
+    if !spin.is_finite() || !(spin > 0.0) {
+        return false;
+    }
+    let d = (b.x[i] - b.x[host])
+        .hypot(b.y[i] - b.y[host])
+        .hypot(b.z[i] - b.z[host]);
+    let mu = G * (b.m[host] + b.m[i]);
+    if !(d > 0.0) || !(mu > 0.0) {
+        return false;
+    }
+    let orbit = std::f64::consts::TAU * (d * d * d / mu).sqrt() * time_unit_s();
+    let ratio = spin / orbit;
+    ratio > 1.0 / LOCK_TOLERANCE && ratio < LOCK_TOLERANCE
+}
+
+pub fn planet_climate(b: &Bodies, i: usize) -> Option<PlanetClimate> {
+    let (host, s, heat, tide_host) = host_irradiation(b, i)?;
+    let host_teff = temperature_of(b, host);
+    let (hz_in, hz_out) = hz_flux_limits(host_teff);
+    let climate = surface_climate(b, i, s, hz_in, hz_out, heat);
+    let tide = heating_flux_s(b.r[i], heat);
+    let tidal_frac = if s + tide > 0.0 {
+        tide / (s + tide)
+    } else {
+        0.0
+    };
+    Some(PlanetClimate {
+        climate,
+        flux_s: s,
+        tidal_frac,
+        host_age_gyr: b.age_gyr.get(host).copied().unwrap_or(0.0),
+        host_teff,
+        hz_in,
+        locked: tide_host == host && is_star_locked(b, i, host),
+    })
 }
