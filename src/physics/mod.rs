@@ -2047,8 +2047,15 @@ pub struct Bodies {
     ///
     /// One clock per world, not per host: a giant impact in one system of a
     /// multi-system scene applies the same gas window to every rubble body,
-    /// including an unrelated ring. A per-host clock is the natural refinement.
+    /// including an unrelated ring. A per-host clock is the natural refinement;
+    /// `disk_gas_host` already scopes the Roche infall to the disk's host.
     pub disk_gas_until: f64,
+    /// Id of the planet whose impact disk set `disk_gas_until`, if known.
+    /// `debris::roche_infall` only drains rubble bound to this host, so a giant
+    /// impact on one planet does not rain another planet's ring onto it. `None`
+    /// with a finite gas clock (a v14 save taken mid-disk) means every host,
+    /// the pre-v15 behaviour. Saved since version 15.
+    pub disk_gas_host: Option<u64>,
     /// Gravitational source mass for the force kernels (pebble tracers are
     /// scaled). Transient.
     pub grav_mass: Vec<f64>,
@@ -2131,6 +2138,7 @@ impl Bodies {
             last_impact_l_dir: [0.0; 3],
             last_impact: None,
             disk_gas_until: f64::INFINITY,
+            disk_gas_host: None,
             time: 0.0,
             next_id: 1,
             stats: Stats {
@@ -2218,6 +2226,7 @@ impl Bodies {
         self.last_impact_l_dir = src.last_impact_l_dir;
         self.last_impact = src.last_impact;
         self.disk_gas_until = src.disk_gas_until;
+        self.disk_gas_host = src.disk_gas_host;
         self.time = src.time;
         self.next_id = src.next_id;
         self.stats.clone_from(&src.stats);

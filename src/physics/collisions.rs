@@ -2635,6 +2635,7 @@ pub(super) fn collide(
     if d.m_disk >= DISK_GAS_MIN_MASS {
         let years = disk_gas_years(d.m_disk, t_shock);
         b.disk_gas_until = b.time + years * SECONDS_PER_GYR / 1e9 / time_unit_s();
+        b.disk_gas_host = Some(b.id[rem]);
     }
     finish_record(b, &record, rem);
 

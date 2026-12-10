@@ -49,18 +49,30 @@ pub(super) fn coalesce_debris(b: &mut Bodies) {
     }
 }
 
-/// Rain small rubble inside its host's Roche limit onto the host.
+/// Rain small rubble inside its host's Roche limit onto the host, while that
+/// host's impact disk still holds gas.
 ///
 /// A clump that drifts inside the fluid Roche limit cannot survive there in a
 /// gas-rich disk; leaving it in place lets it scatter the assembling Moon into
 /// a decaying orbit. A body large enough to be rigid (the Moon itself) is
 /// exempt and can survive a temporary dip.
+///
+/// Being inside the Roche limit stops material from clumping, not from
+/// orbiting: a planetary ring sits there indefinitely. The fall-in is the gas
+/// disk's drag and viscous spreading, so the pass runs only during the gas
+/// window (`disk_gas_until`) and only around the planet whose impact made the
+/// disk (`disk_gas_host`). Without that, every preset ring and every
+/// tidal-disruption ring was merged into its planet on the first step.
 pub(super) fn roche_infall(b: &mut Bodies) {
     // The staged test path releases tracers on a fixed schedule; leave it
     // untouched so its pinned outcome stays reproducible.
     if b.moon_seed.is_some() || b.origin.contains(&BodyOrigin::MoonEmbryo) {
         return;
     }
+    if !(b.disk_gas_until.is_finite() && b.time < b.disk_gas_until) {
+        return;
+    }
+    let disk_host = b.disk_gas_host;
     let n = b.len();
     if n < 3 {
         return;
@@ -74,6 +86,9 @@ pub(super) fn roche_infall(b: &mut Bodies) {
             continue;
         };
         if h >= n || b.dead[h] || !matches!(b.kind[h], BodyKind::Planet | BodyKind::DwarfPlanet) {
+            continue;
+        }
+        if disk_host.is_some_and(|id| b.id[h] != id) {
             continue;
         }
         let (dx, dy, dz) = (b.x[i] - b.x[h], b.y[i] - b.y[h], b.z[i] - b.z[h]);

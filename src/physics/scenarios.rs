@@ -727,6 +727,7 @@ impl Scenario {
         };
         let gas_years = super::disk_gas_years(gas_m, gas_t);
         b.disk_gas_until = b.time + gas_years * SECONDS_PER_GYR / 1e9 / time_unit_s();
+        b.disk_gas_host = Some(earth_id);
         rebase_energy(b);
         true
     }

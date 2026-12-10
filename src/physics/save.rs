@@ -58,12 +58,15 @@ pub const SAVE_FORMAT: &str = "nbody-rust-save";
 /// `SimSave::disk_gas_until`, the circumplanetary-gas deadline; v13 and older
 /// files load with no deadline (`f64::INFINITY`, the pre-v14 behaviour), so a
 /// v13 save taken during a live Moon-forming disk still loses the gas window.
+/// Version 15 added `SimSave::disk_gas_host`, the planet whose impact disk owns
+/// the gas window; v14 and older files load `None`, which keeps the pre-v15
+/// rule (the Roche infall drains every host while the gas lasts).
 /// Version 12 added the per-body
 /// `temp_k` (post-impact temperature); older files load 0.0, meaning
 /// unknown/ambient. Version 11 added the per-body `core_frac` (iron mass
 /// fraction). Older files load with 0.0, which `Bodies::core_frac_of` reads as
 /// "derive from the class and bulk density".
-pub const SAVE_VERSION: u32 = 14;
+pub const SAVE_VERSION: u32 = 15;
 /// Folder for save files, relative to the working directory.
 pub const SAVE_DIR: &str = "saves";
 /// End of every save file name.
@@ -120,6 +123,10 @@ pub struct SimSave {
     /// load with `None`, the pre-v14 behaviour.
     #[serde(default)]
     pub disk_gas_until: Option<f64>,
+    /// Id of the planet whose impact disk owns the gas window. Added in
+    /// version 15; older files load `None` (every host, the pre-v15 rule).
+    #[serde(default)]
+    pub disk_gas_host: Option<u64>,
     pub stats: StatsSave,
     pub bodies: Vec<BodySave>,
     pub dust: Vec<DustSave>,
@@ -412,6 +419,7 @@ pub fn capture_save(b: &Bodies, app: AppSave) -> Result<SaveFile, String> {
             mass_transfer: b.mass_transfer,
             evolution_rate: b.evolution_rate,
             disk_gas_until: b.disk_gas_until.is_finite().then_some(b.disk_gas_until),
+            disk_gas_host: b.disk_gas_host,
             stats: capture_stats(&b.stats),
             bodies,
             dust,
@@ -808,6 +816,7 @@ fn restore_sim_settings(nb: &mut Bodies, s: &SimSave) {
         .disk_gas_until
         .filter(|v| v.is_finite())
         .unwrap_or(f64::INFINITY);
+    nb.disk_gas_host = s.disk_gas_host;
     nb.stats = Stats {
         merges: s.stats.merges,
         impacts: s.stats.impacts,
@@ -1610,15 +1619,29 @@ mod tests {
         a.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
         a.push(1.0, 0.0, 0.0, 1.0, 1.0, BodyKind::Planet);
         a.disk_gas_until = 123.5;
+        a.disk_gas_host = Some(a.id[1]);
         let file = capture_save(&a, test_app()).unwrap();
         assert_eq!(file.version, SAVE_VERSION);
         let mut c = Bodies::with_capacity(0);
         restore_save(&mut c, &file).unwrap();
         assert_eq!(c.disk_gas_until.to_bits(), 123.5f64.to_bits());
+        assert_eq!(c.disk_gas_host, Some(a.id[1]), "the disk host was lost");
+
+        // A v14 file has the deadline but no host: it loads `None`, the
+        // pre-v15 every-host rule.
+        let mut v14 = serde_json::to_value(&file).unwrap();
+        v14["version"] = serde_json::json!(14);
+        v14["sim"].as_object_mut().unwrap().remove("disk_gas_host");
+        let old14: SaveFile = serde_json::from_value(v14).unwrap();
+        let mut e = Bodies::with_capacity(0);
+        restore_save(&mut e, &old14).unwrap();
+        assert_eq!(e.disk_gas_until.to_bits(), 123.5f64.to_bits());
+        assert!(e.disk_gas_host.is_none());
 
         let mut v = serde_json::to_value(&file).unwrap();
         v["version"] = serde_json::json!(13);
         v["sim"].as_object_mut().unwrap().remove("disk_gas_until");
+        v["sim"].as_object_mut().unwrap().remove("disk_gas_host");
         let old: SaveFile = serde_json::from_value(v).unwrap();
         assert!(old.sim.disk_gas_until.is_none());
         let mut d = Bodies::with_capacity(0);

@@ -1085,3 +1085,114 @@ fn ring_particles_keep_the_material_and_the_centre_of_mass() {
         "planet+ring centre of mass moved: {com_x}"
     );
 }
+
+/// A planetary ring sits inside its planet's Roche limit by definition; that
+/// stops it clumping, not orbiting. With no impact disk there is no gas to
+/// drag it in, so every particle must survive. Before the Roche infall was
+/// gated on the gas window, Saturn's preset ring lost 20 of its 30 particles
+/// on the first step.
+#[test]
+fn rings_survive_without_an_impact_disk() {
+    let mut b = Bodies::with_capacity(64);
+    let sun = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let saturn = push_orbit(&mut b, sun, 9.5, 0.0, 95.2, 0.0);
+    let mut rng = XorShift::new(7);
+    let ring = add_ring(&mut b, saturn, 30, &mut rng);
+    assert!(!ring.is_empty(), "test setup: no ring");
+    b.refresh_parent_cache();
+    let inside = ring
+        .iter()
+        .filter(|&&k| {
+            let d = ((b.x[k] - b.x[saturn]).powi(2)
+                + (b.y[k] - b.y[saturn]).powi(2)
+                + (b.z[k] - b.z[saturn]).powi(2))
+            .sqrt();
+            d < roche_limit(&b, k, saturn)
+        })
+        .count();
+    assert!(
+        inside > 0,
+        "test setup: no ring particle inside the Roche limit"
+    );
+    let ids: Vec<u64> = ring.iter().map(|&k| b.id[k]).collect();
+    compute_accel(&mut b);
+    rebase_energy(&mut b);
+    for _ in 0..20 {
+        advance(&mut b, DT);
+    }
+    let lost = ids
+        .iter()
+        .filter(|&&id| b.index_of_id(id).is_none())
+        .count();
+    assert_eq!(lost, 0, "{lost} of {} ring particles were lost", ids.len());
+}
+
+/// While an impact disk's gas lasts, rubble inside the disk host's Roche
+/// limit still falls onto the host; rubble inside another planet's Roche
+/// limit (that planet's ring) does not, and once the gas is gone nothing
+/// falls in.
+#[test]
+fn roche_infall_drains_only_the_disk_host_while_the_gas_lasts() {
+    let build = || {
+        let mut b = Bodies::with_capacity(16);
+        let sun = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+        let earth = push_orbit(&mut b, sun, 1.0, 0.0, 1.0, 0.0);
+        let giant = push_orbit(&mut b, sun, 5.0, 0.0, 95.0, 0.0);
+        let au = AU_KM / LEN_KM;
+        // Icy, like a ring: inside a low-density giant's Roche limit too.
+        let rubble = |host: usize, b: &mut Bodies| {
+            let k = push_orbit(b, host, 1.2 * b.r[host] / au, 0.0, 1e-5, 0.0);
+            b.origin[k] = BodyOrigin::ImpactDebris;
+            b.class[k] = BodyClass::Icy;
+            b.bulk_density[k] = 0.9;
+            b.r[k] = b.radius_now(k);
+            b.id[k]
+        };
+        let near_earth = rubble(earth, &mut b);
+        let near_giant = rubble(giant, &mut b);
+        b.refresh_parent_cache();
+        (b, earth, near_earth, near_giant)
+    };
+
+    // Gas live, Earth owns the disk: Earth's clump falls in, the ring stays.
+    let (mut b, earth, near_earth, near_giant) = build();
+    b.disk_gas_until = b.time + 1.0;
+    b.disk_gas_host = Some(b.id[earth]);
+    for (id, what) in [
+        (near_earth, "Earth's clump"),
+        (near_giant, "the ring particle"),
+    ] {
+        let i = b.index_of_id(id).unwrap();
+        let h = b.parent_cache[i].expect("test setup: no parent");
+        let d = ((b.x[i] - b.x[h]).powi(2) + (b.y[i] - b.y[h]).powi(2) + (b.z[i] - b.z[h]).powi(2))
+            .sqrt();
+        assert!(
+            d < roche_limit(&b, i, h),
+            "test setup: {what} is not inside its host's Roche limit"
+        );
+    }
+    debris::roche_infall(&mut b);
+    assert!(
+        b.index_of_id(near_earth).is_none(),
+        "the disk host's clump stayed"
+    );
+    assert!(
+        b.index_of_id(near_giant).is_some(),
+        "an unrelated planet's ring particle was drained"
+    );
+
+    // No host recorded (a v14 save mid-disk): every host, the old rule.
+    let (mut b, _, near_earth, near_giant) = build();
+    b.disk_gas_until = b.time + 1.0;
+    debris::roche_infall(&mut b);
+    assert!(b.index_of_id(near_earth).is_none());
+    assert!(b.index_of_id(near_giant).is_none());
+
+    // Gas gone: nothing falls in.
+    let (mut b, earth, near_earth, near_giant) = build();
+    b.disk_gas_until = b.time - 1.0;
+    b.disk_gas_host = Some(b.id[earth]);
+    debris::roche_infall(&mut b);
+    assert!(b.index_of_id(near_earth).is_some());
+    assert!(b.index_of_id(near_giant).is_some());
+}
