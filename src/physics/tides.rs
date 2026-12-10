@@ -62,6 +62,22 @@ pub const TIDAL_MAX_RADII: f64 = 50.0;
 /// on a very tight orbit cannot destabilize the integrator.
 const TIDAL_MAX_FRAC: f64 = 0.05;
 
+/// Eccentricity tide (Hut 1981, small e): with `rate` the orbit's
+/// `(1/a)|da/dt|` per unit `(1 − Ω/n)`, the eccentricity evolves as
+/// `(1/e) de/dt = −(27/6) · rate · (1 − (11/18) Ω/n)`. The tide applies it by
+/// damping the radial velocity, and damping `v_r` at a rate `g` gives
+/// `(1/e) de/dt = −g/2`, so `g = 9 · rate · (1 − (11/18) Ω/n)`.
+///
+/// The orbit term's `(1 − Ω/n)` used to scale the radial damping as well, and
+/// that is wrong both ways. A synchronously rotating satellite (Ω = n) got no
+/// circularising tide at all, although its radial tide is what circularises
+/// it. A host spinning faster than the orbit amplified `v_r` by `Ω/n − 1`
+/// instead of `(11/18) Ω/n − 1`, with nothing to oppose it. Together they
+/// pumped the newborn Moon from e ≈ 0.05 to 0.6 in a few centuries; Earth's
+/// 3.7 h spin is ~4× the Moon's mean motion at 4.7 R⊕.
+const TIDE_E_RATE: f64 = 9.0;
+const TIDE_E_SPIN: f64 = 11.0 / 18.0;
+
 /// Moment-of-inertia coefficient `k` in `I = k·M·R²`. A uniform sphere is
 /// 0.4; real main-sequence stars are closer to 0.1 (radiative core plus
 /// convective envelope). The remaining variants are rough but plausible.
@@ -616,7 +632,9 @@ fn tide_pair(b: &mut Bodies, dt: f64, j: usize, host: usize, raised: usize) {
         // Decay factor 1 − Ω/n: slow spin → inward, fast spin → outward.
         let mut frac =
             (rate * (1.0 - omega / n_signed) * dt).clamp(-TIDAL_MAX_FRAC, TIDAL_MAX_FRAC);
-        if frac == 0.0 {
+        let g = (TIDE_E_RATE * rate * (1.0 - TIDE_E_SPIN * omega / n_signed) * dt)
+            .clamp(-TIDAL_MAX_FRAC, TIDAL_MAX_FRAC);
+        if frac == 0.0 && g == 0.0 {
             return;
         }
         let vt = dvy * ux - dvx * uy;
@@ -634,10 +652,10 @@ fn tide_pair(b: &mut Bodies, dt: f64, j: usize, host: usize, raised: usize) {
                 frac = dl / (0.5 * mu_red * r * vt);
             }
         }
-        if frac == 0.0 {
+        if frac == 0.0 && g == 0.0 {
             return;
         }
-        let new_vr = vr * (1.0 - frac);
+        let new_vr = vr * (1.0 - g);
         let new_vt = vt * (1.0 - 0.5 * frac);
         let (new_dvx, new_dvy, new_dvz) =
             (new_vr * ux - new_vt * uy, new_vr * uy + new_vt * ux, 0.0);
@@ -661,7 +679,9 @@ fn tide_pair(b: &mut Bodies, dt: f64, j: usize, host: usize, raised: usize) {
         0.0
     };
     let mut frac = (rate * (1.0 - omega / n_mean) * dt).clamp(-TIDAL_MAX_FRAC, TIDAL_MAX_FRAC);
-    if frac == 0.0 {
+    let g = (TIDE_E_RATE * rate * (1.0 - TIDE_E_SPIN * omega / n_mean) * dt)
+        .clamp(-TIDAL_MAX_FRAC, TIDAL_MAX_FRAC);
+    if frac == 0.0 && g == 0.0 {
         return;
     }
     let t = [dvx - vr * ux, dvy - vr * uy, dvz - vr * uz];
@@ -677,10 +697,10 @@ fn tide_pair(b: &mut Bodies, dt: f64, j: usize, host: usize, raised: usize) {
             frac = dl / (0.5 * mu_red * r * t_mag);
         }
     }
-    if frac == 0.0 {
+    if frac == 0.0 && g == 0.0 {
         return;
     }
-    let new_vr = vr * (1.0 - frac);
+    let new_vr = vr * (1.0 - g);
     let s = 1.0 - 0.5 * frac;
     let new_dv = [
         new_vr * ux + s * t[0],

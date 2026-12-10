@@ -15,7 +15,7 @@
 use super::shared::*;
 use crate::physics::tides::{
     TIDAL_BOOST, TIDAL_K2_Q_ROCKY_PHYSICAL, TIDAL_K2_STAR, TIDAL_Q_STAR, corotation_spin,
-    despin_time_gyr, lock_despun_planets, tidal_dissipation,
+    despin_time_gyr, lock_despun_planets, spin_for_period, tidal_dissipation,
 };
 use crate::physics::*;
 
@@ -627,6 +627,43 @@ fn eccentric_orbit_circularizes() {
     }
     let e1 = eccentricity(&b, star, planet);
     assert!(e1 < e0, "eccentricity must decrease: {e0} -> {e1}");
+}
+
+/// The young Earth–Moon pair: Earth spinning in 3.7 h, ~4× the Moon's mean
+/// motion at 4.7 R⊕, and a synchronously rotating Moon at e = 0.1. Hut's
+/// eccentricity tide circularises it: the Moon's own radial tide (still
+/// active at Ω = n) outweighs the excitation by Earth's fast-spin tide,
+/// which only acts above Ω/n = 18/11. Scaling the radial damping by the
+/// orbit term `1 − Ω/n` instead switched the Moon's tide off and turned
+/// Earth's into a pump, driving newborn Moons to e ≈ 0.6.
+#[test]
+fn fast_spinning_planet_does_not_pump_a_synchronous_moons_eccentricity() {
+    let _mode = accelerated();
+    let mut b = Bodies::with_capacity(2);
+    let earth = b.push(0.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+    b.r[earth] = R_EARTH_GM;
+    b.spin[earth] = spin_for_period(BodyKind::Planet, 1.0, R_EARTH_GM, 3.7 * 3600.0);
+    let (a, e0) = (4.7 * R_EARTH_GM, 0.1);
+    let m_moon = 0.0123;
+    let mu = G * (1.0 + m_moon);
+    let rp = a * (1.0 - e0);
+    let vp = (mu * (1.0 + e0) / rp).sqrt();
+    let moon = b.push(rp, 0.0, 0.0, vp, m_moon, BodyKind::Planet);
+    b.r[moon] = 1.7374e-3;
+    let period = std::f64::consts::TAU * (a * a * a / mu).sqrt() * time_unit_s();
+    b.spin[moon] = spin_for_period(BodyKind::Planet, m_moon, b.r[moon], period);
+    b.parent_cache = vec![None, Some(earth)];
+    b.parent_cache_valid = true;
+    compute_accel(&mut b);
+    let start = eccentricity(&b, earth, moon);
+    for _ in 0..20_000 {
+        advance(&mut b, DT);
+    }
+    let end = eccentricity(&b, earth, moon);
+    assert!(
+        end < start,
+        "the tide pumped the Moon's eccentricity: {start:.4} -> {end:.4}"
+    );
 }
 
 // ─────────────────────────────────────────────────────────────────────────
