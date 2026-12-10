@@ -2148,6 +2148,30 @@ impl Renderer {
             // keeps this allocation-free in the steady state.
             self.ring_scratch.push(inst);
         }
+        // The Roche-interior melt disk of a giant impact is an analytic
+        // reservoir, not bodies: draw it as a glowing annulus from the
+        // planet's surface to its current outer edge, in the colour of its
+        // ~2000 K photosphere, more opaque while it holds more mass.
+        if let Some((p, r_in, r_out, normal, mass)) = physics::inner_disk::render_geometry(b)
+            && r_out * zoom >= 3.0
+        {
+            let (bx, by, bz) = position_of(b, p, positions);
+            let lunar = (mass / 0.0123).max(0.0);
+            self.ring_scratch.push(RingInstance {
+                center: [
+                    (bx - cam[0]) as f32,
+                    (by - cam[1]) as f32,
+                    (bz - cam[2]) as f32,
+                ],
+                r_in: r_in as f32,
+                r_out: r_out as f32,
+                opacity: (0.15 + 0.55 * lunar.sqrt()).min(0.8) as f32,
+                near: 0.0,
+                normal: [normal[0] as f32, normal[1] as f32, normal[2] as f32],
+                color: blackbody_to_rgb(physics::inner_disk::INNER_DISK_T_PHOTOSPHERE),
+                _pad: [0.0; 3],
+            });
+        }
         let far_count = self.ring_scratch.len();
         for k in 0..far_count {
             let mut inst = self.ring_scratch[k];
