@@ -583,8 +583,9 @@ The assembly is not fully converged (a 2× sub-clump run gives 0.96 lunar, a 4×
 one none); the resolution uncertainty is documented in `src/physics/AGENTS.md`.
 At 0.25× the
 disk phase takes several minutes; raise the speed when you want it to move
-faster. Stellar aging is frozen at 4.5 Gyr so the Sun does not evolve during
-the approach.
+faster. The Sun is the ~50 Myr-old young Sun of the impact era (~70 % of today's
+luminosity), and stellar aging is frozen so it does not evolve during the
+approach.
 
 Any JSON file dropped into `user_presets/` appears in the same library with a
 **user** badge; parse errors appear as red rows instead of stopping the app.

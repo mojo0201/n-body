@@ -48,7 +48,7 @@ pub struct ScenarioSettings {
     /// amount of spin angular momentum to the pair and must be retuned.
     pub proto_earth_day_hours: Option<f64>,
     /// Keep the stars at their scenario age for the whole run. The Moon-forming
-    /// scenario sets it so the Sun stays at 4.5 Gyr regardless of the app's
+    /// scenario sets it so the Sun stays at its 50 Myr age regardless of the app's
     /// aging multiplier: the default multiplier is already real time, but a
     /// long high-speed disk phase is easier to trust when the clock is pinned.
     pub freeze_aging: bool,
@@ -213,7 +213,7 @@ pub const SCENARIOS: &[Scenario] = &[
             // for the fast-rotator (Cuk & Stewart 2012) branch; it adds a large
             // amount of spin L and needs its own tuning.
             proto_earth_day_hours: Some(24.0),
-            // The Sun must stay at 4.5 Gyr through the approach and accretion.
+            // The Sun must stay at 50 Myr through the approach and accretion.
             freeze_aging: true,
             ..ScenarioSettings::DEFAULT
         },
@@ -1493,9 +1493,13 @@ pub(super) fn build_moon_impact_planar_params(b: &mut Bodies, p: MoonImpactParam
     *b = Bodies::with_capacity(8);
     let sun = b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
     b.name[sun] = Some("Sun".to_string());
-    // The Moon formed ~4.5 Gya; the scenario freezes stellar aging so the Sun
-    // stays at the present-day 4.5 Gyr through the impact and accretion.
-    b.age_gyr[sun] = 4.5;
+    // The Moon formed ~50-100 Myr after the Solar System's first solids
+    // (Barboni et al. 2017; Thiemens et al. 2019), so the Sun is a young
+    // main-sequence star at ~70 % of today's luminosity, not the present-day
+    // 4.5 Gyr Sun. 50 Myr is past the 20 Myr gas-disk age, so no nebular disk
+    // switches on; the scenario freezes stellar aging so the Sun stays there
+    // through the impact and accretion.
+    b.age_gyr[sun] = 0.05;
     // Proto-Earth on a near-circular 1 AU orbit. The phase is tuned so the
     // founder meets Theia at the outbound crossing with the canonical 45°
     // geometry (b ≈ 0.707). It keeps the `Proto-Earth` name until the impact
