@@ -28,16 +28,21 @@ pub(in crate::physics) fn system_extent_gm(b: &Bodies) -> f64 {
         return 0.0;
     };
     let mut ext = 0.0f64;
-    let (px, py) = (b.x[primary], b.y[primary]);
+    let (px, py, pz) = (b.x[primary], b.y[primary], b.z[primary]);
     for i in 0..n {
         // hypot would be safer for arbitrary magnitudes, but Gm-scale
         // positions are bounded well below f64::MAX and above f64::MIN_POSITIVE,
         // so the naive squared form is exact-in-practice and 3–4× cheaper.
-        // mul_add uses a fused multiply-add where the target has one.
-        let r0 = b.x[i].mul_add(b.x[i], b.y[i] * b.y[i]).sqrt();
+        // mul_add uses a fused multiply-add where the target has one. The
+        // distances are 3-D: an inclined outer star or a tilted disc reaches
+        // out of the plane, and the system is reoriented before placement.
+        let r0 = b.x[i]
+            .mul_add(b.x[i], b.y[i].mul_add(b.y[i], b.z[i] * b.z[i]))
+            .sqrt();
         let dx = b.x[i] - px;
         let dy = b.y[i] - py;
-        let rp = dx.mul_add(dx, dy * dy).sqrt();
+        let dz = b.z[i] - pz;
+        let rp = dx.mul_add(dx, dy.mul_add(dy, dz * dz)).sqrt();
         let mut r = r0.max(rp);
         if i != primary {
             let o = orbit_info(b, i, primary);
@@ -150,6 +155,12 @@ pub(in crate::physics) fn system_reach_gm(b: &Bodies) -> f64 {
 /// the 90th-percentile body distance from the mass-weighted centre times
 /// a 1.5 safety margin, floored at 200 Gm so an empty cluster still has
 /// non-zero size.
+///
+/// Distances are 3-D. Each system of a population is given a random
+/// orientation *after* this is measured, so an in-plane distance would
+/// under-count anything out of the plane: a polar tertiary hundreds of AU
+/// out projected to almost nothing, then swung into the cluster plane and
+/// overlapped a neighbour.
 pub(in crate::physics) fn system_reach_gm_with_mass(b: &Bodies, mt: f64) -> f64 {
     let n = b.len();
     if n == 0 || mt == 0.0 {
@@ -159,12 +170,15 @@ pub(in crate::physics) fn system_reach_gm_with_mass(b: &Bodies, mt: f64) -> f64 
     // Mass-weighted centre of mass in one pass.
     let mut cx = 0.0;
     let mut cy = 0.0;
+    let mut cz = 0.0;
     for i in 0..n {
         cx += b.m[i] * b.x[i];
         cy += b.m[i] * b.y[i];
+        cz += b.m[i] * b.z[i];
     }
     cx /= mt;
     cy /= mt;
+    cz /= mt;
 
     // Naive squared distance: same accuracy argument as in
     // `system_extent_gm`. select_nth_unstable_by is O(n) versus a full
@@ -173,7 +187,8 @@ pub(in crate::physics) fn system_reach_gm_with_mass(b: &Bodies, mt: f64) -> f64 
         .map(|i| {
             let dx = b.x[i] - cx;
             let dy = b.y[i] - cy;
-            dx.mul_add(dx, dy * dy).sqrt()
+            let dz = b.z[i] - cz;
+            dx.mul_add(dx, dy.mul_add(dy, dz * dz)).sqrt()
         })
         .collect();
     // Stars (incl. hierarchical outer stars) always count; the quantile only
@@ -199,7 +214,10 @@ pub(in crate::physics) fn system_reach_gm_with_mass(b: &Bodies, mt: f64) -> f64 
 /// Rejection sampling: draw r from the Plummer radial CDF (u/(1-u), with
 /// the tail truncated at u ≤ 0.95), then reject if any existing system is
 /// too close. The separation test is done in squared distance so the
-/// innermost loop never calls sqrt.
+/// innermost loop never calls sqrt. If the growth budget is ever exhausted,
+/// the systems still unplaced are lined up outside the placed ones, each
+/// clear of every other by the same separation rule, so every system always
+/// gets a slot.
 pub(in crate::physics) fn cluster_slots(
     seed: u128,
     reaches: &[f64],
@@ -261,7 +279,21 @@ pub(in crate::physics) fn cluster_slots(
         }
         break;
     }
-    debug_assert_eq!(pos.len(), n, "cluster_slots: growth loop exhausted");
+    if pos.len() < n {
+        // Every placed system j lies within `|p_j| + SEP·reach_j` of the
+        // centre; stepping outward along +x by SEP·reach on both sides of each
+        // new system keeps it at least SEP·(reach_j + reach_k) from all of them.
+        let mut edge = pos
+            .iter()
+            .enumerate()
+            .map(|(j, p)| p.0.hypot(p.1) + SEP_FACTOR * reaches[j])
+            .fold(0.0f64, f64::max);
+        for &reach in &reaches[pos.len()..] {
+            edge += SEP_FACTOR * reach;
+            pos.push((edge, 0.0));
+            edge += SEP_FACTOR * reach;
+        }
+    }
     pos.iter()
         .map(|&(x, y)| {
             // sigma_1D² = G M / (6 √(r² + a²)) — the local value of the
@@ -343,10 +375,9 @@ fn n_threads_for(n: usize) -> usize {
 ///
 /// Pipeline:
 ///   1. Spawn every system in parallel, each into its own scratch `Bodies`.
-///   2. Mass-scale the body counts, respawning where the count changes.
-///      Skipped when the scale is within 5 % of 1.0 — the respawn would
-///      only adjust the count by a fractional amount already inside the
-///      rounding noise.
+///   2. Mass-scale the body counts, respawning where the rounded count
+///      changes (or a young system still needs its early evolution). The
+///      scaled counts are capped so their sum stays within `MAX_BODIES`.
 ///   3. Compute each system's reach, place all systems with `cluster_slots`,
 ///      and assemble into `b` with a single exact-capacity allocation.
 pub(in crate::physics) fn spawn_random_systems_impl(
@@ -413,9 +444,26 @@ pub(in crate::physics) fn spawn_random_systems_impl_with(
                 let scale = (m / avg).clamp(0.5, 2.0);
                 ((body_count as f64 * scale).round() as usize).max(1)
             })
-            .collect()
+            .collect::<Vec<usize>>()
     } else {
         vec![body_count]
+    };
+    // The 0.5× floor lifts light systems without taking from heavy ones, so
+    // the scaled budgets can sum past `n · body_count` and hence past
+    // `MAX_BODIES` (five stars and five brown dwarfs come to 1.24×). Scale
+    // them back proportionally when that happens; `Bodies::push` does not
+    // enforce the cap itself.
+    let counts: Vec<usize> = {
+        let total: usize = counts.iter().sum();
+        if total > MAX_BODIES {
+            let f = MAX_BODIES as f64 / total as f64;
+            counts
+                .iter()
+                .map(|&c| ((c as f64 * f).floor() as usize).max(1))
+                .collect()
+        } else {
+            counts
+        }
     };
     temps.par_iter_mut().enumerate().for_each(|(k, slot)| {
         if counts[k] != body_count || (relax > 0.0 && young[k]) {
@@ -468,8 +516,9 @@ pub(in crate::physics) fn spawn_random_systems_impl_with(
         infos.push(info);
     }
 
-    // The ring shares a single metallicity; the first system's value
-    // stands for the whole population.
+    // `Bodies` has one metallicity column for the whole world; the first
+    // system's value stands for the population. Each system was still built
+    // from its own draw, so its planets reflect its own host.
     b.metallicity = temps[0].0.metallicity;
 
     // Runtime RNG (fragment masses, kick angles) must depend on the master

@@ -4146,6 +4146,26 @@ fn c_system_reach_and_extent() {
     assert!(ext >= 3.0 * au * 0.99, "ext {ext} < apoapsis 3 AU");
 }
 
+/// A system's reach is measured in 3-D. Populations are reoriented at random
+/// after it is taken, so a body straight out of the plane — an inclined
+/// tertiary — must count at its full distance, not its projection.
+#[test]
+fn c_system_reach_counts_out_of_plane_stars() {
+    let au = au_in_gm();
+    let mut b = Bodies::with_capacity(2);
+    b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let t = b.push(0.0, 0.0, 0.0, 0.0, 0.5 * M_SUN_ME, BodyKind::Star);
+    b.z[t] = 500.0 * au;
+    let reach = system_reach_gm(&b);
+    // The mass centre is 1/3 of the way up, so the tertiary is 2/3 of 500 AU
+    // from it, times the 1.5 margin.
+    assert!(
+        reach >= 1.5 * (2.0 / 3.0) * 500.0 * au * 0.999,
+        "reach {reach} Gm ignores a polar star at 500 AU"
+    );
+    assert!(system_extent_gm(&b) >= 500.0 * au * 0.999);
+}
+
 // ===========================================================================
 // s — evolved systems
 // ===========================================================================
