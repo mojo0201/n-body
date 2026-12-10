@@ -3644,8 +3644,8 @@ fn moon_disk_condenses_over_steps() {
 /// seeded embryo and no sub-grid completion, so this smoke checks the outcome
 /// the natural path must deliver within the early gas window: a bound lunar-
 /// scale satellite on a low-eccentricity orbit, an emergent ~4 h Earth day,
-/// and mass conservation. This 6000-step smoke (1.7 yr) reaches 0.59 M_Moon at
-/// 3.92 R_E, e 0.007, with a 4.11 h day; the full gas-era result is the
+/// and mass conservation. This 6000-step smoke (1.7 yr) reaches 0.67 M_Moon at
+/// 3.82 R_E, e 0.007, with a 4.13 h day; the full gas-era result is the
 /// ensemble pinned by `moon_impact_natural_assembly_reaches_a_canonical_moon`.
 #[test]
 #[ignore = "tier=isolated; ~16s; natural Moon assembly smoke (6 000 live-disk steps); saturates the rayon pool"]
@@ -4302,9 +4302,9 @@ fn moon_impact_matches_the_canonical_geometry() {
 ///
 /// The assembly is chaotic, so the bands are the measured ensemble, not one
 /// trajectory. Scaling every initial `vx` by `1 + ε` (ε = 0, 1e-13 … 1.5e-12;
-/// 16 runs, `scripts/moon-calibrate.sh --ensemble 16`) gives 0.80–1.48 M_Moon
-/// (median 0.94) at 3.73–5.07 R⊕ (median 3.83), e 0.009–0.017, a 4.06–4.11 h
-/// Earth day and 0.14–0.82 M_Moon of bound leftovers; the Moon and the
+/// 16 runs, `scripts/moon-calibrate.sh --ensemble 16`) gives 0.75–1.58 M_Moon
+/// (median 1.03) at 3.85–4.69 R⊕ (median 4.01), e 0.009–0.018, a 4.13–4.15 h
+/// Earth day and 0–0.87 M_Moon of bound leftovers; the Moon and the
 /// leftovers share ~1.56–1.62 M_Moon of disk. A 1e-13 nudge moves the outcome
 /// as far as any physics change does, so a single run cannot pin a calibration
 /// tighter than that spread. The lower a bound is the fluid Roche limit: a Moon

@@ -61,12 +61,15 @@ pub const SAVE_FORMAT: &str = "nbody-rust-save";
 /// Version 15 added `SimSave::disk_gas_host`, the planet whose impact disk owns
 /// the gas window; v14 and older files load `None`, which keeps the pre-v15
 /// rule (the Roche infall drains every host while the gas lasts).
+/// Version 16 added `SimSave::inner_disk`, the Roche-interior fluid disk of a
+/// giant impact; v15 and older files load `None` (no inner disk, so a save
+/// taken mid-disk resumes without the material it held).
 /// Version 12 added the per-body
 /// `temp_k` (post-impact temperature); older files load 0.0, meaning
 /// unknown/ambient. Version 11 added the per-body `core_frac` (iron mass
 /// fraction). Older files load with 0.0, which `Bodies::core_frac_of` reads as
 /// "derive from the class and bulk density".
-pub const SAVE_VERSION: u32 = 15;
+pub const SAVE_VERSION: u32 = 16;
 /// Folder for save files, relative to the working directory.
 pub const SAVE_DIR: &str = "saves";
 /// End of every save file name.
@@ -127,6 +130,10 @@ pub struct SimSave {
     /// version 15; older files load `None` (every host, the pre-v15 rule).
     #[serde(default)]
     pub disk_gas_host: Option<u64>,
+    /// The Roche-interior fluid disk, if one is spreading. Added in version
+    /// 16; older files load `None`.
+    #[serde(default)]
+    pub inner_disk: Option<super::inner_disk::InnerDisk>,
     pub stats: StatsSave,
     pub bodies: Vec<BodySave>,
     pub dust: Vec<DustSave>,
@@ -420,6 +427,7 @@ pub fn capture_save(b: &Bodies, app: AppSave) -> Result<SaveFile, String> {
             evolution_rate: b.evolution_rate,
             disk_gas_until: b.disk_gas_until.is_finite().then_some(b.disk_gas_until),
             disk_gas_host: b.disk_gas_host,
+            inner_disk: b.inner_disk,
             stats: capture_stats(&b.stats),
             bodies,
             dust,
@@ -817,6 +825,9 @@ fn restore_sim_settings(nb: &mut Bodies, s: &SimSave) {
         .filter(|v| v.is_finite())
         .unwrap_or(f64::INFINITY);
     nb.disk_gas_host = s.disk_gas_host;
+    nb.inner_disk = s
+        .inner_disk
+        .filter(|d| d.mass.is_finite() && d.mass > 0.0 && d.l.iter().all(|v| v.is_finite()));
     nb.stats = Stats {
         merges: s.stats.merges,
         impacts: s.stats.impacts,
@@ -1647,6 +1658,34 @@ mod tests {
             d.disk_gas_until.is_infinite() && d.disk_gas_until > 0.0,
             "a v13 save must keep the no-cut-off behaviour"
         );
+    }
+
+    /// The Roche-interior fluid disk is part of the exact-resume contract
+    /// (version 16); a v15 file has no key and loads without one.
+    #[test]
+    fn inner_disk_round_trips_and_old_saves_load_without_one() {
+        let mut a = Bodies::with_capacity(2);
+        a.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+        a.push(1.0, 0.0, 0.0, 1.0, 1.0, BodyKind::Planet);
+        let disk = crate::physics::inner_disk::InnerDisk {
+            host: a.id[1],
+            mass: 0.0123,
+            l: [1e-9, -2e-9, 3.5e-6],
+            spawned: 7,
+        };
+        a.inner_disk = Some(disk);
+        let file = capture_save(&a, test_app()).unwrap();
+        let mut c = Bodies::with_capacity(0);
+        restore_save(&mut c, &file).unwrap();
+        assert_eq!(c.inner_disk, Some(disk), "the inner disk was lost");
+
+        let mut v15 = serde_json::to_value(&file).unwrap();
+        v15["version"] = serde_json::json!(15);
+        v15["sim"].as_object_mut().unwrap().remove("inner_disk");
+        let old: SaveFile = serde_json::from_value(v15).unwrap();
+        let mut d = Bodies::with_capacity(0);
+        restore_save(&mut d, &old).unwrap();
+        assert!(d.inner_disk.is_none());
     }
 
     /// The size check runs from the file's metadata, before the whole file is

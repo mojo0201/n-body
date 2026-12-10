@@ -22,8 +22,10 @@
 //! ensemble's median and spread, never on one run. It prints one row per run
 //! and a summary; `MOON_JOBS` caps the concurrent runs. `MOON_RESOLUTION` and
 //! `MOON_STOKES` apply here too. `MOON_GAS_YEARS` replaces the impact's gas
-//! window (years from the impact), and `MOON_TRACE=1` prints the Moon's mass
-//! and orbit every 500 steps after the impact, plus a `jump` row whenever its
+//! window (years from the impact), `MOON_RUN_YEARS` keeps integrating past the
+//! gas end to that many years after the impact, and `MOON_TRACE=1` prints the Moon's mass
+//! and orbit, the leftover debris and the Roche-interior disk's mass and
+//! moonlet count every 500 steps after the impact, plus a `jump` row whenever its
 //! orbit moves by more than 5 % inside 20 steps. `MOON_PROBE` replays one run
 //! through a chosen interval with each disk pass switched off in turn.
 //!
@@ -330,7 +332,7 @@ type Outcome = Option<(f64, f64, f64, f64, f64)>;
 /// Print a trace row every this many steps after the impact (`MOON_TRACE=1`).
 const TRACE_EVERY: usize = 500;
 
-fn ensemble_run(eps: f64, gas_years: Option<f64>, trace: bool) -> Outcome {
+fn ensemble_run(eps: f64, gas_years: Option<f64>, run_years: Option<f64>, trace: bool) -> Outcome {
     let sc = scenarios::find_scenario("moon_impact").expect("moon_impact scenario");
     let mut b = Bodies::with_capacity(0);
     sc.spawn(&mut b);
@@ -349,13 +351,18 @@ fn ensemble_run(eps: f64, gas_years: Option<f64>, trace: bool) -> Outcome {
         b.disk_gas_until = b.time + y * SECONDS_PER_GYR / 1e9 / time_unit_s();
     }
     let t_impact = b.time;
+    // `MOON_RUN_YEARS` keeps integrating past the gas end (years from the
+    // impact), to follow the Moon and the leftover clumps once the gas is gone.
     let gas_end = b.disk_gas_until;
+    let end = run_years.map_or(gas_end, |y| {
+        gas_end.max(t_impact + y * SECONDS_PER_GYR / 1e9 / time_unit_s())
+    });
     let mut since = 0;
     // Windowed jump detector: the Moon's orbit is only ~3 base steps, so an
     // encounter spreads a drop over several steps. Compare a across
     // `JUMP_WINDOW` steps and follow the closest rubble body through it.
     let mut win: Option<Window> = None;
-    while b.time < gas_end && steps < 400_000 {
+    while b.time < end && steps < 2_000_000 {
         if trace && win.is_none() {
             win = Window::open(&b);
         }
@@ -405,7 +412,8 @@ fn ensemble_run(eps: f64, gas_years: Option<f64>, trace: bool) -> Outcome {
 
 /// One trace row (read-only: refreshing the parent cache here would perturb
 /// the chaotic run being traced): years since the impact, the named Moon's id, mass, a, e and
-/// spin/synchronous ratio, and the bound debris inside and outside its orbit.
+/// spin/synchronous ratio, the bound debris mass inside and outside its orbit,
+/// and the number of bound debris bodies.
 fn trace_row(b: &Bodies, eps: f64, t_impact: f64) {
     let yr = (b.time - t_impact) * time_unit_s() / (SECONDS_PER_GYR / 1e9);
     let find =
@@ -415,7 +423,7 @@ fn trace_row(b: &Bodies, eps: f64, t_impact: f64) {
         return;
     };
     let o = orbit_info(b, moon, e);
-    let (mut inner, mut outer) = (0.0, 0.0);
+    let (mut inner, mut outer, mut count) = (0.0, 0.0, 0usize);
     for i in 0..b.len() {
         if b.dead[i] || i == moon || b.origin[i] != BodyOrigin::ImpactDebris {
             continue;
@@ -424,6 +432,7 @@ fn trace_row(b: &Bodies, eps: f64, t_impact: f64) {
         if !oi.bound {
             continue;
         }
+        count += 1;
         if oi.semi_major < o.semi_major {
             inner += b.m[i];
         } else {
@@ -431,14 +440,16 @@ fn trace_row(b: &Bodies, eps: f64, t_impact: f64) {
         }
     }
     let sync = b.spin_mag(moon) / super::super::tides::corotation_spin(b, e, moon, o.semi_major);
+    let (disk_m, disk_n) = b.inner_disk.map_or((0.0, 0), |d| (d.mass, d.spawned));
     println!(
-        "MOON,trace,{eps:.3e},{yr:.3},{},{:.4},{:.3},{:.4},{sync:.2},{:.4},{:.4}",
+        "MOON,trace,{eps:.3e},{yr:.3},{},{:.4},{:.3},{:.4},{sync:.2},{:.4},{:.4},{count},{:.4},{disk_n}",
         b.id[moon],
         b.m[moon] / LUNAR,
         o.semi_major / R_EARTH_GM,
         o.ecc,
         inner / LUNAR,
         outer / LUNAR,
+        disk_m / LUNAR,
     );
 }
 
@@ -566,6 +577,7 @@ fn moon_calibration_ensemble() {
     let _drag = DiskDragMode::set(true);
     let (resolution, st_used, _overrides) = overrides();
     let gas_years = env_f64("MOON_GAS_YEARS");
+    let run_years = env_f64("MOON_RUN_YEARS");
     let trace = std::env::var("MOON_TRACE").ok().as_deref() == Some("1");
     let mut outcomes: Vec<(f64, Outcome)> = Vec::with_capacity(n);
     let eps: Vec<f64> = (0..n).map(|k| k as f64 * step).collect();
@@ -573,7 +585,7 @@ fn moon_calibration_ensemble() {
         let done: Vec<(f64, Outcome)> = std::thread::scope(|s| {
             let handles: Vec<_> = batch
                 .iter()
-                .map(|&e| s.spawn(move || (e, ensemble_run(e, gas_years, trace))))
+                .map(|&e| s.spawn(move || (e, ensemble_run(e, gas_years, run_years, trace))))
                 .collect();
             handles
                 .into_iter()

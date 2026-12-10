@@ -108,7 +108,14 @@ pub(super) fn roche_infall(b: &mut Bodies) {
         if b.dead[i] || b.dead[h] || i == h {
             continue;
         }
-        super::collisions::merge_impl(b, h, i, /*silent=*/ true);
+        // Inside the fluid Roche limit the melt joins the Roche-interior
+        // fluid disk, which spreads back out and spawns moonlets at the
+        // limit (`inner_disk`). Without disk physics it falls on the host.
+        let to_disk =
+            disk_drag_enabled() && disk_host == Some(hid) && super::inner_disk::absorb(b, h, i);
+        if !to_disk {
+            super::collisions::merge_impl(b, h, i, /*silent=*/ true);
+        }
         merged = true;
     }
     if merged {

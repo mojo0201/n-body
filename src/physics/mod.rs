@@ -22,6 +22,7 @@ pub mod energy;
 pub mod evolution;
 pub mod forces;
 mod impact_table;
+pub mod inner_disk;
 pub mod integrator;
 pub mod interior;
 pub mod migration;
@@ -2123,6 +2124,10 @@ pub struct Bodies {
     /// with a finite gas clock (a v14 save taken mid-disk) means every host,
     /// the pre-v15 behaviour. Saved since version 15.
     pub disk_gas_host: Option<u64>,
+    /// The Roche-interior fluid disk of the last giant impact, if one is
+    /// still spreading (`inner_disk`). Its mass is part of the host's `m`.
+    /// Saved since version 16.
+    pub inner_disk: Option<inner_disk::InnerDisk>,
     /// Gravitational source mass for the force kernels (pebble tracers are
     /// scaled). Transient.
     pub grav_mass: Vec<f64>,
@@ -2207,6 +2212,7 @@ impl Bodies {
             last_impact: None,
             disk_gas_until: f64::INFINITY,
             disk_gas_host: None,
+            inner_disk: None,
             time: 0.0,
             next_id: 1,
             stats: Stats {
@@ -2294,6 +2300,7 @@ impl Bodies {
         self.last_impact = src.last_impact;
         self.disk_gas_until = src.disk_gas_until;
         self.disk_gas_host = src.disk_gas_host;
+        self.inner_disk = src.inner_disk;
         self.time = src.time;
         self.next_id = src.next_id;
         self.stats.clone_from(&src.stats);
