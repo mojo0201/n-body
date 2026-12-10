@@ -291,6 +291,8 @@ struct RingIn {
     @location(4) near: f32,
     @location(5) normal: vec3<f32>,
     @location(6) color: vec3<f32>,
+    @location(7) arc: f32,
+    @location(8) arc_dir: vec3<f32>,
 }
 
 struct RingOut {
@@ -303,6 +305,8 @@ struct RingOut {
     @location(5) @interpolate(flat) opacity: f32,
     @location(6) @interpolate(flat) near: f32,
     @location(7) @interpolate(flat) color: vec3<f32>,
+    @location(8) @interpolate(flat) arc: f32,
+    @location(9) @interpolate(flat) arc_dir: vec3<f32>,
 }
 
 @vertex
@@ -321,6 +325,8 @@ fn vs_ring(@builtin(vertex_index) vi: u32, inst: RingIn) -> RingOut {
     out.opacity = inst.opacity;
     out.near = inst.near;
     out.color = inst.color;
+    out.arc = inst.arc;
+    out.arc_dir = rot_dir(inst.arc_dir);
     return out;
 }
 
@@ -345,7 +351,26 @@ fn fs_ring(in: RingOut) -> @location(0) vec4<f32> {
     let width = max((in.r_out - in.r_in) * 0.03, 1e-5);
     let inner = smoothstep(in.r_in, in.r_in + width, rad);
     let outer = 1.0 - smoothstep(in.r_out - width, in.r_out, rad);
-    let alpha = in.opacity * inner * outer * 0.85;
+    var alpha = in.opacity * inner * outer * 0.85;
+    // A forming disk: the debris left the impact site along `arc_dir` and has
+    // sheared `arc / r^1.5` turns round the planet (Keplerian), so the inner
+    // edge closes first and the arc winds into a spiral. Its leading edge is
+    // soft rather than a hard cut.
+    if (in.arc >= 0.0) {
+        let reach = in.arc / pow(rad, 1.5);
+        if (reach < 1.0) {
+            let pn = p / rad;
+            let ahead = dot(cross(in.arc_dir, pn), in.normal);
+            var turns = atan2(ahead, dot(in.arc_dir, pn)) / 6.2831853;
+            if (turns < 0.0) {
+                turns = turns + 1.0;
+            }
+            if (turns > reach) {
+                discard;
+            }
+            alpha = alpha * (1.0 - smoothstep(max(reach - 0.08, 0.0), reach, turns) * 0.8);
+        }
+    }
     if (alpha < 0.003) {
         discard;
     }

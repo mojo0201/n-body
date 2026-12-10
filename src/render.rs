@@ -179,8 +179,12 @@ pub struct BlackHoleInstance {
 
 /// One ring annulus. `center` is camera-relative world (the shader rotates it
 /// into view space), `normal` is world-space, and `near` selects the half in
-/// front of the planet (`1`) or behind it (`0`). Offsets: center 0, r_in 12,
-/// r_out 16, opacity 20, near 24, normal 28, color 40; stride 64.
+/// front of the planet (`1`) or behind it (`0`). `arc` and `arc_dir` draw a
+/// forming disk: a negative `arc` is a whole annulus; otherwise the annulus is
+/// kept only where the debris has had time to shear round from `arc_dir`
+/// (world-space, in the ring plane), `arc / r^1.5` turns at radius `r`.
+/// Offsets: center 0, r_in 12, r_out 16, opacity 20, near 24, normal 28,
+/// color 40, arc 52, arc_dir 56; stride 68.
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable)]
 pub struct RingInstance {
@@ -191,7 +195,8 @@ pub struct RingInstance {
     pub near: f32,
     pub normal: [f32; 3],
     pub color: [f32; 3],
-    pub _pad: [f32; 3],
+    pub arc: f32,
+    pub arc_dir: [f32; 3],
 }
 
 /// One vertex of a comet tail ribbon. `pos` is world space (the comet
@@ -338,7 +343,7 @@ const HZ_ATTRIBUTES: &[wgpu::VertexAttribute] = &[
 ];
 
 /// `RingInstance`: center, inner/outer radius, opacity, near flag, normal,
-/// colour. The padding field has no attribute.
+/// colour, formation arc and its start direction.
 const RING_ATTRIBUTES: &[wgpu::VertexAttribute] = &[
     wgpu::VertexAttribute {
         format: wgpu::VertexFormat::Float32x3,
@@ -374,6 +379,16 @@ const RING_ATTRIBUTES: &[wgpu::VertexAttribute] = &[
         format: wgpu::VertexFormat::Float32x3,
         offset: 40,
         shader_location: 6,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32,
+        offset: 52,
+        shader_location: 7,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x3,
+        offset: 56,
+        shader_location: 8,
     },
 ];
 
@@ -1747,6 +1762,81 @@ fn create_vertex_buffer(device: &wgpu::Device, label: &str, size: u64) -> wgpu::
 /// than the thing next to it. (Drawing the followed body at the *camera* used
 /// to leave it glued to a lagging frame while everything else moved past it —
 /// at 1 AU the lag was over a thousand planet radii.)
+/// Peak photosphere temperature of a newborn impact disk, K: the debris
+/// leaves the impact as shock-heated vapour and melt well above the ~2000 K
+/// silicate photosphere it settles to.
+const DISK_BIRTH_T_K: f64 = 4000.0;
+
+/// E-folding time, hours, of the newborn disk's glow toward the 2000 K
+/// photosphere. A visual approximation: the disk settles within about a day in
+/// SPH impact runs, and the colour follows that.
+const DISK_COOL_HOURS: f64 = 12.0;
+
+/// How a Roche-interior disk is drawn while it forms.
+struct DiskFormation {
+    /// `RingInstance::arc`: negative for a whole annulus.
+    arc: f32,
+    /// World-space start direction of the arc, in the ring plane.
+    dir: [f32; 3],
+    /// Photosphere temperature for the colour.
+    temp_k: f64,
+}
+
+/// The formation of the inner disk after a giant impact, at presentation time
+/// `now`. The debris leaves the impact site and orbits prograde at the
+/// Keplerian rate of its radius, so at radius `r` it has gone
+/// `(now - t0) / P(r)` turns round the planet: the arc reaches round the
+/// planet surface in ~1.4 h and closes at the Roche limit in ~7 h, a spiral
+/// that winds into the ring. The colour cools from white-hot vapour to the
+/// 2000 K photosphere over about a day. Without a birth record (a loaded save,
+/// or a disk built only from infalling rubble) the disk is drawn whole.
+fn disk_formation(
+    b: &Bodies,
+    host: usize,
+    disk_mass: f64,
+    r_out: f64,
+    normal: [f64; 3],
+    now: f64,
+) -> DiskFormation {
+    let settled = physics::inner_disk::INNER_DISK_T_PHOTOSPHERE;
+    let whole = DiskFormation {
+        arc: -1.0,
+        dir: [0.0; 3],
+        temp_k: settled,
+    };
+    let Some(birth) = b.inner_disk_birth else {
+        return whole;
+    };
+    let age = now - birth.time;
+    let hours = age * physics::time_unit_s() / 3600.0;
+    let temp_k = settled + (DISK_BIRTH_T_K - settled) * (-hours.max(0.0) / DISK_COOL_HOURS).exp();
+    let gm = physics::G * (b.m[host] - disk_mass);
+    if !(gm > 0.0) || !(r_out > 0.0) {
+        return whole;
+    }
+    // Turns completed at radius r: age·√(GM)/(2π) / r^1.5.
+    let k = age.max(0.0) * gm.sqrt() / std::f64::consts::TAU;
+    if k >= r_out.powf(1.5) {
+        return DiskFormation { temp_k, ..whole };
+    }
+    let s = birth.site;
+    let along = s[0] * normal[0] + s[1] * normal[1] + s[2] * normal[2];
+    let d = [
+        s[0] - along * normal[0],
+        s[1] - along * normal[1],
+        s[2] - along * normal[2],
+    ];
+    let n = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    if !(n > 0.0) {
+        return DiskFormation { temp_k, ..whole };
+    }
+    DiskFormation {
+        arc: k as f32,
+        dir: [(d[0] / n) as f32, (d[1] / n) as f32, (d[2] / n) as f32],
+        temp_k,
+    }
+}
+
 fn position_of(b: &Bodies, i: usize, positions: Option<&RenderPositions<'_>>) -> (f64, f64, f64) {
     match positions {
         Some(p) => {
@@ -2140,7 +2230,8 @@ impl Renderer {
                 near: 0.0,
                 normal: [r.normal[0] as f32, r.normal[1] as f32, r.normal[2] as f32],
                 color: r.color,
-                _pad: [0.0; 3],
+                arc: -1.0,
+                arc_dir: [0.0; 3],
             };
             // Far halves first; the near halves are appended below, so the
             // caller can draw `0..ring_far_count` before the bodies and the
@@ -2157,6 +2248,8 @@ impl Renderer {
         {
             let (bx, by, bz) = position_of(b, p, positions);
             let lunar = (mass / 0.0123).max(0.0);
+            let now = positions.map_or(b.time, |p| p.time());
+            let form = disk_formation(b, p, mass, r_out, normal, now);
             self.ring_scratch.push(RingInstance {
                 center: [
                     (bx - cam[0]) as f32,
@@ -2168,8 +2261,9 @@ impl Renderer {
                 opacity: (0.15 + 0.55 * lunar.sqrt()).min(0.8) as f32,
                 near: 0.0,
                 normal: [normal[0] as f32, normal[1] as f32, normal[2] as f32],
-                color: blackbody_to_rgb(physics::inner_disk::INNER_DISK_T_PHOTOSPHERE),
-                _pad: [0.0; 3],
+                color: blackbody_to_rgb(form.temp_k),
+                arc: form.arc,
+                arc_dir: form.dir,
             });
         }
         let far_count = self.ring_scratch.len();
@@ -2861,6 +2955,8 @@ mod tests {
                     (offset_of!(RingInstance, near), size_of::<f32>()),
                     (offset_of!(RingInstance, normal), size_of::<[f32; 3]>()),
                     (offset_of!(RingInstance, color), size_of::<[f32; 3]>()),
+                    (offset_of!(RingInstance, arc), size_of::<f32>()),
+                    (offset_of!(RingInstance, arc_dir), size_of::<[f32; 3]>()),
                 ],
                 "RingIn",
             ),
@@ -2942,6 +3038,68 @@ mod tests {
         assert_eq!(
             n, MAX_DUST_FIELDS,
             "DustFields holds {n} centres but MAX_DUST_FIELDS is {MAX_DUST_FIELDS}"
+        );
+    }
+
+    /// The inner disk forms from the impact site at the Keplerian rate: no
+    /// arc at the impact, the inner edge closed and the Roche-limit edge half
+    /// round after half an orbit there, a whole settled ring after a few
+    /// days, and a whole ring when there is no birth record (a loaded save).
+    #[test]
+    fn inner_disk_wraps_round_the_planet_as_it_forms() {
+        let mut b = Bodies::with_capacity(1);
+        let h = b.push(0.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+        let rr = b.r[h];
+        let r_out = 2.9 * rr;
+        let normal = [0.0, 0.0, 1.0];
+        let mass = 0.02;
+        b.inner_disk = Some(physics::inner_disk::InnerDisk {
+            host: b.id[h],
+            mass,
+            l: [0.0, 0.0, 1.0],
+            spawned: 0,
+        });
+        let whole = disk_formation(&b, h, mass, r_out, normal, 0.0);
+        assert!(whole.arc < 0.0, "no birth record must draw the whole ring");
+        assert_eq!(whole.temp_k, physics::inner_disk::INNER_DISK_T_PHOTOSPHERE);
+
+        b.inner_disk_birth = Some(physics::inner_disk::DiskBirth {
+            time: 1.0,
+            site: [3.0 * rr, 0.0, 0.5 * rr],
+        });
+        let gm = physics::G * (1.0 - mass);
+        let p_out = std::f64::consts::TAU * (r_out.powi(3) / gm).sqrt();
+        let start = disk_formation(&b, h, mass, r_out, normal, 1.0);
+        assert_eq!(start.arc, 0.0, "the arc must start empty");
+        assert!((start.temp_k - DISK_BIRTH_T_K).abs() < 1e-9);
+        // The start direction is the site projected into the disk plane.
+        assert!((start.dir[0] - 1.0).abs() < 1e-6 && start.dir[2].abs() < 1e-6);
+
+        let half = disk_formation(&b, h, mass, r_out, normal, 1.0 + 0.5 * p_out);
+        let turns = |r: f64| f64::from(half.arc) / r.powf(1.5);
+        assert!(
+            (turns(r_out) - 0.5).abs() < 1e-4,
+            "edge {:.4} turns",
+            turns(r_out)
+        );
+        assert!(turns(rr) > 1.0, "the inner edge has not closed");
+        assert!(half.temp_k > 2000.0 && half.temp_k < DISK_BIRTH_T_K);
+        let hours = p_out * physics::time_unit_s() / 3600.0;
+        assert!(
+            (5.0..10.0).contains(&hours),
+            "Roche-limit period {hours:.1} h"
+        );
+
+        let later = 1.0 + 3.0 * 86_400.0 / physics::time_unit_s();
+        let settled = disk_formation(&b, h, mass, r_out, normal, later);
+        assert!(
+            settled.arc < 0.0,
+            "the ring has not closed after three days"
+        );
+        assert!(
+            (settled.temp_k - 2000.0).abs() < 10.0,
+            "{:.0} K",
+            settled.temp_k
         );
     }
 

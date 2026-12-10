@@ -2128,6 +2128,10 @@ pub struct Bodies {
     /// still spreading (`inner_disk`). Its mass is part of the host's `m`.
     /// Saved since version 16.
     pub inner_disk: Option<inner_disk::InnerDisk>,
+    /// When and where a giant impact created `inner_disk`, so the renderer
+    /// can draw the debris wrapping around the planet. Transient (not saved): a
+    /// loaded disk draws fully formed.
+    pub inner_disk_birth: Option<inner_disk::DiskBirth>,
     /// Gravitational source mass for the force kernels (pebble tracers are
     /// scaled). Transient.
     pub grav_mass: Vec<f64>,
@@ -2213,6 +2217,7 @@ impl Bodies {
             disk_gas_until: f64::INFINITY,
             disk_gas_host: None,
             inner_disk: None,
+            inner_disk_birth: None,
             time: 0.0,
             next_id: 1,
             stats: Stats {
@@ -2301,6 +2306,7 @@ impl Bodies {
         self.disk_gas_until = src.disk_gas_until;
         self.disk_gas_host = src.disk_gas_host;
         self.inner_disk = src.inner_disk;
+        self.inner_disk_birth = src.inner_disk_birth;
         self.time = src.time;
         self.next_id = src.next_id;
         self.stats.clone_from(&src.stats);

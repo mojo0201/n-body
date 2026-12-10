@@ -62,6 +62,19 @@ const SPAWN_PER_STEP: usize = 4;
 /// previous one. Deterministic, with no random draw (AGENTS.md).
 const GOLDEN_ANGLE: f64 = 2.399_963_229_728_653;
 
+/// When and where a giant impact seeded the inner disk. The renderer draws the
+/// debris leaving the impact site and shearing around the planet at the
+/// Keplerian rate, so the ring closes after one orbital period at each radius
+/// (~1.4 h at the surface, ~7 h at the Roche limit) instead of appearing whole.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DiskBirth {
+    /// Simulation time of the impact.
+    pub time: f64,
+    /// Direction from the planet's centre to the impactor at contact (not
+    /// normalised; the renderer projects it into the disk plane).
+    pub site: [f64; 3],
+}
+
 /// The Roche-interior fluid disk of one host.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct InnerDisk {

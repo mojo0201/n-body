@@ -65,9 +65,18 @@ pub struct RenderPositions<'a> {
     alpha: f64,
     /// Simulation-time interval between the snapshot pair.
     dt: f64,
+    /// Simulation time of the `to` snapshot.
+    t_to: f64,
 }
 
 impl RenderPositions<'_> {
+    /// Simulation time being drawn: between the two snapshots, so anything
+    /// timed by it (the inner disk's formation arc) moves smoothly at slow
+    /// playback instead of jumping once per step.
+    pub fn time(&self) -> f64 {
+        self.t_to - (1.0 - self.alpha.clamp(0.0, 1.0)) * self.dt
+    }
+
     /// Radius of body `i` at the presentation time.
     ///
     /// A body that is only in the `to` snapshot (a tracer released by the
@@ -358,6 +367,7 @@ impl PresentationClock {
             to,
             alpha: self.alpha,
             dt: self.dt,
+            t_to: self.last_time,
         })
     }
 }
@@ -697,6 +707,7 @@ mod tests {
             to,
             alpha: 0.5,
             dt: DT,
+            t_to: 0.0,
         };
         assert_eq!(view.get(1)[0], 7.0);
     }

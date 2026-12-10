@@ -94,7 +94,8 @@ every later draw.
   Yoshida 4th order with a per-step velocity limiter, so close encounters stay
   stable without global sub-stepping.
 - At slow playback the renderer interpolates body positions between the last two
-  completed physics steps. At `0.01×` a physics step is ~0.42 s of wall time, so
+  completed physics steps. At `0.01×` a physics step is ~0.42 s of wall time
+  (~4 s at the slowest, `0.001×`), so
   without this the scene would freeze and jump; the interpolation is
   presentation-only and never changes the physics state.
 - 1PN and 2.5PN post-Newtonian terms: periapsis precession, and the
@@ -583,7 +584,10 @@ disk directly: several hundred resolved fragments appear on their orbits at the
 contact step and assemble the Moon through their own gas-phase coagulation, gas
 drag, the disk's satellite torque and pebble accretion over the disk's gas
 lifetime. Most of the disk mass starts inside the Roche limit as a glowing melt
-ring. After the gas is gone, that ring keeps spawning moonlets that join the Moon
+ring, which forms the way the debris actually moves: it leaves the impact site,
+shears round Earth at the orbital speed of each radius and closes into a ring
+within ~7 hours, cooling from white-hot to orange (slow to `0.001×` around the
+impact to watch it). After the gas is gone, that ring keeps spawning moonlets that join the Moon
 for centuries. Nothing re-places or tops up the Moon. The tuned
 encounter is the canonical 45° impact (b ≈ 0.707, ~1.12 v_esc, a ~166-day
 approach). Measured at the clump resolution over 16 slightly perturbed runs to
@@ -672,7 +676,7 @@ body count while building it, so its cap holds for whatever the preset contains
 
 ```
 cargo run --release --bin nbody-rust       # the app
-cargo test --lib                           # 980 unit tests
+cargo test --lib                           # 981 unit tests
 cargo test --bins                          # the 5 render-thread regressions
 cargo clippy --all-targets -- -D warnings  # what CI enforces
 scripts/ci.sh                              # the whole gate
