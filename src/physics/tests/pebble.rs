@@ -3,10 +3,14 @@
 //! `pebble_accretion` is gated on the process-wide disk-drag switch, so every
 //! test here takes `DiskDragMode`.
 //!
-//! Regression covered: the satellite's *position* update used the accreted
+//! Regressions covered: the satellite's *position* update used the accreted
 //! material's momentum sum (Σ take·v) instead of its position sum (Σ take·x),
 //! so every accretion step displaced the Moon along the pebbles' velocity
-//! direction — tens of km per step on the live Moon path.
+//! direction — tens of km per step on the live Moon path. Then the satellite
+//! took the accreted material's mean position and velocity: the feeding zone is
+//! an annulus around the host, so that mean sits near the host and the Moon was
+//! pulled in and slowed on every step (4.8 → 2.0 R⊕ over 60 years of gas). The
+//! satellite now keeps its own state and the host takes the difference.
 
 use super::shared::DiskDragMode;
 use crate::physics::pebble::pebble_accretion;
@@ -67,27 +71,102 @@ fn pebble_accretion_does_not_add_velocity_to_position() {
     );
 }
 
-/// A tracer offset by `dx` must pull the satellite toward it by
-/// `(take/total)·dx` — orders of magnitude less than the velocity term the old
-/// code added (~0.1 Gm).
+/// Linear momentum and mass-weighted position of every live body.
+fn momentum_and_centre(b: &Bodies) -> ([f64; 3], [f64; 3], f64) {
+    let (mut p, mut c, mut m) = ([0.0; 3], [0.0; 3], 0.0);
+    for i in 0..b.len() {
+        if b.dead[i] {
+            continue;
+        }
+        p[0] += b.m[i] * b.vx[i];
+        p[1] += b.m[i] * b.vy[i];
+        p[2] += b.m[i] * b.vz[i];
+        c[0] += b.m[i] * b.x[i];
+        c[1] += b.m[i] * b.y[i];
+        c[2] += b.m[i] * b.z[i];
+        m += b.m[i];
+    }
+    (p, c, m)
+}
+
+/// Move the rig's two tracers to the far side of the planet, on the
+/// satellite's circular orbit: the feeding annulus then holds material whose
+/// mean position and velocity are the planet's, not the satellite's.
+fn far_side(b: &mut Bodies, tr: usize) {
+    let au = au_in_gm();
+    let a = 3.0 * R_EARTH_GM;
+    let v_earth = (G * M_SUN_ME / au).sqrt();
+    let vc = (G * 1.0 / a).sqrt();
+    for i in [tr, tr + 1] {
+        b.x[i] = au - a;
+        b.vx[i] = 0.0;
+        b.vy[i] = v_earth - vc;
+    }
+    b.refresh_parent_cache();
+}
+
+/// Accreting annulus material leaves the satellite's position and velocity
+/// exactly where they were, and the host takes the momentum and centre-of-mass
+/// difference, so both are conserved for the whole system.
 #[test]
-fn pebble_accretion_uses_the_mass_centre_for_position() {
+fn pebble_accretion_keeps_the_satellite_state_and_conserves_momentum() {
     let _drag = DiskDragMode::set(true);
-    let dx = 5e-4;
-    let (mut b, moon, tr) = pebble_rig(dx, 30.0);
-    let (x0, tx) = (b.x[moon], b.x[tr]);
+    let (mut b, moon, tr) = pebble_rig(0.0, 0.0);
+    far_side(&mut b, tr);
+    let (state0, m0) = ((b.x[moon], b.y[moon], b.vx[moon], b.vy[moon]), b.m[moon]);
+    let (p0, c0, mt0) = momentum_and_centre(&b);
     pebble_accretion(&mut b, 1.0);
-    let moved = b.x[moon] - x0;
     assert!(
-        moved > 0.0,
-        "the satellite did not move toward the accreted mass: {moved} Gm"
+        b.m[moon] > m0,
+        "the accretion did not run, so this test proves nothing"
     );
+    assert_eq!(
+        (b.x[moon], b.y[moon], b.vx[moon], b.vy[moon]),
+        state0,
+        "the satellite's state changed on accretion"
+    );
+    let (p1, c1, mt1) = momentum_and_centre(&b);
+    assert!((mt1 - mt0).abs() <= 1e-12 * mt0, "mass {mt0} -> {mt1}");
+    for k in 0..3 {
+        let ps = p0[k].abs().max(1.0);
+        let cs = c0[k].abs().max(1.0);
+        assert!(
+            (p1[k] - p0[k]).abs() <= 1e-12 * ps,
+            "momentum[{k}] {} -> {}",
+            p0[k],
+            p1[k]
+        );
+        assert!(
+            (c1[k] - c0[k]).abs() <= 1e-12 * cs,
+            "mass centre[{k}] {} -> {}",
+            c0[k],
+            c1[k]
+        );
+    }
+}
+
+/// The orbit-level consequence: accreting far-side annulus material must not
+/// shrink the satellite's orbit. Averaging it into the satellite cut a by ~3×
+/// the fractional mass gain.
+#[test]
+fn pebble_accretion_from_the_annulus_does_not_shrink_the_orbit() {
+    let _drag = DiskDragMode::set(true);
+    let (mut b, moon, tr) = pebble_rig(0.0, 0.0);
+    far_side(&mut b, tr);
+    let planet = 1;
+    let a0 = orbit_info(&b, moon, planet).semi_major;
+    let m0 = b.m[moon];
+    pebble_accretion(&mut b, 1.0);
+    let gain = b.m[moon] / m0 - 1.0;
     assert!(
-        moved < 1e-5,
-        "the satellite moved {moved} Gm for a {dx} Gm offset: the momentum sum \
-         was used as a position sum"
+        gain > 1e-4,
+        "too little accreted ({gain}) to test the orbit"
     );
-    assert!(b.x[moon] < tx, "moved past the tracer");
+    let a1 = orbit_info(&b, moon, planet).semi_major;
+    assert!(
+        (a1 / a0 - 1.0).abs() < 0.1 * gain,
+        "a {a0} -> {a1} for a {gain:.3} mass gain"
+    );
 }
 
 /// Pebble accretion books its kinetic-energy change directly; it must not open

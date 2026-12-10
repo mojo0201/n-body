@@ -176,12 +176,19 @@ pub(super) fn pebble_accretion(b: &mut Bodies, dt: f64) {
     if !(dm > 0.0) {
         return;
     }
-    let ke0 = kinetic_of(b, sat) + members.iter().map(|&i| kinetic_of(b, i)).sum::<f64>();
-    // Momentum and position sums of the accreted material, kept apart: `px` is
-    // Σ take·v and feeds the velocity, while `cx` is Σ take·x and feeds the
-    // position (the satellite moves to the accreted mass's centre of mass).
-    // Using the momentum sum for both displaced the satellite along the
-    // pebbles' velocity direction on every accretion step.
+    let ke0 = kinetic_of(b, sat)
+        + kinetic_of(b, host)
+        + members.iter().map(|&i| kinetic_of(b, i)).sum::<f64>();
+    // Momentum and position sums of the accreted material. The feeding zone is
+    // an annulus around the host, so the material is drawn from all azimuths:
+    // its mean velocity and position are close to the host's, not the
+    // satellite's. A pebble that reaches the satellite is co-moving with it,
+    // so the satellite keeps its own position and velocity, and the host takes
+    // the difference (Σ take·v − gained·v_sat, and the matching centre-of-mass
+    // offset), which conserves linear momentum and the centre of mass exactly.
+    // Averaging the annulus into the satellite instead pulled it toward the
+    // host and slowed it on every step: ~5 % of its orbit per 1 % of mass
+    // gained, which dragged a growing Moon from 4.8 to 2.0 R⊕ in 60 years.
     let (mut px, mut py, mut pz, mut gained) = (0.0, 0.0, 0.0, 0.0);
     let (mut cx, mut cy, mut cz) = (0.0, 0.0, 0.0);
     for &i in &members {
@@ -206,15 +213,16 @@ pub(super) fn pebble_accretion(b: &mut Bodies, dt: f64) {
         return;
     }
     let total = m_sat + gained;
-    b.x[sat] = (m_sat * b.x[sat] + cx) / total;
-    b.y[sat] = (m_sat * b.y[sat] + cy) / total;
-    b.z[sat] = (m_sat * b.z[sat] + cz) / total;
-    b._px[sat] = b.x[sat];
-    b._py[sat] = b.y[sat];
-    b._pz[sat] = b.z[sat];
-    b.vx[sat] = (m_sat * b.vx[sat] + px) / total;
-    b.vy[sat] = (m_sat * b.vy[sat] + py) / total;
-    b.vz[sat] = (m_sat * b.vz[sat] + pz) / total;
+    let mh = b.m[host];
+    b.vx[host] += (px - gained * b.vx[sat]) / mh;
+    b.vy[host] += (py - gained * b.vy[sat]) / mh;
+    b.vz[host] += (pz - gained * b.vz[sat]) / mh;
+    b.x[host] += (cx - gained * b.x[sat]) / mh;
+    b.y[host] += (cy - gained * b.y[sat]) / mh;
+    b.z[host] += (cz - gained * b.z[sat]) / mh;
+    b._px[host] = b.x[host];
+    b._py[host] = b.y[host];
+    b._pz[host] = b.z[host];
     b.set_mass(sat, total);
     b.m_init[sat] = total;
     // Book the event's kinetic-energy change in the source-mass convention.
@@ -223,6 +231,7 @@ pub(super) fn pebble_accretion(b: &mut Bodies, dt: f64) {
     // resolution. The old path opened the exact O(n²) ledger every step.
     if b.e_pre.is_none() {
         let ke1 = kinetic_of(b, sat)
+            + kinetic_of(b, host)
             + members
                 .iter()
                 .filter(|&&i| !b.dead[i])
