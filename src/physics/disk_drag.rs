@@ -248,7 +248,13 @@ pub(super) fn disk_drag(b: &mut Bodies, dt: f64) {
     if pass_off(1) {
         return;
     }
-    if !disk_drag_enabled() || !(dt > 0.0) {
+    // The drag is the gas. Once the impact's gas window closes there is
+    // nothing left to damp eccentricities, so the solids are left to their
+    // own dynamics. Damping the epicycles past the gas window froze the
+    // leftover clumps on circular orbits that never crossed the Moon's, so
+    // they survived for centuries. Worlds without an impact disk keep
+    // `disk_gas_until = INFINITY` and their drag.
+    if !disk_drag_enabled() || !(dt > 0.0) || !(b.time < b.disk_gas_until) {
         return;
     }
     let n = b.len();
@@ -321,12 +327,11 @@ pub(super) fn disk_drag(b: &mut Bodies, dt: f64) {
         // live-path name gave the assembled Moon the rubble headwind, tapping it
         // inward while the disk drained.
         let is_moon = b.name[i].as_deref() == Some("Moon") && b.origin[i].is_rubble();
-        let eta =
-            if b.origin[i] == BodyOrigin::MoonEmbryo || is_moon || !(b.time < b.disk_gas_until) {
-                DRAG_ETA
-            } else {
-                DRAG_ETA_RUBBLE
-            };
+        let eta = if b.origin[i] == BodyOrigin::MoonEmbryo || is_moon {
+            DRAG_ETA
+        } else {
+            DRAG_ETA_RUBBLE
+        };
         let vaz_target = vaz - eta * vk;
         let (ex, ey, ez) = (
             dvx - vaz * cx / cn,
