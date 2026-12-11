@@ -114,17 +114,37 @@ impl Tree {
         );
         let (mut zmin, mut zmax) = (f64::INFINITY, f64::NEG_INFINITY);
         for i in 0..n {
-            xmin = xmin.min(b.x[i]);
-            xmax = xmax.max(b.x[i]);
-            ymin = ymin.min(b.y[i]);
-            ymax = ymax.max(b.y[i]);
-            zmin = zmin.min(b.z[i]);
-            zmax = zmax.max(b.z[i]);
+            // Non-finite coordinates stay out of the root box: an infinite one
+            // would make the root size infinite, and `fill_subtree` only
+            // terminates because the cell size halves towards `MIN_NODE_SIZE`.
+            // Such a body still lands in a leaf (its comparisons send it to one
+            // side), and its NaN forces reach every body as in the direct sum.
+            let (x, y, z) = (b.x[i], b.y[i], b.z[i]);
+            if x.is_finite() {
+                xmin = xmin.min(x);
+                xmax = xmax.max(x);
+            }
+            if y.is_finite() {
+                ymin = ymin.min(y);
+                ymax = ymax.max(y);
+            }
+            if z.is_finite() {
+                zmin = zmin.min(z);
+                zmax = zmax.max(z);
+            }
         }
-        let cx = (xmin + xmax) * 0.5;
-        let cy = (ymin + ymax) * 0.5;
-        let cz = (zmin + zmax) * 0.5;
-        let size = (xmax - xmin).max(ymax - ymin).max(zmax - zmin).max(1.0) * 0.5 + 1.0;
+        // Halve before adding or subtracting so no sum can overflow (bodies
+        // near ±f64::MAX). Halving a normal number is exact, so for any box
+        // that neither overflows nor has subnormal bounds these equal
+        // `(min + max) * 0.5` and `max(extent) * 0.5` bit for bit.
+        let cx = xmin * 0.5 + xmax * 0.5;
+        let cy = ymin * 0.5 + ymax * 0.5;
+        let cz = zmin * 0.5 + zmax * 0.5;
+        let size = (xmax * 0.5 - xmin * 0.5)
+            .max(ymax * 0.5 - ymin * 0.5)
+            .max(zmax * 0.5 - zmin * 0.5)
+            .max(0.5)
+            + 1.0;
         self.idx.extend(0..n as u32);
         // Flat arena: the root is index 0 and every internal node's children
         // are appended in octant order immediately after it (depth first). One

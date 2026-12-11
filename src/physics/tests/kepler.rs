@@ -1179,6 +1179,47 @@ fn l_bh_build_min_node_size_terminates() {
     }
 }
 
+/// A non-finite or overflowing coordinate must not take the process down.
+/// The root cell used to span every coordinate, so one body at ±∞ (or two at
+/// ±1e308, whose extent overflows) made it infinite, and `fill_subtree`, which
+/// stops only once a cell shrinks below `MIN_NODE_SIZE`, recursed until the
+/// thread's stack overflowed: an abort `physics_supervisor` cannot catch. The
+/// tree must build, give NaN wherever the direct sum does, and still resolve
+/// the finite bodies' mutual pull next to a body at 1e308.
+#[test]
+fn l_bh_build_survives_non_finite_coordinates() {
+    let scene = |far: &[(usize, f64)]| {
+        let mut b = Bodies::with_capacity(4);
+        for k in 0..4 {
+            b.push(k as f64, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+        }
+        for &(k, x) in far {
+            b.x[k] = x;
+        }
+        fill_grav_mass(&mut b);
+        b
+    };
+    for x in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+        let b = scene(&[(3, x)]);
+        let tree = Tree::build(&b);
+        for i in 0..3 {
+            let (tx, _, _, _) = tree.accel_for(&b, i);
+            let (dx, _, _, _) = force_direct_on(&b, i);
+            assert_eq!(tx.is_nan(), dx.is_nan(), "body {i}, far x = {x}");
+        }
+    }
+    let b = scene(&[(2, -1.0e308), (3, 1.0e308)]);
+    let tree = Tree::build(&b);
+    for i in 0..2 {
+        let (tx, ty, _, _) = tree.accel_for(&b, i);
+        let (dx, dy, _, _) = force_direct_on(&b, i);
+        assert!(
+            (tx - dx).hypot(ty - dy) <= 1e-12 * dx.hypot(dy),
+            "body {i}: tree ({tx:e}, {ty:e}) vs direct ({dx:e}, {dy:e})"
+        );
+    }
+}
+
 /// Bodies in a line force subdivision at every level: the tree must
 /// actually reflect the point layout, not flatten a skewed input into a
 /// single leaf or collapse it prematurely.
