@@ -2,6 +2,36 @@
 
 use super::*;
 
+/// How far from a body's drawn edge a click still selects it, in pixels.
+const PICK_SLOP_PX: f64 = 8.0;
+/// A click this close to a body's centre counts as landing on it, however
+/// small it is drawn: a moon in front of its planet stays selectable.
+const PICK_DISC_MIN_PX: f64 = 4.0;
+
+/// A body under or near a click, as `SimState::pick` ranks them.
+struct PickHit {
+    /// The cursor is on the body's drawn disc, not just within the slop.
+    on_disc: bool,
+    /// Screen distance from the body's centre, px.
+    d: f64,
+    /// View-space depth: smaller is closer to the viewer, drawn on top.
+    depth: f64,
+    i: usize,
+}
+
+impl PickHit {
+    fn beats(&self, other: &PickHit) -> bool {
+        match (self.on_disc, other.on_disc) {
+            (true, false) => true,
+            (false, true) => false,
+            (true, true) => self.depth < other.depth,
+            (false, false) => {
+                self.d < other.d - 1.0 || (self.d <= other.d + 1.0 && self.depth < other.depth)
+            }
+        }
+    }
+}
+
 impl SimState {
     /// Left button: press starts a canvas drag; a release without movement is
     /// a click that picks the body under the cursor (or clears the selection).
@@ -271,35 +301,51 @@ impl SimState {
         // active; pick must project the same position or a body drawn at A is
         // clicked at its live mid-step position B.
         let overlay = self.presentation.view(b);
-        // Nearest to the cursor wins; on a near tie the body closer to the
-        // viewer (smaller view-space depth) wins, as it is drawn on top.
-        let mut best: Option<(f64, f64, usize)> = None;
+        let zoom = self.zoom as f64;
+        // A click lands on what is drawn under it. A body whose drawn disc
+        // covers the cursor beats one that is merely near it, so the edge of
+        // a large planet is not lost to a moon or debris dot whose centre
+        // happens to be closer; among those the body closer to the viewer
+        // (smaller view-space depth) wins, as it is drawn on top. Otherwise
+        // the nearest body within the pick slop wins, the front-most on a
+        // near tie.
+        let mut best: Option<PickHit> = None;
         for i in 0..b.len() {
-            let pos = match overlay.as_ref() {
-                Some(o) => o.get(i),
-                None => [b.x[i], b.y[i], b.z[i]],
+            if b.dead[i] {
+                continue; // merged away; the renderer no longer draws it
+            }
+            let (pos, r_world) = match overlay.as_ref() {
+                Some(o) => (o.get(i), o.radius(i)),
+                None => ([b.x[i], b.y[i], b.z[i]], b.r[i]),
             };
             let v = view.project(pos);
-            let sx = vp[0] as f64 * 0.5 + v[0] * self.zoom as f64;
-            let sy = vp[1] as f64 * 0.5 + v[1] * self.zoom as f64;
+            let sx = vp[0] as f64 * 0.5 + v[0] * zoom;
+            let sy = vp[1] as f64 * 0.5 + v[1] * zoom;
             let dx = sx - p[0] as f64;
             let dy = sy - p[1] as f64;
             let d = (dx * dx + dy * dy).sqrt();
 
+            let drawn = render::displayed_screen_radius(b.kind[i], b.origin[i], r_world, zoom);
             // Black holes are drawn with an accretion disk 6x the event horizon.
             // The minimum pick radius must match the visual size (24px).
-            let rpx = match b.kind[i] {
-                BodyKind::BlackHole => (b.r[i] * self.zoom as f64).max(24.0),
-                _ => (b.r[i] * self.zoom as f64).max(8.0),
+            let slop = match b.kind[i] {
+                BodyKind::BlackHole => drawn.max(24.0),
+                _ => drawn.max(PICK_SLOP_PX),
             };
-
-            if d <= rpx
-                && best.is_none_or(|(s, depth, _)| d < s - 1.0 || (d <= s + 1.0 && v[2] < depth))
-            {
-                best = Some((d, v[2], i));
+            if d.is_nan() || d > slop {
+                continue;
+            }
+            let hit = PickHit {
+                on_disc: d <= drawn.max(PICK_DISC_MIN_PX),
+                d,
+                depth: v[2],
+                i,
+            };
+            if best.as_ref().is_none_or(|cur| hit.beats(cur)) {
+                best = Some(hit);
             }
         }
-        best.map(|(_, _, i)| b.id[i])
+        best.map(|h| b.id[h.i])
     }
 
     pub(super) fn cycle_selection(&mut self, b: &Bodies, dir: i32) {
@@ -345,6 +391,35 @@ impl SimState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A click on a large body's disc selects it, even when a small body's
+    /// centre is nearer the cursor; a merged-away body is never picked.
+    #[test]
+    fn p_pick_prefers_the_disc_under_the_cursor() {
+        let mut sim = SimState::new();
+        sim.zoom = 1.0;
+        let vp = [800.0, 600.0];
+        let mut b = Bodies::with_capacity(2);
+        // A planet drawn 50 px across its radius, and a debris dot 6 px from
+        // the click, which lands 40 px out on the planet's disc.
+        b.push(0.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+        b.push(46.0, 0.0, 0.0, 0.0, 1.0, BodyKind::Planet);
+        b.r[0] = 50.0;
+        b.r[1] = 0.01;
+        assert_eq!(
+            sim.pick(&b, [440.0, 300.0], vp),
+            Some(b.id[0]),
+            "a dot near the cursor stole the click from the planet under it"
+        );
+        // Off the disc, the nearby dot is still easy to hit.
+        assert_eq!(sim.pick(&b, [452.0, 300.0], vp), Some(b.id[1]));
+        b.dead[1] = true;
+        assert_eq!(
+            sim.pick(&b, [452.0, 300.0], vp),
+            None,
+            "a dead body was picked"
+        );
+    }
 
     /// Losing focus mid-drag must not leave the view turning or panning.
     #[test]
