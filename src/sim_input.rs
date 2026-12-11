@@ -35,6 +35,13 @@ impl SimState {
     /// Right button: press starts turning the camera about the point under
     /// the cursor, not the screen centre. Zoomed in on one system among many,
     /// the centre can be far from it and the system would sweep away.
+    ///
+    /// A horizontal drag turns the system as if it were grabbed: its near
+    /// side (the bottom of the screen) moves with the cursor, as in most 3D
+    /// viewers. Seen from underneath (past edge-on) the same yaw turns the
+    /// picture the other way on screen, so the yaw's sign is flipped there.
+    /// The side is chosen once per drag: flipping it as the drag passes
+    /// edge-on would reverse the turn under the user's hand.
     pub(super) fn on_right_button(&mut self, pressed: bool, vp: [f32; 2]) {
         if !pressed {
             self.rotating = false;
@@ -42,12 +49,21 @@ impl SimState {
             return;
         }
         self.rotating = true;
+        self.rot_yaw_sign = if self.pitch.cos() < 0.0 { 1.0 } else { -1.0 };
         let p = self.cursor;
         self.rot_anchor = if self.follow {
             None // following already pivots about the body
         } else {
-            Some((self.view().screen_to_world(p, vp), p))
+            Some((self.view().pivot_under(p, vp), p))
         };
+    }
+
+    /// End any pan or turn without treating it as a click: the window lost
+    /// focus, and the button release will not arrive here.
+    pub(super) fn release_drags(&mut self) {
+        self.dragging = false;
+        self.rotating = false;
+        self.rot_anchor = None;
     }
 
     /// Cursor motion: turns the camera while the right button is held, pans
@@ -56,7 +72,7 @@ impl SimState {
         if self.rotating {
             let mut v = self.view();
             v.orbit_px(
-                (pos[0] - self.cursor[0]) as f64,
+                self.rot_yaw_sign * (pos[0] - self.cursor[0]) as f64,
                 (pos[1] - self.cursor[1]) as f64,
             );
             if let Some((world, screen)) = self.rot_anchor {
@@ -329,6 +345,47 @@ impl SimState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Losing focus mid-drag must not leave the view turning or panning.
+    #[test]
+    fn p_focus_loss_ends_a_drag() {
+        let mut sim = SimState::new();
+        let vp = [800.0, 600.0];
+        sim.cursor = [400.0, 300.0];
+        sim.on_right_button(true, vp);
+        sim.on_left_button(true, vp, &Shared::new(Bodies::with_capacity(0), true, 1.0));
+        sim.release_drags();
+        let before = (sim.yaw, sim.pitch, sim.cam, sim.cam_z);
+        sim.on_cursor_moved([600.0, 450.0], vp);
+        assert_eq!(before, (sim.yaw, sim.pitch, sim.cam, sim.cam_z));
+    }
+
+    /// A rightward drag moves the near side of the system right, with the
+    /// cursor, whether the camera is above the plane or underneath it.
+    #[test]
+    fn p_turning_from_underneath_follows_the_drag() {
+        let vp = [800.0, 600.0];
+        let near_side_dx = |pitch: f64| {
+            let mut sim = SimState::new();
+            sim.zoom = 1.0;
+            sim.pitch = pitch;
+            sim.cursor = [400.0, 300.0];
+            // A point on the plane, below the centre of the screen.
+            let q = sim.view().screen_to_world([400.0, 450.0], vp);
+            let before = sim.view().to_screen(q, vp)[0];
+            sim.on_right_button(true, vp);
+            sim.on_cursor_moved([430.0, 300.0], vp);
+            sim.on_right_button(false, vp);
+            sim.view().to_screen(q, vp)[0] - before
+        };
+        let above = near_side_dx(0.6);
+        let below = near_side_dx(std::f64::consts::PI - 0.6);
+        assert!(
+            above > 1.0 && below > 1.0,
+            "a rightward drag moved the near side {above} px from above and \
+             {below} px from below; both should follow the cursor right"
+        );
+    }
 
     /// Picking must hit the body drawn under the cursor: it projects the same
     /// position the renderer uses, applies the per-kind pixel radius, and

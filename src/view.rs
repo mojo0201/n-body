@@ -134,6 +134,25 @@ impl View3 {
     /// when the view is nearly edge-on it falls back to the view plane
     /// through the focus. Top-down this is exactly the old 2D mapping.
     pub fn screen_to_world(&self, p: [f32; 2], vp: [f32; 2]) -> [f64; 3] {
+        self.ray_hit(p, vp, f64::INFINITY)
+    }
+
+    /// The point to turn the view about for a drag that starts at pixel `p`.
+    ///
+    /// Like `screen_to_world`, but the hit is kept within half the larger
+    /// viewport side of the focus, measured along the ray. Steeply tilted, a
+    /// cursor near the top or bottom of the screen meets the focus plane
+    /// several screens away, and turning about that point swings the whole
+    /// system off the screen. The clamped point is still on the cursor's ray,
+    /// so it stays under the cursor while the view turns.
+    pub fn pivot_under(&self, p: [f32; 2], vp: [f32; 2]) -> [f64; 3] {
+        let reach = 0.5 * vp[0].max(vp[1]) as f64 / self.zoom;
+        self.ray_hit(p, vp, reach)
+    }
+
+    /// The ray through pixel `p` meets the plane z = cam.z, at most `reach`
+    /// Gm from the view plane through the focus.
+    fn ray_hit(&self, p: [f32; 2], vp: [f32; 2], reach: f64) -> [f64; 3] {
         let v = [
             (p[0] as f64 - vp[0] as f64 * 0.5) / self.zoom,
             (p[1] as f64 - vp[1] as f64 * 0.5) / self.zoom,
@@ -142,7 +161,7 @@ impl View3 {
         let o = self.unrotate(v);
         let dir = self.unrotate([0.0, 0.0, 1.0]);
         let t = if dir[2].abs() > 0.05 {
-            -o[2] / dir[2]
+            (-o[2] / dir[2]).clamp(-reach, reach)
         } else {
             0.0
         };
@@ -205,6 +224,32 @@ mod tests {
         for k in 0..3 {
             assert!((back[k] - w[k]).abs() < 1e-3, "{back:?} vs {w:?}");
         }
+    }
+
+    #[test]
+    fn pivot_stays_near_the_focus_when_steeply_tilted() {
+        let vp = [800.0, 600.0];
+        // About 83 degrees: the view ray still meets the plane (dir.z > 0.05).
+        let v = View3::new([0.0, 0.0, 0.0], 0.3, 1.45, 2.0);
+        let top = [400.0, 10.0];
+        let far = v.screen_to_world(top, vp);
+        let pivot = v.pivot_under(top, vp);
+        let dist = |w: [f64; 3]| (w[0] * w[0] + w[1] * w[1] + w[2] * w[2]).sqrt();
+        let reach = 0.5 * 800.0 / 2.0;
+        assert!(dist(far) > 3.0 * reach, "plane hit {far:?} is not far away");
+        assert!(dist(pivot) < 1.5 * reach, "pivot {pivot:?} is too far away");
+        // Still under the cursor.
+        let s = v.to_screen(pivot, vp);
+        assert!(
+            (s[0] - 400.0).abs() < 1e-6 && (s[1] - 10.0).abs() < 1e-6,
+            "{s:?}"
+        );
+        // Top-down there is nothing to clamp.
+        let flat = View3::new([1.0, 2.0, 0.0], 0.4, 0.0, 2.0);
+        assert_eq!(
+            flat.pivot_under([700.0, 50.0], vp),
+            flat.screen_to_world([700.0, 50.0], vp)
+        );
     }
 
     #[test]

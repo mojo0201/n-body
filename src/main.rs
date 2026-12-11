@@ -142,6 +142,10 @@ struct SimState {
     /// World point under the cursor when the rotation started, and where it
     /// sat on screen: the view turns about it so it stays under the cursor.
     rot_anchor: Option<([f64; 3], [f32; 2])>,
+    /// Yaw per pixel of horizontal right-drag, as a sign: chosen when the drag
+    /// starts so the near side of the system follows the cursor from above
+    /// and from underneath.
+    rot_yaw_sign: f64,
     zoom: f32,
     body_count: usize,
     seed: u128,
@@ -259,6 +263,7 @@ impl SimState {
             pitch: 0.0,
             rotating: false,
             rot_anchor: None,
+            rot_yaw_sign: -1.0,
             zoom: 0.7,
             body_count: 9,
             seed: ui::random_seed(),
@@ -582,10 +587,10 @@ impl App {
             }
             "+" | "=" => self.sim.zoom_at(1.25, centre, vp),
             "-" | "_" => self.sim.zoom_at(0.8, centre, vp),
-            "w" => self.move_cam_and_unfollow(0.0, -pan),
-            "s" => self.move_cam_and_unfollow(0.0, pan),
-            "a" => self.move_cam_and_unfollow(-pan, 0.0),
-            "d" => self.move_cam_and_unfollow(pan, 0.0),
+            "w" => self.pan_and_unfollow(0.0, -pan),
+            "s" => self.pan_and_unfollow(0.0, pan),
+            "a" => self.pan_and_unfollow(-pan, 0.0),
+            "d" => self.pan_and_unfollow(pan, 0.0),
             "o" => {
                 self.sim.show_orbits = !self.sim.show_orbits;
                 self.sim.orbit_buf_valid = false;
@@ -644,13 +649,6 @@ impl App {
 
     fn pan_and_unfollow(&mut self, dx: f64, dy: f64) {
         self.sim.pan_gm(dx, dy);
-        self.sim.follow = false;
-        self.sim.follow_smooth = None;
-    }
-
-    fn move_cam_and_unfollow(&mut self, dx: f64, dy: f64) {
-        self.sim.cam[0] += dx;
-        self.sim.cam[1] += dy;
         self.sim.follow = false;
         self.sim.follow_smooth = None;
     }
@@ -944,6 +942,14 @@ impl ApplicationHandler for App {
 
             WindowEvent::ModifiersChanged(m) => {
                 self.mods = m.state();
+            }
+
+            // Focus lost mid-drag (Alt-Tab, a dialog): the button release goes
+            // to another window, and the drag would stay latched, turning or
+            // panning the view on every later mouse move with no button held.
+            WindowEvent::Focused(false) => {
+                self.sim.release_drags();
+                self.mods = ModifiersState::empty();
             }
 
             WindowEvent::KeyboardInput { event, .. } => {

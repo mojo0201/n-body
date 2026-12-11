@@ -2219,9 +2219,11 @@ fn section_view(ui: &mut egui::Ui, st: &mut UiState, view: &ViewInfo, act: &mut 
         // Tilt the camera to see inclined orbits and the underside of the
         // system. Right-drag in the scene does the same; pitch is an angle, so
         // 0-360° covers top-down, edge-on (90°), underneath (180°) and
-        // edge-on from the far side (270°).
+        // edge-on from the far side (270°). Right-drag does not wrap the
+        // spin, so it is wrapped for display: past half a turn the slider
+        // would otherwise sit pinned at its end and stop tracking the view.
         let (mut yaw_deg, mut pitch_deg) = (
-            view.yaw.to_degrees(),
+            crate::view::wrap_pitch(view.yaw).to_degrees(),
             view.pitch.rem_euclid(std::f64::consts::TAU).to_degrees(),
         );
         let c1 = ui
