@@ -84,9 +84,11 @@ pub(super) fn leapfrog_step(b: &mut Bodies, dt: f64, limiter: bool) {
 /// sub-tick from the rung-promotion loop in `step_block`.
 #[inline]
 pub(super) fn rung_for(lim: f64, dt: f64) -> u8 {
-    // A NaN limit comes from a NaN state (a non-finite position or velocity).
-    // Treat it as the tightest step rather than the coarsest: an unknown limit
-    // must never be interpreted as "take the whole block step".
+    // An unknown (NaN) limit takes the tightest step rather than the coarsest:
+    // it must never be interpreted as "take the whole block step". This is
+    // defence in depth: the force kernels' running maxima drop NaN terms, so a
+    // NaN *state* reports ∞ here while its acceleration is NaN, and once a body
+    // with mass is NaN every acceleration is NaN within a step anyway.
     if lim.is_nan() {
         return MAX_RUNG;
     }

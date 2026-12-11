@@ -81,8 +81,9 @@ every later draw.
 **Gravity and integration**
 - Exact O(n²) pair sums up to `BH_THRESHOLD` = 600 bodies (serial below
   `PAR_DIRECT_MIN` = 150, parallel above); a Barnes–Hut octree above that with
-  θ = 0.25 (`BH_THETA`, ≈0.03 % force error; the conservative rule the tree has
-  always used). Softening is 100 km (`SOFT2`).
+  `BH_THETA` = 0.25 on the cell half-width, i.e. the textbook θ = 0.5 (Solar
+  preset: median 0.001 %, worst 0.012 % force error). Softening is 100 km
+  (`SOFT2`).
 - Above the threshold the octree evaluates **cold** bodies (rung 0, active once
   per block) and direct sums evaluate the **hot** ones (rung ≥ 1, active every
   sub-tick). The split is by rung, not by the size of the active set, so a body
@@ -90,7 +91,10 @@ every later draw.
   gave every hot body a tree force on the all-active sub-tick and a direct sum
   on the others; that once-per-block discontinuity pumped the Solar System's
   Pluto–Charon system until Styx was unbound after ~40 d
-  (`am_eval_forces_splits_by_rung_not_by_active_set_size`).
+  (`am_eval_forces_splits_by_rung_not_by_active_set_size`). The tree is built
+  on the block's final sub-tick, the only one cold bodies are evaluated on, from
+  the positions they are evaluated at; a tree built at block start was a full
+  step stale and widened Nereid's orbit by 10 % in 3.4 yr.
 - Adaptive block stepping: a body on rung r advances `DT / 2^r`, and the step is
   Yoshida 4th order with a per-step velocity limiter, so close encounters stay
   stable without global sub-stepping.
