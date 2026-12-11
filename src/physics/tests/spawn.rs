@@ -4765,3 +4765,278 @@ fn prune_drops_planets_scattered_out_of_the_binary_zone() {
     assert!(b.index_of_id(id_moon).is_none(), "its moon survived");
     assert_eq!(b.len(), 3, "both stars and the stable planet remain");
 }
+
+// ===========================================================================
+// r — system-level realism passes (`spawn_ms_frame`, `orient_stellar_spins`)
+// ===========================================================================
+
+/// Angle in degrees between two vectors.
+fn angle_deg(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let na = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
+    let nb = (b[0] * b[0] + b[1] * b[1] + b[2] * b[2]).sqrt();
+    (dot / (na * nb)).clamp(-1.0, 1.0).acos().to_degrees()
+}
+
+/// Planets of host 0 (spawned, not moons): index list.
+fn planets_of_primary(b: &Bodies) -> Vec<usize> {
+    (0..b.len())
+        .filter(|&i| {
+            !b.dead[i]
+                && b.kind[i] == BodyKind::Planet
+                && b.origin[i] == BodyOrigin::Spawned
+                && find_parent(b, i) == Some(0)
+        })
+        .collect()
+}
+
+/// Orbital angular momentum of planet `i` about host 0.
+fn orbit_l(b: &Bodies, i: usize) -> [f64; 3] {
+    let r = [b.x[i] - b.x[0], b.y[i] - b.y[0], b.z[i] - b.z[0]];
+    let v = [b.vx[i] - b.vx[0], b.vy[i] - b.vy[0], b.vz[i] - b.vz[0]];
+    let m = b.m[i];
+    [
+        m * (r[1] * v[2] - r[2] * v[1]),
+        m * (r[2] * v[0] - r[0] * v[2]),
+        m * (r[0] * v[1] - r[1] * v[0]),
+    ]
+}
+
+/// The multiplicity laws fall with the number of planets and stay inside
+/// their clamps: two-planet systems are several degrees hot, five-planet
+/// systems sit at the Kepler-multi ~1.5°.
+#[test]
+fn r_multiplicity_laws_fall_with_planet_count() {
+    assert!((inc_sigma_for_multiplicity(5) - INC_SIGMA_K5_DEG).abs() < 1e-12);
+    assert!(inc_sigma_for_multiplicity(1) == inc_sigma_for_multiplicity(2));
+    assert!(inc_sigma_for_multiplicity(2) > 5.0);
+    for k in 2..15 {
+        assert!(inc_sigma_for_multiplicity(k + 1) <= inc_sigma_for_multiplicity(k));
+        assert!(chain_e_sigma(k + 1) <= chain_e_sigma(k));
+    }
+    assert!((chain_e_sigma(3) - CHAIN_E_SIGMA_K3).abs() < 1e-12);
+    assert_eq!(chain_e_sigma(40), CHAIN_E_SIGMA_RANGE.0);
+    assert_eq!(inc_sigma_for_multiplicity(40), INC_SIGMA_RANGE_DEG.0);
+}
+
+/// Spawned systems show the dichotomy: planets of two- and three-planet
+/// systems scatter several times more about their invariable plane than those
+/// of five-plus-planet systems.
+#[test]
+fn r_spawned_mutual_inclinations_fall_with_multiplicity() {
+    let (mut low, mut high) = (Vec::new(), Vec::new());
+    for seed in 1..=800u128 {
+        let mut b = Bodies::with_capacity(30);
+        spawn_system_opts_with(
+            &mut b,
+            30,
+            seed * 7919,
+            0.0,
+            SpawnOptions {
+                primary: PrimaryClass::SingleStar,
+                age_gyr: Some(3.0),
+            },
+        );
+        let ps = planets_of_primary(&b);
+        if ps.len() < 2 {
+            continue;
+        }
+        let mut l = [0.0; 3];
+        for &i in &ps {
+            let li = orbit_l(&b, i);
+            l = [l[0] + li[0], l[1] + li[1], l[2] + li[2]];
+        }
+        let ms = ps
+            .iter()
+            .map(|&i| angle_deg(orbit_l(&b, i), l).powi(2))
+            .sum::<f64>()
+            / ps.len() as f64;
+        match ps.len() {
+            2 | 3 => low.push(ms),
+            k if k >= 5 => high.push(ms),
+            _ => {}
+        }
+    }
+    assert!(
+        low.len() >= 20 && high.len() >= 20,
+        "{} / {}",
+        low.len(),
+        high.len()
+    );
+    let rms = |v: &[f64]| (v.iter().sum::<f64>() / v.len() as f64).sqrt();
+    let (lo, hi) = (rms(&low), rms(&high));
+    eprintln!("rms mutual inclination: 2-3 planets {lo:.2}°, 5+ planets {hi:.2}°");
+    assert!(lo > 2.0 * hi, "2-3 planets {lo:.2}° vs 5+ planets {hi:.2}°");
+    assert!((0.3..3.0).contains(&hi), "5+ planet spread {hi:.2}°");
+}
+
+/// The obliquity law: cool stars are aligned, hot-Jupiter hosts above the
+/// Kraft break are broad, cool hot-Jupiter hosts are mostly realigned.
+#[test]
+fn r_stellar_obliquity_follows_the_kraft_break() {
+    let frac_over = |teff: f64, hj: bool, deg: f64| {
+        let n = 4000;
+        (0..n)
+            .filter(|&k| {
+                stellar_obliquity_tilt(tilt_key(&[k as f64, teff]), teff, hj).0 > deg.to_radians()
+            })
+            .count() as f64
+            / n as f64
+    };
+    let cool_field = frac_over(5600.0, false, 15.0);
+    let cool_hj = frac_over(5600.0, true, 40.0);
+    let hot_hj = frac_over(6600.0, true, 40.0);
+    assert!(cool_field < 0.10, "cool field stars over 15°: {cool_field}");
+    assert!(
+        (0.08..0.20).contains(&cool_hj),
+        "cool HJ hosts over 40°: {cool_hj}"
+    );
+    assert!(
+        (0.35..0.55).contains(&hot_hj),
+        "hot HJ hosts over 40°: {hot_hj}"
+    );
+}
+
+/// A spawned host's spin follows its planets' plane (not the reference +z),
+/// keeps its magnitude, and is tilted from that plane by a realistic amount.
+#[test]
+fn r_spawned_star_spin_follows_its_planets() {
+    let mut angles = Vec::new();
+    let mut tilted = 0;
+    for seed in 1..=150u128 {
+        let mut b = Bodies::with_capacity(30);
+        spawn_system_opts_with(
+            &mut b,
+            30,
+            seed * 104_729,
+            0.0,
+            SpawnOptions {
+                primary: PrimaryClass::SingleStar,
+                age_gyr: Some(3.0),
+            },
+        );
+        let ps = planets_of_primary(&b);
+        if ps.is_empty() {
+            continue;
+        }
+        let mut l = [0.0; 3];
+        for &i in &ps {
+            let li = orbit_l(&b, i);
+            l = [l[0] + li[0], l[1] + li[1], l[2] + li[2]];
+        }
+        let s = b.spin_vec(0);
+        assert!(b.spin_mag(0) > 0.0, "seed {seed}: the host lost its spin");
+        if s[0] != 0.0 || s[1] != 0.0 {
+            tilted += 1;
+        }
+        angles.push(angle_deg(s, l));
+    }
+    angles.sort_by(f64::total_cmp);
+    let median = angles[angles.len() / 2];
+    assert!(
+        tilted * 2 > angles.len(),
+        "{tilted}/{} hosts tilted",
+        angles.len()
+    );
+    assert!(
+        (2.0..15.0).contains(&median),
+        "median obliquity {median:.1}°"
+    );
+}
+
+/// Birth flybys: the configured share of hosts, periastra in range, and the
+/// Breslau truncation law (an equal-mass pass at 180 AU cuts at ~50 AU).
+#[test]
+fn r_birth_flyby_rate_and_truncation_law() {
+    let n = 6000;
+    let mut hits = 0;
+    for k in 0..n {
+        if let Some(f) = birth_flyby(M_SUN_ME, tilt_key(&[k as f64, 0.5])) {
+            hits += 1;
+            assert!((FLYBY_Q_MIN_AU..=FLYBY_Q_MAX_AU).contains(&f.q_au));
+            let expect = 0.28 * f.q_au * (M_SUN_ME / f.m_pert).powf(0.32);
+            assert!((f.r_trunc_au - expect).abs() < 1e-9 * expect);
+        }
+    }
+    let frac = hits as f64 / n as f64;
+    assert!((P_BIRTH_FLYBY - frac).abs() < 0.03, "flyby fraction {frac}");
+    let r_equal = 0.28 * 180.0;
+    assert!((45.0..55.0).contains(&r_equal));
+}
+
+/// The flyby kick leaves `FLYBY_E_AT_TRUNC · (a/r_t)^2.5` near the edge, keeps
+/// `a` to second order, and leaves orbits well inside the edge untouched.
+#[test]
+fn r_flyby_excites_only_the_outer_disc() {
+    let au = au_in_gm();
+    let mut b = Bodies::with_capacity(4);
+    b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let flyby = BirthFlyby {
+        q_au: 180.0,
+        m_pert: M_SUN_ME,
+        r_trunc_au: 50.0,
+    };
+    let fr = Frame {
+        centre: (0.0, 0.0, 0.0, 0.0, M_SUN_ME),
+        m_class_sun: 1.0,
+        lum: 1.0,
+        inner_au: 0.05,
+        a_lo_au: 0.05,
+        a_hi_au: f64::INFINITY,
+        hj_floor_au: 0.005,
+        occ_scale: 1.0,
+        m_star: M_SUN_ME,
+        age_gyr: 1.0,
+        p_type: false,
+    };
+    let mut placed = Vec::new();
+    for a_au in [5.0, 40.0, 50.0] {
+        let a = a_au * au;
+        let v = (G * (M_SUN_ME + 1.0) / a).sqrt();
+        let i = b.push(a, 0.0, 0.0, v, 1.0, BodyKind::Planet);
+        placed.push((i, 1.0, a_au));
+    }
+    excite_by_flyby(&mut b, &fr, &placed, &flyby, 7);
+    let ecc = |b: &Bodies, i: usize| {
+        let o = orbit_info(b, i, 0);
+        (o.apo - o.peri) / (o.apo + o.peri)
+    };
+    assert!(ecc(&b, placed[0].0) < 1e-9, "5 AU was stirred");
+    for &(i, _, a_au) in &placed[1..] {
+        let want = FLYBY_E_AT_TRUNC * (a_au / 50.0f64).powf(2.5);
+        let e = ecc(&b, i);
+        assert!(
+            (0.6 * want..1.6 * want).contains(&e),
+            "a={a_au}: e {e} vs {want}"
+        );
+        let o = orbit_info(&b, i, 0);
+        let a_new = 0.5 * (o.apo + o.peri) / au;
+        assert!(
+            (a_new / a_au - 1.0).abs() < 0.15,
+            "a={a_au}: a moved to {a_new}"
+        );
+    }
+}
+
+/// Young giants are inflated along hot-start cooling tracks, and the pass
+/// applies the factor to the radius through the density.
+#[test]
+fn r_young_giants_are_inflated() {
+    let f = young_giant_radius_factor;
+    assert!((1.3..1.5).contains(&f(0.01)), "10 Myr: {}", f(0.01));
+    assert!((1.08..1.18).contains(&f(0.1)), "100 Myr: {}", f(0.1));
+    assert!((1.0..1.05).contains(&f(1.0)), "1 Gyr: {}", f(1.0));
+    assert_eq!(f(4.5), 1.0);
+    assert_eq!(f(10.0), 1.0);
+    for t in [0.005, 0.01, 0.05, 0.2, 1.0, 3.0] {
+        assert!(f(t) >= f(t * 1.5));
+    }
+    let mut b = Bodies::with_capacity(2);
+    b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let i = b.push(1000.0, 0.0, 0.0, 1.0, 318.0, BodyKind::Planet);
+    b.bulk_density[i] = 1.33;
+    b.r[i] = b.radius_now(i);
+    let r_old = b.r[i];
+    inflate_young_giants(&mut b, &[(i, 318.0, 5.0)], 0.01);
+    assert!((b.r[i] / r_old - f(0.01)).abs() < 1e-9);
+}

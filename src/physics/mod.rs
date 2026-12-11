@@ -623,6 +623,47 @@ const P_HOT_NEPTUNE: f64 = 0.02;
 /// shared sequence.
 const P_USP: f64 = 0.007;
 
+/// Mutual-inclination spread (Rayleigh σ, degrees) of a five-planet system.
+/// Spreads fall with the number of planets (Zhu et al. 2018; He, Ford &
+/// Ragozzine 2020): `σ_i(k) = INC_SIGMA_K5_DEG · (k/5)^INC_SIGMA_SLOPE`,
+/// clamped to `INC_SIGMA_RANGE_DEG`, times a per-system factor of 0.5–2.
+/// Kepler multis sit at ~1–2° (Fabrycky et al. 2014); two-planet systems are
+/// several degrees hotter.
+pub const INC_SIGMA_K5_DEG: f64 = 1.5;
+/// Power-law slope of the mutual-inclination spread in the planet count.
+pub const INC_SIGMA_SLOPE: f64 = -1.5;
+/// Clamp on the mutual-inclination spread, degrees.
+pub const INC_SIGMA_RANGE_DEG: (f64, f64) = (0.8, 6.0);
+
+/// Rayleigh σ of compact-chain eccentricities in a three-planet system.
+/// Kepler multis are nearly circular, mean e ~0.04–0.08 (Xie et al. 2016;
+/// Van Eylen et al. 2019; Mills et al. 2019), and the spread falls with the
+/// number of planets (Zhu et al. 2018; He et al. 2020):
+/// `σ_e(k) = CHAIN_E_SIGMA_K3 · (3/k)`, clamped to `CHAIN_E_SIGMA_RANGE`.
+pub const CHAIN_E_SIGMA_K3: f64 = 0.05;
+/// Clamp on the compact-chain eccentricity spread.
+pub const CHAIN_E_SIGMA_RANGE: (f64, f64) = (0.02, 0.10);
+
+/// Effective temperature (K) of the Kraft break. Hotter stars have thin
+/// convective envelopes, weak tidal realignment, and a broad obliquity
+/// distribution for hot-Jupiter hosts (Winn et al. 2010; Albrecht et al. 2012).
+pub const KRAFT_BREAK_TEFF_K: f64 = 6250.0;
+
+/// Fraction of stars whose birth cluster brought another star within
+/// `FLYBY_Q_MAX_AU`. Typical closest approaches in the clusters most stars form
+/// in are several hundred to ~1000 AU (Adams 2010); with gravitational
+/// focusing the encounter rate grows ∝ q, so q is uniform below the cap and
+/// ~3 % of stars had one inside 100 AU.
+pub const P_BIRTH_FLYBY: f64 = 0.30;
+/// Widest birth-cluster periastron that is modelled, AU.
+pub const FLYBY_Q_MAX_AU: f64 = 1000.0;
+/// Closest birth-cluster periastron drawn, AU. Closer passes are rarer than
+/// the uniform law gives (they also capture or disrupt the disc outright).
+pub const FLYBY_Q_MIN_AU: f64 = 50.0;
+/// Eccentricity a flyby leaves at the truncation radius; inside it falls as
+/// `(a / r_t)^(5/2)` (Heggie & Rasio 1996; Kobayashi & Ida 2001).
+pub const FLYBY_E_AT_TRUNC: f64 = 0.3;
+
 /// Chance that a binary has a third star in a hierarchical orbit. About 70 %
 /// of these fit the stability limit, so ~10 % of Sun-like stars end up in a
 /// triple or higher multiple (Raghavan 2010, Tokovinin 2014).

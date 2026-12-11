@@ -52,6 +52,106 @@ pub(in crate::physics) fn spin_new_stellar_body(b: &mut Bodies, i: usize) {
     }
 }
 
+/// Stellar obliquity — the tilt of a host's spin from its planets' orbital
+/// plane — as a `(tilt, node)` pair for `tilted_normal`.
+///
+/// Cool stars (below the Kraft break) are well aligned: the Sun is 7°, Kepler
+/// multis are mostly within ~10° (Albrecht et al. 2013; Winn et al. 2017).
+/// Hot stars are less aligned even without a hot Jupiter (Louden et al. 2021).
+/// Hot-Jupiter hosts split at the Kraft break: cool ones are realigned by
+/// tides, with a minority still oblique; hot ones have a broad distribution
+/// that includes polar and retrograde orbits (Winn et al. 2010; Albrecht et al.
+/// 2012). Private stream; the global inclination scale is folded in, so a
+/// planar setting keeps every star aligned.
+pub(in crate::physics) fn stellar_obliquity_tilt(
+    key: u64,
+    teff_k: f64,
+    has_hot_jupiter: bool,
+) -> (f64, f64) {
+    let u = tilt_rng(key).next_f64();
+    let hot = teff_k >= KRAFT_BREAK_TEFF_K;
+    match (has_hot_jupiter, hot) {
+        (true, true) => {
+            if u < 0.5 {
+                tilt_isotropic(key ^ 0x11)
+            } else {
+                tilt_rayleigh(key ^ 0x12, 15.0)
+            }
+        }
+        (true, false) => {
+            if u < 0.85 {
+                tilt_rayleigh(key ^ 0x21, 8.0)
+            } else {
+                tilt_isotropic(key ^ 0x22)
+            }
+        }
+        (false, true) => tilt_rayleigh(key ^ 0x31, 15.0),
+        (false, false) => tilt_rayleigh(key ^ 0x41, 6.0),
+    }
+}
+
+/// Point each planet-hosting star's spin along its planets' plane, tilted by
+/// a drawn stellar obliquity (`stellar_obliquity_tilt`).
+///
+/// A star is spawned spinning about +z, the reference plane, which an S-type
+/// or outer-star disc does not share. The plane used is the host's planets'
+/// total orbital angular momentum about it (the invariable plane). The spin
+/// magnitude is kept. The two stars of a circumbinary pair are left on the
+/// binary's axis: close binaries are spin–orbit aligned, and their planets
+/// are nearly coplanar with them. No main-stream draw is taken.
+pub(in crate::physics) fn orient_stellar_spins(b: &mut Bodies, binary: Option<&BinaryInfo>) {
+    let n = b.len();
+    let au = au_in_gm();
+    let ptype = binary
+        .filter(|bi| bi.arch == BinaryArch::PType)
+        .map(|bi| (0usize, bi.companion));
+    let mut l = vec![[0.0f64; 3]; n];
+    let mut hot_jupiter = vec![false; n];
+    let mut hosts = vec![false; n];
+    for i in 0..n {
+        if b.dead[i] || b.origin[i] != BodyOrigin::Spawned || b.kind[i] != BodyKind::Planet {
+            continue;
+        }
+        let Some(h) = find_parent(b, i) else {
+            continue;
+        };
+        if !matches!(b.kind[h], BodyKind::Star | BodyKind::BrownDwarf) {
+            continue;
+        }
+        let r = [b.x[i] - b.x[h], b.y[i] - b.y[h], b.z[i] - b.z[h]];
+        let v = [b.vx[i] - b.vx[h], b.vy[i] - b.vy[h], b.vz[i] - b.vz[h]];
+        let m = b.m[i];
+        l[h][0] += m * (r[1] * v[2] - r[2] * v[1]);
+        l[h][1] += m * (r[2] * v[0] - r[0] * v[2]);
+        l[h][2] += m * (r[0] * v[1] - r[1] * v[0]);
+        hosts[h] = true;
+        let rr = (r[0] * r[0] + r[1] * r[1] + r[2] * r[2]).sqrt();
+        let v2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+        let a = 1.0 / (2.0 / rr - v2 / (G * (b.m[h] + m)));
+        if m >= GIANT_MASS && a > 0.0 && a < 0.1 * au {
+            hot_jupiter[h] = true;
+        }
+    }
+    for h in 0..n {
+        if !hosts[h] || ptype.is_some_and(|(p, c)| h == p || h == c) {
+            continue;
+        }
+        let Some(plane) = unit3(l[h]) else {
+            continue;
+        };
+        let s = b.spin_vec(h);
+        let mag = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt();
+        if !(mag > 0.0) || !mag.is_finite() {
+            continue;
+        }
+        let r_sun = (b.r[h] / R_SUN_GM).max(1e-6);
+        let teff = 5772.0 * (luminosity_of(b, h).max(0.0) / (r_sun * r_sun)).powf(0.25);
+        let key = tilt_key(&[b.id[h] as f64, b.m_init[h], b.age_gyr[h]]) ^ 0x4F42_4C51;
+        let axis = tilted_normal(plane, stellar_obliquity_tilt(key, teff, hot_jupiter[h]));
+        b.set_spin_vec(h, [mag * axis[0], mag * axis[1], mag * axis[2]]);
+    }
+}
+
 /// System age in Gyr from a three-component local star-formation history:
 /// 65 % thin disk (uniform 0–11 Gyr), 25 % young (exponential with a 2.5-Gyr
 /// e-folding, truncated at 11 Gyr), and 10 % thick disk (uniform 10–13 Gyr).

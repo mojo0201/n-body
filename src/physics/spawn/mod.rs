@@ -1132,13 +1132,43 @@ pub(super) fn push_kepler_about(
     let mean_anom = rng.next_f64() * TAU;
     let nu = true_anomaly(solve_kepler(mean_anom, e), e);
     // Planetary systems are nearly coplanar, but how flat varies from star to
-    // star: Kepler multis sit within ~1-2 degrees, the Solar System ~3, and
-    // dynamically hotter systems reach several degrees. Each system draws its
-    // own spread, log-uniform from 0.7 to 4.2 degrees, keyed on its star's mass.
-    let sigma = 0.7 * 6f64.powf(tilt_rng(tilt_key(&[mc])).next_f64());
+    // star. This is the provisional spread, keyed on the central mass; once a
+    // main-sequence frame knows how many planets it holds,
+    // `rescale_frame_inclinations` rescales every tilt to the spread for that
+    // multiplicity (a Rayleigh variate scales exactly with its σ).
+    let sigma = provisional_inc_sigma_deg(mc);
     let (inc, node) = tilt_rayleigh(tilt_key(&[omega, mean_anom, a]), sigma);
     let (x, y, z, vx, vy, vz) = kepler_state_incl(G * (mc + m), a, e, nu, omega, inc, node);
     push3(b, [cx + x, cy + y, z], [cvx + vx, cvy + vy, vz], m, kind)
+}
+
+/// Per-system uniform draw behind the inclination spread of a frame whose
+/// central mass is `mc`: private, keyed on the mass alone, so the whole frame
+/// shares it and no main-stream draw is taken.
+pub(super) fn frame_tilt_u(mc: f64) -> f64 {
+    tilt_rng(tilt_key(&[mc])).next_f64()
+}
+
+/// Inclination spread (Rayleigh σ, degrees) that `push_kepler_about` draws
+/// with: log-uniform 0.7–4.2°, from `frame_tilt_u`.
+pub(super) fn provisional_inc_sigma_deg(mc: f64) -> f64 {
+    0.7 * 6f64.powf(frame_tilt_u(mc))
+}
+
+/// Rotate `v` by `angle` radians about the unit axis `k` (Rodrigues).
+pub(super) fn rotate_about(v: [f64; 3], k: [f64; 3], angle: f64) -> [f64; 3] {
+    let (s, c) = angle.sin_cos();
+    let kxv = [
+        k[1] * v[2] - k[2] * v[1],
+        k[2] * v[0] - k[0] * v[2],
+        k[0] * v[1] - k[1] * v[0],
+    ];
+    let kdv = k[0] * v[0] + k[1] * v[1] + k[2] * v[2];
+    [
+        v[0] * c + kxv[0] * s + k[0] * kdv * (1.0 - c),
+        v[1] * c + kxv[1] * s + k[1] * kdv * (1.0 - c),
+        v[2] * c + kxv[2] * s + k[2] * kdv * (1.0 - c),
+    ]
 }
 
 /// Push a planet and give it a bulk density: rocky inside the snow line,
@@ -2114,6 +2144,9 @@ pub(in crate::physics) fn spawn_system_opts_with(
             spawn_scattered_small(b, centre, b.r[prim], snow, slack, &mut small_rng);
         }
     }
+
+    // Star spins follow their planets' plane, tilted by a drawn obliquity.
+    orient_stellar_spins(b, binary.as_ref());
 
     debug_assert!(
         b.len() <= body_count.max(1),

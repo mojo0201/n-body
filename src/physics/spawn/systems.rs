@@ -168,6 +168,188 @@ pub(in crate::physics) fn inner_edge_au(p0: f64, mass: f64, r_star_au: f64) -> f
     (a0_gm / au_in_gm()).max(5.0 * r_star_au).max(0.005)
 }
 
+/// Mutual-inclination spread (Rayleigh σ, degrees) of a system of `k`
+/// planets, before the per-system factor. A lone planet is given the
+/// two-planet value: its tilt only sets it against its star's spin.
+pub(in crate::physics) fn inc_sigma_for_multiplicity(k: usize) -> f64 {
+    let k = k.max(2) as f64;
+    (INC_SIGMA_K5_DEG * (k / 5.0).powf(INC_SIGMA_SLOPE))
+        .clamp(INC_SIGMA_RANGE_DEG.0, INC_SIGMA_RANGE_DEG.1)
+}
+
+/// Rayleigh σ of compact-chain eccentricities in a system of `k` planets.
+pub(in crate::physics) fn chain_e_sigma(k: usize) -> f64 {
+    let k = k.max(2) as f64;
+    (CHAIN_E_SIGMA_K3 * 3.0 / k).clamp(CHAIN_E_SIGMA_RANGE.0, CHAIN_E_SIGMA_RANGE.1)
+}
+
+/// Rescale every planet's tilt in a frame to the spread for its multiplicity.
+///
+/// `push_kepler_about` drew each tilt as Rayleigh(σ₀) with a provisional σ₀
+/// from `frame_tilt_u`. Multiplying a Rayleigh variate by σ/σ₀ gives exactly a
+/// Rayleigh(σ) variate, so rotating each orbit about its node to the scaled
+/// inclination draws from the multiplicity law without a single new draw.
+/// The same `u` sets the per-system factor (0.5–2×), so how hot a system is
+/// stays correlated with its old draw. A planar setting (all tilts zero)
+/// stays planar. Spin poles turn with their orbits, keeping each obliquity.
+pub(in crate::physics) fn rescale_frame_inclinations(
+    b: &mut Bodies,
+    fr: &Frame,
+    placed: &[(usize, f64, f64)],
+) {
+    if placed.is_empty() {
+        return;
+    }
+    let (cx, cy, cvx, cvy, mc) = fr.centre;
+    let u = frame_tilt_u(mc);
+    let sigma_new = inc_sigma_for_multiplicity(placed.len()) * 2f64.powf(2.0 * u - 1.0);
+    let ratio = sigma_new / provisional_inc_sigma_deg(mc);
+    for &(i, _, _) in placed {
+        let r = [b.x[i] - cx, b.y[i] - cy, b.z[i]];
+        let v = [b.vx[i] - cvx, b.vy[i] - cvy, b.vz[i]];
+        let h = [
+            r[1] * v[2] - r[2] * v[1],
+            r[2] * v[0] - r[0] * v[2],
+            r[0] * v[1] - r[1] * v[0],
+        ];
+        let Some(n) = unit3(h) else { continue };
+        let inc_old = n[2].clamp(-1.0, 1.0).acos();
+        // Exactly planar, or a node axis too short to define.
+        let Some(axis) = unit3([-n[1], n[0], 0.0]) else {
+            continue;
+        };
+        if !(inc_old > 0.0) {
+            continue;
+        }
+        let inc_new = (inc_old * ratio).min(0.45 * std::f64::consts::PI);
+        let delta = inc_new - inc_old;
+        let r2 = rotate_about(r, axis, delta);
+        let v2 = rotate_about(v, axis, delta);
+        b.x[i] = cx + r2[0];
+        b.y[i] = cy + r2[1];
+        b.z[i] = r2[2];
+        b.vx[i] = cvx + v2[0];
+        b.vy[i] = cvy + v2[1];
+        b.vz[i] = v2[2];
+        b._px[i] = b.x[i];
+        b._py[i] = b.y[i];
+        b._pz[i] = b.z[i];
+        if let Some(p) = b.pole[i] {
+            b.pole[i] = Some(rotate_about(p, axis, delta));
+        }
+    }
+}
+
+/// A close stellar passage in the birth cluster.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::physics) struct BirthFlyby {
+    /// Periastron of the passage, AU.
+    pub(in crate::physics) q_au: f64,
+    /// Perturber mass, Earth masses.
+    pub(in crate::physics) m_pert: f64,
+    /// Disc truncation radius, AU.
+    pub(in crate::physics) r_trunc_au: f64,
+}
+
+/// Draw the birth-cluster flyby of a disc around `m_host`, if it had one.
+///
+/// `P_BIRTH_FLYBY` of hosts had a passage inside `FLYBY_Q_MAX_AU`, with q
+/// uniform (focusing-dominated rate ∝ q) above `FLYBY_Q_MIN_AU` and a
+/// perturber from the IMF. The disc is truncated at
+/// `r_t = 0.28 q (M_host / M_pert)^0.32` (Breslau et al. 2014): ~50 AU for an
+/// equal-mass pass at 180 AU, the Kuiper belt's edge. Private stream.
+pub(in crate::physics) fn birth_flyby(m_host: f64, key: u64) -> Option<BirthFlyby> {
+    let mut rng = XorShift::new(key as u128 ^ 0x464C_5942_5953);
+    if !(m_host > 0.0) || rng.next_f64() >= P_BIRTH_FLYBY {
+        return None;
+    }
+    let q_au = FLYBY_Q_MIN_AU + (FLYBY_Q_MAX_AU - FLYBY_Q_MIN_AU) * rng.next_f64();
+    let m_pert = sample_imf_mass(&mut rng) * M_SUN_ME;
+    let r_trunc_au = 0.28 * q_au * (m_host / m_pert).powf(0.32);
+    Some(BirthFlyby {
+        q_au,
+        m_pert,
+        r_trunc_au,
+    })
+}
+
+/// Stir the planets of a frame that had a birth flyby.
+///
+/// A passage leaves an eccentricity `FLYBY_E_AT_TRUNC · (a / r_t)^(5/2)` on an
+/// initially circular orbit (Heggie & Rasio 1996; Kobayashi & Ida 2001) and
+/// an inclination of about half that in radians. It is applied as a radial
+/// plus out-of-plane velocity kick, which changes `a` only at second order
+/// (Δa/a ~ e²). Orbits well inside the edge are untouched. Private stream.
+pub(in crate::physics) fn excite_by_flyby(
+    b: &mut Bodies,
+    fr: &Frame,
+    placed: &[(usize, f64, f64)],
+    flyby: &BirthFlyby,
+    key: u64,
+) {
+    let (cx, cy, cvx, cvy, mc) = fr.centre;
+    let mut rng = XorShift::new(key as u128 ^ 0x4B49_434B_4659);
+    for &(i, _, a_au) in placed {
+        let e_kick = FLYBY_E_AT_TRUNC * (a_au / flyby.r_trunc_au).powf(2.5);
+        // One draw pair per planet either way keeps later planets' kicks
+        // independent of whether an earlier one qualified.
+        let (u1, u2) = (rng.next_f64(), rng.next_f64());
+        if !(e_kick > 1e-3) {
+            continue;
+        }
+        let e_kick = e_kick.min(0.6);
+        let r = [b.x[i] - cx, b.y[i] - cy, b.z[i]];
+        let v = [b.vx[i] - cvx, b.vy[i] - cvy, b.vz[i]];
+        let rr = (r[0] * r[0] + r[1] * r[1] + r[2] * r[2]).sqrt();
+        let (Some(rhat), Some(nhat)) = (
+            unit3(r),
+            unit3([
+                r[1] * v[2] - r[2] * v[1],
+                r[2] * v[0] - r[0] * v[2],
+                r[0] * v[1] - r[1] * v[0],
+            ]),
+        ) else {
+            continue;
+        };
+        let v_c = (G * (mc + b.m[i]) / rr).sqrt();
+        let s_r = if u1 < 0.5 { -1.0 } else { 1.0 };
+        let s_n = 2.0 * u2 - 1.0;
+        let dv = e_kick * v_c;
+        b.vx[i] += dv * (s_r * rhat[0] + 0.5 * s_n * nhat[0]);
+        b.vy[i] += dv * (s_r * rhat[1] + 0.5 * s_n * nhat[1]);
+        b.vz[i] += dv * (s_r * rhat[2] + 0.5 * s_n * nhat[2]);
+    }
+}
+
+/// Radius factor of a young, still-cooling gas giant relative to its 4.5 Gyr
+/// size. Hot-start cooling tracks (Burrows et al. 1997; Fortney et al. 2007;
+/// Spiegel & Burrows 2012) put a Jupiter-mass planet at ~1.5 R_J at 5 Myr,
+/// ~1.4 at 10 Myr, ~1.12 at 100 Myr and ~1.02 at 1 Gyr. Fitted by
+/// `1 + 0.05 t^-0.47` normalised at 4.5 Gyr; never below 1.
+pub fn young_giant_radius_factor(age_gyr: f64) -> f64 {
+    let g = |t: f64| 1.0 + 0.05 * t.max(0.005).powf(-0.47);
+    (g(age_gyr) / g(4.5)).max(1.0)
+}
+
+/// Inflate the gas giants of a young frame by `young_giant_radius_factor`,
+/// through their bulk density so `radius_now` keeps the larger radius.
+pub(in crate::physics) fn inflate_young_giants(
+    b: &mut Bodies,
+    placed: &[(usize, f64, f64)],
+    age_gyr: f64,
+) {
+    let f = young_giant_radius_factor(age_gyr);
+    if !(f > 1.0) {
+        return;
+    }
+    for &(i, _, _) in placed {
+        if b.m[i] >= GIANT_DENSITY_M_MIN {
+            b.bulk_density[i] /= f * f * f;
+            b.r[i] = b.radius_now(i);
+        }
+    }
+}
+
 pub(in crate::physics) fn spawn_ms_frame(
     b: &mut Bodies,
     fr: &Frame,
@@ -185,6 +367,16 @@ pub(in crate::physics) fn spawn_ms_frame(
     // Snow line from equilibrium temperature; floored at 3× inner edge so
     // hot inner systems still get a physically distinct volatile zone.
     let snow_line_au = (2.7 * fr.lum.sqrt()).max(inner_au * 3.0);
+
+    // ---- Birth-cluster flyby ----
+    // A close stellar passage while the disc was young truncates it and
+    // stirs what forms near the edge. Planets and belts respect the truncated
+    // edge; comets and background bodies keep the frame's full window, since
+    // the Oort cloud is not a disc product. Private stream keyed on the frame.
+    let flyby_key = tilt_key(&[fr.centre.0, fr.centre.1, fr.m_star, fr.inner_au, fr.age_gyr]);
+    let flyby = birth_flyby(fr.m_star, flyby_key);
+    let a_hi_window = a_hi;
+    let a_hi = flyby.as_ref().map_or(a_hi, |f| a_hi.min(f.r_trunc_au));
 
     // Giant occurrence scales as 10^(2.0 [Fe/H]) (Fischer & Valenti 2005).
     // Small planets show no such trend (Buchhave 2012) — apply to giants
@@ -409,6 +601,12 @@ pub(in crate::physics) fn spawn_ms_frame(
     // exact (1–2 %) — matches the Kepler period-ratio peaks and
     // TRAPPIST-1-like architectures.
     let resonant_chain = rng.next_f64() < 0.30;
+    // Eccentricities fall with multiplicity. The count is the planned one
+    // (the chain, the giants and the channels already decided); a later
+    // Neptune or warm Jupiter is drawn after these eccentricities.
+    let k_planned =
+        n_compact + n_giants + has_hj as usize + hj_companion.is_some() as usize + placed_usp;
+    let chain_sigma_e = chain_e_sigma(k_planned);
 
     for _ in 0..n_compact {
         if a_au > a_hi {
@@ -416,7 +614,7 @@ pub(in crate::physics) fn spawn_ms_frame(
         }
         let z = sample_normal(rng, 0.0, 1.0);
         let m = (10f64.powf(log_base + log_sigma_intra * z) * m_scale).clamp(0.1, 30.0);
-        let e = sample_rayleigh(rng, 0.06);
+        let e = sample_rayleigh(rng, chain_sigma_e);
         let k = spawn_planet(
             b,
             fr.centre,
@@ -636,6 +834,18 @@ pub(in crate::physics) fn spawn_ms_frame(
             placed_hn += 1;
         }
     }
+    // ---- System-level dynamics and structure ----
+    // Every planet is placed; moons are not yet. None of these passes takes a
+    // main-stream draw.
+    // Mutual inclinations take the spread of this multiplicity.
+    rescale_frame_inclinations(b, fr, &placed);
+    // A birth flyby stirs the orbits near the truncated edge.
+    if let Some(f) = &flyby {
+        excite_by_flyby(b, fr, &placed, f, flyby_key);
+    }
+    // Young giants are still hot and inflated (moons then start outside them).
+    inflate_young_giants(b, &placed, fr.age_gyr);
+
     // ---- Moons around giant planets ----
     // Gas giants host moons in ~70 % of systems (1–4 moons, mass ratio
     // 3e-5 to 3e-4 of the planet). Moons draw from the background budget,
@@ -863,7 +1073,7 @@ pub(in crate::physics) fn spawn_ms_frame(
     let avail_after_belts = belt_budget.saturating_sub(belt_budget_used);
     // Nothing inside the P-type limit, nothing beyond the S-type limit.
     // Single stars: no lower bound (sungrazers are fine).
-    let window = (if a_lo > inner_au { a_lo } else { 0.0 }, a_hi);
+    let window = (if a_lo > inner_au { a_lo } else { 0.0 }, a_hi_window);
     let comet_budget = avail_after_belts.min(8);
     let len_before_comets = b.len();
     spawn_comets(b, fr.centre, snow_line_au, window, comet_budget, rng);
