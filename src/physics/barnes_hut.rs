@@ -93,9 +93,9 @@ impl Tree {
 
     /// Rebuild `self` from `b`, reusing the node arena and the index buffer.
     ///
-    /// The block stepper rebuilds once per block and again after any collision
-    /// that changes the body set, so at n ≥ `BH_THRESHOLD` this saves two
-    /// multi-hundred-kilobyte allocations per base step. The result is
+    /// The block stepper rebuilds once per block, on the final sub-tick (the
+    /// only one a cold body walks it on), so at n ≥ `BH_THRESHOLD` this saves
+    /// two multi-hundred-kilobyte allocations per base step. The result is
     /// identical to `Tree::build`: same octant order, same node indices, same
     /// moments, so every force derived from it is unchanged.
     pub fn rebuild(&mut self, b: &Bodies) {
@@ -247,9 +247,9 @@ impl Tree {
                 }
                 true
             } else {
-                // `size` is the cell edge length; `BH_THETA = 0.25` keeps the
-                // opening conservative (~0.03 % force error). The acceptance
-                // rule is exactly the old `2·size < 0.5·d` (bit-identical).
+                // `size` is the cell *half*-width, so this is the textbook
+                // `edge / d < 2·BH_THETA = 0.5`. `d2` carries the softening,
+                // so a cell under `BH_THETA·ε` (25 km) is always accepted.
                 n.size * n.size < theta2 * d2
             };
 

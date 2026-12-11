@@ -116,11 +116,15 @@ pub const Y_W1: f64 = 1.3512071919596578;
 
 pub const Y_W0: f64 = -1.7024143839193153;
 
-/// Barnes–Hut opening angle. 0.25 is conservative (~0.03 % force error); 0.5
-/// is the standard default (~1 % error) and roughly 1.5–2× cheaper at n ≥ 600.
-/// The tree has always used the conservative rule (`size/d < BH_THETA`, with
-/// `size` the cell edge); the constant is named for what the code actually
-/// does rather than the looser textbook value.
+/// Barnes–Hut opening threshold: a cell is accepted when
+/// `half-width / d < BH_THETA`, `d` being the softened distance to its centre
+/// of mass. `Node::size` is the cell's *half*-width, so 0.25 is the textbook
+/// `edge / d < 0.5`. Do not raise it to 0.5: that is a textbook θ of 1.0, past
+/// the 1/√3 at which a body can accept a cell that contains it (48 bodies of
+/// the Solar preset did, with errors up to 2.5 % of their total acceleration).
+/// Measured at 0.25 against the direct sum on the Solar preset: median 1e-5 and
+/// worst 1.2e-4 of the total acceleration; at most 4e-4 of a planet's
+/// non-solar pull.
 pub const BH_THETA: f64 = 0.25;
 
 /// Below this body count the exact O(n²) pair sum is used instead of a tree

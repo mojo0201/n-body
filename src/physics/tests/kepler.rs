@@ -428,6 +428,137 @@ fn l_bh_zero_self_force() {
     assert_eq!((ax, ay), (0.0, 0.0));
 }
 
+/// The block stepper's tree must describe the positions its cold bodies are
+/// evaluated at. Cold (rung-0) bodies walk it only on the block's final
+/// sub-tick, a whole `dt` after block start, and a tree built at block start
+/// put every internal node's centre of mass a full step behind: a cold close
+/// pair then accepted its *own* cell and was pulled back towards where the
+/// pair had been, a drag that decayed its heliocentric orbit by ~0.2 Gm in
+/// 0.6 yr and replaced the pair's mutual pull (irregular moons such as
+/// Himalia saw a 1.5 % error in their total acceleration). Below
+/// `BH_THRESHOLD` the same pair is summed directly, so the two runs must agree.
+#[test]
+fn l_block_tree_is_fresh_for_cold_pairs() {
+    // A bound pair (4e-4 M⊕ each, 0.05 Gm apart) on a circular 1 AU orbit:
+    // cold (dt_dyn > DT) yet closer than one step's drift (~0.27 Gm).
+    fn run(n_bg: usize) -> (f64, f64) {
+        let mut b = Bodies::with_capacity(n_bg + 3);
+        b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+        let (a, sep, m) = (au_in_gm(), 0.05, 4e-4);
+        let vc = (G * M_SUN_ME / a).sqrt();
+        let vrel = (G * 2.0 * m / sep).sqrt();
+        let ia = b.push(
+            a - 0.5 * sep,
+            0.0,
+            0.0,
+            vc - 0.5 * vrel,
+            m,
+            BodyKind::DwarfPlanet,
+        );
+        let ib = b.push(
+            a + 0.5 * sep,
+            0.0,
+            0.0,
+            vc + 0.5 * vrel,
+            m,
+            BodyKind::DwarfPlanet,
+        );
+        // Distant, negligible background bodies decide only the force path.
+        let mut rng = XorShift::new(5);
+        for _ in 0..n_bg {
+            let r = 750.0 + 750.0 * rng.next_f64();
+            let th = rng.next_f64() * std::f64::consts::TAU;
+            let v = (G * M_SUN_ME / r).sqrt();
+            b.push(
+                r * th.cos(),
+                r * th.sin(),
+                -v * th.sin(),
+                v * th.cos(),
+                1e-9,
+                BodyKind::DwarfPlanet,
+            );
+        }
+        let (ida, idb) = (b.id[ia], b.id[ib]);
+        compute_accel(&mut b);
+        let mut cold_steps = 0;
+        for _ in 0..250 {
+            advance(&mut b, DT);
+            let ia = b.id.iter().position(|&x| x == ida).expect("pair member A");
+            cold_steps += (b.rung[ia] == 0) as usize;
+        }
+        assert!(
+            cold_steps > 50,
+            "the pair must spend steps on rung 0 ({cold_steps})"
+        );
+        let ia = b.id.iter().position(|&x| x == ida).expect("pair member A");
+        let ib = b.id.iter().position(|&x| x == idb).expect("pair member B");
+        let mt = b.m[ia] + b.m[ib];
+        let cx = (b.m[ia] * b.x[ia] + b.m[ib] * b.x[ib]) / mt - b.x[0];
+        let cy = (b.m[ia] * b.y[ia] + b.m[ib] * b.y[ib]) / mt - b.y[0];
+        let cvx = (b.m[ia] * b.vx[ia] + b.m[ib] * b.vx[ib]) / mt - b.vx[0];
+        let cvy = (b.m[ia] * b.vy[ia] + b.m[ib] * b.vy[ib]) / mt - b.vy[0];
+        let a_helio = 1.0 / (2.0 / cx.hypot(cy) - (cvx * cvx + cvy * cvy) / (G * (b.m[0] + mt)));
+        let sep = (b.x[ib] - b.x[ia]).hypot(b.y[ib] - b.y[ia]);
+        (a_helio, sep)
+    }
+    let direct = run(BH_THRESHOLD - 40);
+    let tree = run(BH_THRESHOLD + 100);
+    assert!(
+        (tree.0 - direct.0).abs() < 1e-5,
+        "heliocentric a: tree {:.7} vs direct {:.7} Gm",
+        tree.0,
+        direct.0
+    );
+    assert!(
+        (tree.1 - direct.1).abs() < 1e-4 * direct.1,
+        "pair separation: tree {:.6} vs direct {:.6} Gm",
+        tree.1,
+        direct.1
+    );
+}
+
+/// The block stepper's pooled tree is built after the block's final drift, so
+/// once a quiet step completes it describes the bodies' current positions,
+/// node for node. A tree built at block start described positions a full `dt`
+/// old.
+#[test]
+fn l_block_tree_is_built_after_the_final_drift() {
+    // All cold and far apart: one sub-tick, no collision pass.
+    let n = BH_THRESHOLD + 50;
+    let mut b = Bodies::with_capacity(n + 1);
+    b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
+    let mut rng = XorShift::new(9);
+    for _ in 0..n {
+        let r = 150.0 + 600.0 * rng.next_f64();
+        let th = rng.next_f64() * std::f64::consts::TAU;
+        let v = (G * M_SUN_ME / r).sqrt();
+        b.push(
+            r * th.cos(),
+            r * th.sin(),
+            -v * th.sin(),
+            v * th.cos(),
+            1e-3,
+            BodyKind::DwarfPlanet,
+        );
+    }
+    compute_accel(&mut b);
+    advance(&mut b, DT);
+    let pooled = b
+        .blk
+        .tree
+        .as_ref()
+        .expect("the block stepper pools its tree");
+    let fresh = Tree::build(&b);
+    assert_eq!(pooled.nodes.len(), fresh.nodes.len());
+    for (k, (p, f)) in pooled.nodes.iter().zip(&fresh.nodes).enumerate() {
+        assert_eq!(
+            (p.com_x, p.com_y, p.com_z, p.m, p.body),
+            (f.com_x, f.com_y, f.com_z, f.m, f.body),
+            "node {k}"
+        );
+    }
+}
+
 /// Newton's third law at body level: two equal masses at ±5 must feel
 /// equal-and-opposite forces with the correct sign. Any asymmetry (a sign
 /// bug in the quadrant split, or a biased opening criterion) would break

@@ -13,8 +13,8 @@
 //! For larger or stiffer populations `step_block` runs `2^kmax` sub-ticks of
 //! the same leapfrog, where each body takes a step of `dt / 2^rung` and the
 //! rung may change between sub-ticks when the body's `dtl` (largest safe step)
-//! shifts. A single Barnes-Hut tree is built per block and reused across
-//! sub-ticks unless a collision changes the body set.
+//! shifts. One Barnes-Hut tree is built per block, on its final sub-tick:
+//! that is the only tick the cold bodies that walk it are active on.
 
 use super::*;
 
@@ -379,13 +379,16 @@ fn track_hot(hot: &mut Vec<usize>, body: usize, old_rung: usize, new_rung: usize
 /// body drifts at exactly one sub-tick rate throughout the block, and the
 /// active-set union over rungs `>= r_min` is what `active` holds each tick.
 ///
-/// Tree reuse. One Barnes-Hut tree is built at the start of the block and
-/// reused across all sub-ticks. Bodies drift at most `dtf` per tick — well
-/// under 0.01 % of a typical BH cell — so the topology is valid for the whole
-/// block and the node COMs drift by far less than the opening-angle error.
-/// The one exception is `compact()`, which remaps every body index; when the
-/// body set changes, the tree and rung lists are rebuilt before the next
-/// sub-tick.
+/// Tree timing. Only cold (rung-0) bodies walk the Barnes-Hut tree, and they
+/// are active on the final sub-tick alone (a rung-0 body needs
+/// `trailing_zeros(tick) >= kmax`, and rungs are not updated on that tick), so
+/// the tree is built there, after the final drift, from the positions the
+/// forces are evaluated at. A tree built at block start was a whole `dt`
+/// stale by then: every internal node's centre of mass sat one step behind
+/// its bodies, so a cold close pair accepted its own cell and was pulled back
+/// towards where it had been (`l_block_tree_is_fresh_for_cold_pairs`). The
+/// arena is pooled across blocks; when `compact()` remaps the body indices
+/// mid-block only the rung lists are rebuilt.
 ///
 /// Half-kick ordering. Each body's sub-step is: half-kick with its *old* rung
 /// size `h`, re-evaluate its `dtl`, half-kick with its *new* rung size `h2`.
@@ -488,8 +491,11 @@ impl BlockJob {
         // gravitational source masses, so the column must be current before the
         // build (the first block after a load only has the `push` defaults).
         fill_grav_mass(b);
-        let mut tree = scratch.tree.take();
-        build_tree(&mut tree, b);
+        // The tree is only read by cold (rung-0) bodies, which are active on
+        // the block's final sub-tick alone, so `run` builds it there, from the
+        // positions the forces are evaluated at. This only takes the pooled
+        // arena.
+        let tree = scratch.tree.take();
         let tree_len = b.len();
 
         // Per-rung index lists and the sorted `hot` set (rung >= 1). Both are
@@ -570,7 +576,6 @@ impl BlockJob {
                 // Newborn bodies (fragments) only have the `push` default in
                 // `grav_mass`, so refresh the column before the rebuild.
                 fill_grav_mass(b);
-                build_tree(&mut tree, &*b);
                 tree_len = b.len();
                 rebuild_rung_lists(&*b, kmax, &mut by_rung, &mut bucket_pos, &mut hot);
                 super::collisions::invalidate_cold_index(&mut cold_scan);
@@ -586,9 +591,18 @@ impl BlockJob {
                 active.extend_from_slice(list);
             }
 
-            // Force evaluation for the active subset only. Cold bodies are
-            // handled by the tree's node COMs, which are still valid.
-            eval_forces_with(b, &active, tree.as_ref());
+            // Force evaluation for the active subset only. Cold bodies walk
+            // the tree, and they are active only when `r_min == 0` (the final
+            // sub-tick), so the tree is built here, after this tick's drift:
+            // a tree built at block start is a whole `dt` stale by then. Hot
+            // bodies never read it, so the other ticks pass none.
+            let tree_now = if r_min == 0 && !by_rung[0].is_empty() {
+                build_tree(&mut tree, &*b);
+                tree.as_ref()
+            } else {
+                None
+            };
+            eval_forces_with(b, &active, tree_now);
             if needs_pn(b) {
                 // Each active body's PN terms at the velocity its own
                 // second half-kick (rung step `h`) will leave it with.
@@ -651,7 +665,6 @@ impl BlockJob {
             if needs_rebuild {
                 // Same reason as above: a collision may have spawned rubble.
                 fill_grav_mass(b);
-                build_tree(&mut tree, &*b);
                 tree_len = b.len();
                 rebuild_rung_lists(&*b, kmax, &mut by_rung, &mut bucket_pos, &mut hot);
                 super::collisions::invalidate_cold_index(&mut cold_scan);

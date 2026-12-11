@@ -713,8 +713,10 @@ pub(super) fn eval_forces_with_lim<const LIMITER: bool>(
     // values), so results are bit-identical to the old `collect()`.
     let mut out = std::mem::take(&mut b.fx_out);
     out.clear();
-    if use_tree {
-        // Build only if the caller didn't hand us one.
+    if use_tree && (tree.is_some() || active.iter().any(|&i| b.rung[i as usize] == 0)) {
+        // Build only if the caller didn't hand us one, and only when a cold
+        // (rung-0) body will actually walk it: an all-hot active set is summed
+        // directly and never reads the tree.
         let owned;
         let tree_ref = if let Some(t) = tree {
             t
