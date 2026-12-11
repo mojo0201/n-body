@@ -11,10 +11,6 @@ use super::*;
 /// would not separate bodies, so they collapse into one high-multiplicity leaf.
 pub(super) const MIN_NODE_SIZE: f64 = 1e-9;
 
-/// An octree of depth `d` needs at most `7·d + 1` pending nodes on the
-/// DFS stack; `MIN_NODE_SIZE` bounds effective depth (~50) well below this.
-const MAX_STACK: usize = 1024;
-
 /// Gravitational source mass of body `i`.
 ///
 /// Every force path must read the same column: `fill_grav_mass` scales rubble
@@ -35,22 +31,33 @@ fn gmass(b: &Bodies, i: usize) -> f64 {
 ///   `-2`   — collapsed leaf of coincident bodies (treated as one mass).
 ///
 /// Exactly one cache line: `repr(align(64))` makes every node in
-/// `Tree::nodes` start on a line, and the record holds only what an
-/// *accepted* node needs (mass, centre of mass, cell size, leaf index). The
-/// old 104-byte record spanned two lines per visit.
+/// `Tree::nodes` start on a line, and the record holds everything the walk
+/// reads for a node it visits (mass, centre of mass, cell size, a leaf's
+/// velocity and index, the pre-order skip), so a visit is one line and never
+/// touches the body columns. The old 104-byte record spanned two lines.
 ///
 /// The cell centre is not stored; only the build needs it, and the recursion
-/// already carries it. The child indices live in the parallel `Tree::children`
-/// arena, read only when a node is *opened* (the minority of visits).
+/// already carries it. The walk does not read `Tree::children` either: an
+/// opened node's first child is the next node in the arena.
 #[repr(C, align(64))]
 pub(super) struct Node {
     pub(super) com_x: f64,
     pub(super) com_y: f64,
     pub(super) com_z: f64,
     pub(super) m: f64,
+    /// Internal or collapsed node: the cell half-width. Single-body leaf: the
+    /// body's `vx` (a leaf is always accepted, so it never needs a size).
     pub(super) size: f64,
+    /// Single-body leaf: the body's `vy`, `vz`. Unused otherwise.
+    pub(super) lvy: f64,
+    pub(super) lvz: f64,
     pub(super) body: i32,
+    /// Index of the first node after this node's subtree (pre-order skip).
+    pub(super) next: u32,
 }
+
+// Every visit reads one node: keep it to one cache line.
+const _: () = assert!(std::mem::size_of::<Node>() == 64);
 
 impl Node {
     pub(super) fn empty() -> Self {
@@ -60,7 +67,10 @@ impl Node {
             com_z: 0.0,
             m: 0.0,
             size: 0.0,
+            lvy: 0.0,
+            lvz: 0.0,
             body: -1,
+            next: 0,
         }
     }
 }
@@ -69,9 +79,10 @@ impl Node {
 pub struct Tree {
     pub(super) nodes: Vec<Node>,
     /// Child node indices of `nodes[k]`, or `-1` when absent; index-aligned
-    /// with `nodes` and read only when a node is opened. Octant `q` is high-x
-    /// if bit 0 is set, high-y if bit 1, high-z if bit 2, so the first four
-    /// are the old quadtree's order, at low z.
+    /// with `nodes`. The walk does not read them (it follows the pre-order
+    /// layout and `Node::next`); they record the tree's shape by octant.
+    /// Octant `q` is high-x if bit 0 is set, high-y if bit 1, high-z if bit
+    /// 2, so the first four are the old quadtree's order, at low z.
     pub(super) children: Vec<[i32; 8]>,
     /// Reused build scratch: the body indices in octant-partition order. Kept
     /// on the tree so `rebuild` allocates nothing in the steady state.
@@ -146,8 +157,9 @@ impl Tree {
             .max(0.5)
             + 1.0;
         self.idx.extend(0..n as u32);
-        // Flat arena: the root is index 0 and every internal node's children
-        // are appended in octant order immediately after it (depth first). One
+        // Flat arena in pre-order: the root is index 0 and every node's subtree
+        // follows it contiguously, children in descending octant order, so
+        // `Node::next` (the end of the subtree) is all the walk needs. One
         // arena for the whole tree (a binary-octree over n bodies has at most
         // 2n - 1 nodes; a chain of single-child cells grows it, which `Vec`
         // handles), no per-octant `Vec`, and no index-fixup pass — a child's
@@ -185,10 +197,12 @@ pub(super) fn partition_in_place(idx: &mut [u32], mut pred: impl FnMut(u32) -> b
 impl Tree {
     /// Acceleration on body `i` plus a suggested timestep limit.
     ///
-    /// Walks the tree with an explicit stack, accepting a node either as a
-    /// distant cluster (opened by the `theta` criterion) or a single-body
-    /// leaf. The returned timestep limit is the tightest of the local
-    /// dynamical time and the pair crossing time over all accepted nodes.
+    /// Walks the tree in arena (pre-order) order without a stack, accepting a
+    /// node either as a distant cluster (opened by the `theta` criterion) or
+    /// a single-body leaf. The returned timestep limit is the tightest of the
+    /// local dynamical time and the pair crossing time over all accepted
+    /// nodes. The tree is a snapshot (leaves carry their body's position and
+    /// velocity), so walk it only at the positions it was built from.
     #[inline]
     pub(super) fn accel_for(&self, b: &Bodies, i: usize) -> (f64, f64, f64, f64) {
         self.accel_for_lim::<true>(b, i)
@@ -217,9 +231,6 @@ impl Tree {
         let vyi = b.vy[i];
         let vzi = b.vz[i];
         let theta2 = BH_THETA * BH_THETA;
-
-        let mut stack = [0u32; MAX_STACK];
-        let mut sp = 1usize;
         let (mut sx, mut sy, mut sz) = (0.0f64, 0.0f64, 0.0f64);
 
         // Running maxima of 1/t_dyn²/G and v²/d² over accepted nodes;
@@ -227,99 +238,72 @@ impl Tree {
         let mut s_max = 0.0f64;
         let mut w_max = 0.0f64;
 
-        while sp > 0 {
-            sp -= 1;
-            let ni = stack[sp] as usize;
-            let n = &self.nodes[ni];
-            // Empty quadrants carry zero mass: skip them so they neither
-            // cost traversal nor feed (m_i + 0)/d³ into the timestep limit.
+        // Stackless pre-order walk: an opened node's first child is the next
+        // node in the arena, and `next` skips a node's whole subtree. Children
+        // are laid out in descending octant order, the order the old explicit
+        // stack popped them, so the force sums reduce in the same order.
+        let nodes = &self.nodes[..];
+        let mut k = 0usize;
+        while k < nodes.len() {
+            let n = &nodes[k];
+            // Massless nodes (bodies, or whole subtrees, with zero source mass)
+            // neither cost traversal nor feed (m_i + 0)/d³ into the limiter.
             if n.m == 0.0 {
+                k = n.next as usize;
+                continue;
+            }
+            // A single-body leaf stores its body's position as its COM.
+            let dx = n.com_x - xi;
+            let dy = n.com_y - yi;
+            let dz = n.com_z - zi;
+            let d2 = dx * dx + dy * dy + dz * dz + SOFT2;
+
+            let leaf = n.body >= 0;
+            if leaf {
+                if n.body as usize == i {
+                    k = n.next as usize;
+                    continue;
+                }
+            } else if n.body == -2 {
+                if d2 < 4.0 * SOFT2 {
+                    k = n.next as usize;
+                    continue;
+                }
+            } else if !(n.size * n.size < theta2 * d2) {
+                // `size` is the cell *half*-width, so acceptance is the
+                // textbook `edge / d < 2·BH_THETA = 0.5`; `d2` carries the
+                // softening, so a cell under `BH_THETA·ε` (25 km) is always
+                // accepted. Open: the first child follows its parent.
+                k += 1;
                 continue;
             }
 
-            // Leaves point to a real body position; internal nodes use the
-            // aggregated center of mass.
-            let leaf = n.body >= 0;
-            let (nx, ny, nz) = if leaf {
-                let j = n.body as usize;
-                (b.x[j], b.y[j], b.z[j])
-            } else {
-                (n.com_x, n.com_y, n.com_z)
-            };
+            let inv_d2 = 1.0 / d2;
+            let inv = inv_d2 * inv_d2.sqrt();
+            let f = G * n.m * inv;
+            sx += f * dx;
+            sy += f * dy;
+            sz += f * dz;
 
-            let dx = nx - xi;
-            let dy = ny - yi;
-            let dz = nz - zi;
-            let d2 = dx * dx + dy * dy + dz * dz + SOFT2;
-
-            // Same acceptance rule for the serial and parallel build so the
-            // opening criterion is independent of how the tree was assembled.
-            let accept = if leaf {
-                if n.body as usize == i {
-                    continue;
+            if LIMITER {
+                // 1/t_dyn² / G = (mi + mj) / d³
+                let s = (mi + n.m) * inv;
+                if s > s_max {
+                    s_max = s;
                 }
-                true
-            } else if n.body == -2 {
-                // Collapsed coincident cluster: only safe to open the
-                // softening core, otherwise its members act as one mass.
-                if d2 < 4.0 * SOFT2 {
-                    continue;
-                }
-                true
-            } else {
-                // `size` is the cell *half*-width, so this is the textbook
-                // `edge / d < 2·BH_THETA = 0.5`. `d2` carries the softening,
-                // so a cell under `BH_THETA·ε` (25 km) is always accepted.
-                n.size * n.size < theta2 * d2
-            };
-
-            if accept {
-                // 1/d³ as  inv_d2 · sqrt(inv_d2)  with  inv_d2 = 1/d².
-                // Reusing inv_d2 makes the pair timestep terms (below)
-                // multiply-only.
-                let inv_d2 = 1.0 / d2;
-                let inv = inv_d2 * inv_d2.sqrt();
-                let f = G * n.m * inv;
-                sx += f * dx;
-                sy += f * dy;
-                sz += f * dz;
-
-                if LIMITER {
-                    // 1/t_dyn² / G = (mi + mj) / d³
-                    let s = (mi + n.m) * inv;
-                    if s > s_max {
-                        s_max = s;
-                    }
-
-                    if leaf {
-                        let j = n.body as usize;
-                        let dvx = b.vx[j] - vxi;
-                        let dvy = b.vy[j] - vyi;
-                        let dvz = b.vz[j] - vzi;
-                        // v² / d²
-                        let w = (dvx * dvx + dvy * dvy + dvz * dvz) * inv_d2;
-                        if w > w_max {
-                            w_max = w;
-                        }
-                    }
-                }
-            } else {
-                // Push children in fixed order; popping reverses it, so
-                // force sums always reduce in the same order. The child
-                // indices live in the parallel arena, one line per opened
-                // node (see `Tree::children`); iterating the array (rather
-                // than indexing it eight times) drops the per-element bounds
-                // checks.
-                for &c in &self.children[ni] {
-                    if c >= 0 {
-                        debug_assert!(sp < stack.len(), "BH traversal stack overflow");
-                        if sp < stack.len() {
-                            stack[sp] = c as u32;
-                            sp += 1;
-                        }
+                if leaf {
+                    // The leaf carries its body's velocity (`size` is vx).
+                    let dvx = n.size - vxi;
+                    let dvy = n.lvy - vyi;
+                    let dvz = n.lvz - vzi;
+                    // v² / d²
+                    let w = (dvx * dvx + dvy * dvy + dvz * dvz) * inv_d2;
+                    if w > w_max {
+                        w_max = w;
                     }
                 }
             }
+            k = n.next as usize;
         }
         let dt = if LIMITER {
             dt_limit(s_max, w_max)
@@ -352,21 +336,29 @@ fn fill_subtree(
     debug_assert!(n_here > 0, "empty octants are never given a slot");
     // Single body: leaf.
     if n_here == 1 {
-        nodes[slot] = single_body_leaf(b, indices[0] as usize, cx, cy, cz, size);
+        nodes[slot] = single_body_leaf(b, indices[0] as usize, cx, cy, cz);
+        nodes[slot].next = nodes.len() as u32;
         return;
     }
     // Coincident bodies below the resolution limit: collapse into one
     // leaf carrying the group's aggregate mass and center of mass.
     if size < MIN_NODE_SIZE {
         nodes[slot] = collapsed_leaf(b, indices, cx, cy, cz, size);
+        nodes[slot].next = nodes.len() as u32;
         return;
     }
 
     let h = size * 0.5;
     let mut kids = [-1i32; 8];
+    // Children go into the arena in *descending* octant order: the stackless
+    // walk visits them in arena order, which is the order the old explicit
+    // stack popped them (highest octant first), so every force sum keeps its
+    // summation order. Each octant's slice is independent, so the leaf
+    // contents and the moments below are unchanged.
     for (q, sl) in split_into_octants(b, indices, cx, cy, cz)
         .into_iter()
         .enumerate()
+        .rev()
     {
         // Empty octant: no node. The parent keeps its child slot at -1.
         if sl.is_empty() {
@@ -412,7 +404,10 @@ fn fill_subtree(
         com_x,
         com_y,
         com_z,
+        lvy: 0.0,
+        lvz: 0.0,
         body: -1,
+        next: nodes.len() as u32,
     };
     child_slots[slot] = kids;
 }
@@ -421,7 +416,7 @@ fn fill_subtree(
 ///
 /// The mass is the gravitational source mass (`gmass`), not the inertial one,
 /// so a leaf and an internal node feed the same value to the force sum.
-fn single_body_leaf(b: &Bodies, i: usize, cx: f64, cy: f64, cz: f64, size: f64) -> Node {
+fn single_body_leaf(b: &Bodies, i: usize, cx: f64, cy: f64, cz: f64) -> Node {
     let m = gmass(b, i);
     let (com_x, com_y, com_z) = if m > 0.0 {
         (b.x[i], b.y[i], b.z[i])
@@ -429,12 +424,16 @@ fn single_body_leaf(b: &Bodies, i: usize, cx: f64, cy: f64, cz: f64, size: f64) 
         (cx, cy, cz)
     };
     Node {
-        size,
+        // A leaf is always accepted, so its size slot carries vx instead.
+        size: b.vx[i],
         m,
         com_x,
         com_y,
         com_z,
+        lvy: b.vy[i],
+        lvz: b.vz[i],
         body: i as i32,
+        next: 0,
     }
 }
 
@@ -466,7 +465,10 @@ fn collapsed_leaf(b: &Bodies, indices: &[u32], cx: f64, cy: f64, cz: f64, size: 
         com_x,
         com_y,
         com_z,
+        lvy: 0.0,
+        lvz: 0.0,
         body: -2,
+        next: 0,
     }
 }
 

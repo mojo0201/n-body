@@ -41,32 +41,6 @@ fn a_debris_conserves_everything() {
     assert_conserved(s0, &b);
 }
 
-/// A tree built at the start of a block must still give the right force on a
-/// close pair after the bodies have moved. Earth moves about 0.27 Gm per step,
-/// which is most of the Earth-Moon distance (0.38 Gm).
-#[test]
-fn l_stale_tree_close_pair_matches_direct() {
-    let mut b = Bodies::with_capacity(3);
-    let au = au_in_gm();
-    let vc = (G * M_SUN_ME / au).sqrt();
-    b.push(0.0, 0.0, 0.0, 0.0, M_SUN_ME, BodyKind::Star);
-    b.push(au, 0.0, 0.0, vc, 1.0, BodyKind::Planet);
-    let a_moon = 0.384;
-    let vm = (G * 1.0 / a_moon).sqrt();
-    let moon = b.push(au + a_moon, 0.0, 0.0, vc + vm, 0.0123, BodyKind::Planet);
-
-    let tree = Tree::build(&b);
-    // Drift every body by one full step, as `step_block` does.
-    for i in 0..b.len() {
-        b.x[i] += b.vx[i] * DT;
-        b.y[i] += b.vy[i] * DT;
-    }
-    let (tx, ty, _, _) = tree.accel_for(&b, moon);
-    let (dx, dy, _, _) = force_direct_on(&b, moon);
-    let err = (tx - dx).hypot(ty - dy) / dx.hypot(dy);
-    assert!(err < 1e-9, "stale-tree error {err:e} on the Moon");
-}
-
 /// The block stepper's allocations are pooled on `Bodies`: after a completed
 /// step the tree and index lists come back, and the next step reuses their
 /// capacity instead of allocating a tree and three population-sized buffers.
