@@ -54,11 +54,12 @@ src/physics/
   collisions.rs, debris.rs, dust.rs, orbits.rs, energy.rs, ...
   climate.rs, transit.rs, names.rs/naming.rs, orbit_lines.rs, edit.rs, rng.rs
   spawn/               mod.rs (primary, tilt, Kepler placement), systems.rs
-                       (architecture, moons), belts.rs, binary.rs, cluster.rs
+                       (architecture, moons), belts.rs, binary.rs, cluster.rs,
+                       history.rs (migration/scattering end-states)
   presets.rs, save.rs  real systems (JSON in assets/presets) and save files
   tests/               headless unit tests, one module per area
 user_presets/          optional user-authored systems (git-ignored)
-examples/              ~45 ad-hoc diagnostics (check_moon, crash_scan, ...)
+examples/              48 ad-hoc diagnostics (check_moon, crash_scan, ...)
 scripts/ci.sh, sweep.sh  the CI gate and the throughput sweep
 ```
 
@@ -154,41 +155,47 @@ every later draw.
   hole, or a parent cache that is stale after an edit) the label falls back to
   the mass class alone.
 - A planet or moon is *drawn* from the same climate (`surface::surface_look`):
-  banded gas giants (fewer, muted bands on colder, hazier ones; ultra-hot ones
-  dark by reflection and seen by their glow, brightest on the day side when
-  locked), methane-blue ice giants (slightly bluer when colder), pale hazy
-  warm sub-Neptunes, cloud-decked runaway greenhouses, ocean worlds with
-  continents, clouds, caps and a sun glint, global oceans on icy worlds that
-  migrated inward, snowballs, eyeball worlds (tidally locked: open sea under
-  the star, ice beyond), dry deserts under thick air (moist-greenhouse or
-  M-dwarf water loss), dusty Mars-like deserts, cratered airless rock with
-  maria, lava worlds (molten only on the day side when locked), orange haze
-  (Titan), ice shells (clean with lineae when tidally resurfaced, dark and
-  cratered when not, tholin-stained far out) and sulphur volcanism on tidally
-  heated moons. Evaporating planets trail a tail: a faint hydrogen cloud from
-  a hot gas envelope (drawn although it shines only in the ultraviolet) or a
-  dust tail from a small disintegrating rocky planet. Generated giants get the
-  rings real giants have, mostly faint and dark, sometimes a bright icy one
-  when cold; preset and named planets keep only their own. White dwarfs take
-  their colour from their cooling age and T-type brown dwarfs are magenta. A
-  young system looks young: no land plants before ~0.5–2 Gyr,
-  a near-global ocean with basalt islands (Hadean), no maria on its moons and
-  fewer craters, and unoxidised grey dust on its deserts. An impact-melted
-  body follows its own cooling (`temp_k`): a magma ocean of crust plates and
-  glowing cracks (in a rock-vapour glow above ~1800 K), then, on a world that
-  holds air, a steam deck until ~300 K, then its climate look again; the Moon
-  scenario's Earth spends ~1000 years molten. The texture is procedural noise on the body-fixed sphere, seeded
-  from the body id, so each world keeps its own look and turns with its spin;
-  detail is added as the disc grows on screen. Lighting is Lommel–Seeliger on
-  airless bodies, with atmospheric limb glow and terminator reddening, tinted
-  by the star's colour. Rings are drawn by optical depth: the
-  spawned ring's opacity is `1 − exp(−τ)` with τ = 3Σ/(4ρa) for 0.25 m ice
-  particles (Saturn's measured ring gives ~0.7, the other giants' are nearly
-  invisible), with a seeded radial structure (thin inner ring, dense main ring,
-  a division, ringlets), a dark unlit face, and the planet's shadow. Clumps
-  along the ringlets orbit at the Keplerian rate (inner ringlets overtake outer
-  ones), held to the same real-time cap as planet spin so a fast ring never
-  strobes.
+  - Giants: banded gas giants (fewer, muted bands on colder, hazier ones;
+    ultra-hot ones dark by reflection and seen by their glow, brightest on the
+    day side when locked), methane-blue ice giants (slightly bluer when
+    colder) and pale hazy warm sub-Neptunes.
+  - Rocky worlds and moons: cloud-decked runaway greenhouses, ocean worlds with
+    continents, clouds, caps and a sun glint, global oceans on icy worlds that
+    migrated inward, snowballs, eyeball worlds (tidally locked: open sea under
+    the star, ice beyond), dry deserts under thick air (moist-greenhouse or
+    M-dwarf water loss), dusty Mars-like deserts, cratered airless rock with
+    maria, lava worlds (molten only on the day side when locked), orange haze
+    (Titan), ice shells (clean with lineae when tidally resurfaced, dark and
+    cratered when not, tholin-stained far out) and sulphur volcanism on
+    tidally heated moons.
+  - Evaporating planets trail a tail: a faint hydrogen cloud from a hot gas
+    envelope (drawn although it shines only in the ultraviolet) or a dust tail
+    from a small disintegrating rocky planet.
+  - White dwarfs take their colour from their cooling age and T-type brown
+    dwarfs are magenta.
+  - Age: a young system looks young — no land plants before ~0.5–2 Gyr, a
+    near-global ocean with basalt islands (Hadean), no maria on its moons and
+    fewer craters, and unoxidised grey dust on its deserts.
+  - Impact melt: a melted body follows its own cooling (`temp_k`) — a magma
+    ocean of crust plates and glowing cracks (in a rock-vapour glow above
+    ~1800 K), then, on a world that holds air, a steam deck until ~300 K, then
+    its climate look again. The Moon scenario's Earth spends ~1000 years
+    molten.
+  - The texture is procedural noise on the body-fixed sphere, seeded from the
+    body id, so each world keeps its own look and turns with its spin; detail
+    is added as the disc grows on screen. Lighting is Lommel–Seeliger on
+    airless bodies, with atmospheric limb glow and terminator reddening,
+    tinted by the star's colour.
+  - Rings: generated giants get the rings real giants have, mostly faint and
+    dark, sometimes a bright icy one when cold; preset and named planets keep
+    only their own. A ring is drawn by optical depth: its opacity is
+    `1 − exp(−τ)` with τ = 3Σ/(4ρa) for 0.25 m ice particles (Saturn's
+    measured ring gives ~0.7, the other giants' are nearly invisible), with a
+    seeded radial structure (thin inner ring, dense main ring, a division,
+    ringlets), a dark unlit face, and the planet's shadow. Clumps along the
+    ringlets orbit at the Keplerian rate (inner ringlets overtake outer ones),
+    held to the same real-time cap as planet spin so a fast ring never
+    strobes.
 - Gas giants in ~70 % of systems carry 2–6 regular moons (the first pair in a
   2:1 commensurability, and neighbouring moons at least four mutual Hill radii
   apart), and ~10 % of those get a captured, retrograde
@@ -338,13 +345,15 @@ every later draw.
   `Bodies::pole` carries obliquity for satellite and ring geometry. Spin is a
   full angular-momentum vector: a planet's birth day starts along its pole,
   and tides and collisions torque that vector (and update the pole) rather
-  than assuming +z. Every bound pair runs a tide in *both* directions: the host's bulge
+  than assuming +z.
+- Every bound pair runs a tide in *both* directions: the host's bulge
   takes angular momentum from the orbit into the host's spin (inward migration
   while the host rotates slower than the orbit, outward while it spins faster),
   and the planet's bulge despins it toward corotation — tidal locking — and
   circularises the orbit (Hut 1981's eccentricity term, so a fast-spinning
-  host cannot pump a synchronous moon's eccentricity). Tides act inside `TIDAL_MAX_RADII` (50 host radii).
-  Close binary stars circularise during the run.
+  host cannot pump a synchronous moon's eccentricity). Tides act inside
+  `TIDAL_MAX_RADII` (50 host radii). Close binary stars circularise during the
+  run.
 - Planet-raised tides run at `PLANET_BOOST_REL` (10⁻² of the stellar rate):
   planets are far more dissipative than stars.
 - Bodies whose tidal despinning time is short compared with the system's age
@@ -407,11 +416,12 @@ every later draw.
   resonances then hold the melt disk back while the Moon recedes. Finally the
   melt disk spreads to the Roche limit and feeds the Moon new moonlets for
   centuries. Over 16 slightly perturbed runs to 400 years, the canonical
-  encounter gives 0.84–0.93 M_Moon at 4.7–5.0 R⊕, e ≈ 0.01 and a ~3.7 h day,
-  with about 30 % of the Moon arriving from the melt disk.
+  encounter gives 0.84–0.93 M_Moon (median 0.90) at 4.7–5.0 R⊕, e ≈ 0.01 and
+  a ~3.7 h day, with about 30 % of the Moon arriving from the melt disk.
   Impact-heated rock glows orange and fades as it cools radiatively (a
-  300 km clump in decades, Earth over centuries). The staged `MoonEmbryo`/`MoonSeed` API remains available
-  to the tests as a deterministic rig, but the app never uses it.
+  300 km clump in decades, Earth over centuries). The staged
+  `MoonEmbryo`/`MoonSeed` API remains available to the tests as a
+  deterministic rig, but the app never uses it.
 
 **Migration and resonances**
 - Young stars (under ~20 Myr) have a gas disk that fades with a 2 Myr e-folding time,
@@ -472,7 +482,7 @@ every later draw.
   the planetesimal mass is converted to a dust cross-section at the blow-out
   size, and the resulting 24-μm flux ratio is compared with a survey
   threshold. Most belts are intrinsic but undetectable — ~80 % of old stars
-  keep one, while the proxy yields ~23 % of old solar-type systems, matching
+  keep one, while the proxy yields ~26 % of old solar-type systems, matching
   IR-excess surveys. The spawner carries the per-system probability out in
   `SystemInfo.belt_ir_expected`, and `spawn_census` prints the intrinsic rate
   beside the proxy yield.
@@ -506,9 +516,9 @@ every later draw.
   moon** (a captured retrograde moon declared inside a preset planet's
   `moons` array with `"origin": "irregular_moon"`). A scenario-only
   **moon embryo** origin is written by the Moon-forming disk, not by presets.
-  The canonical names are accepted by the preset parser and by saves (format
-  version 9). The
-  underlying `spawn_interstellar_object` / `spawn_rogue_planet` helpers stay
+  The canonical names are accepted by the preset parser and round-trip through
+  saves (`moon_embryo` since save version 9). The underlying
+  `spawn_interstellar_object` / `spawn_rogue_planet` helpers stay
   available to code and tests; the Generate tab no longer exposes direct
   visitor buttons.
 - Rings are up to 30 icy particles in the planet's equatorial plane (`add_ring`
@@ -521,7 +531,8 @@ every later draw.
   from the planet's orbital ascending node. The particles come from
   their own seeded stream, so a ring never renumbers a preset's phases, and an
   over-heavy ring (> 1e-3 M_p), one starting inside the planet, or one that
-  would contain a declared moon raises a warning. `solar_system.json` gives all four giants their rings: Saturn's
+  would contain a declared moon raises a warning. `solar_system.json` gives
+  all four giants their rings: Saturn's
   bright main rings at their real mass, and Jupiter's, Uranus' and Neptune's
   tenuous ones as faint dust bands (Neptune's five named rings as one, without
   the transient Adams-ring arcs). Jupiter's band stops at 2.4 planet radii, just
@@ -532,7 +543,7 @@ every later draw.
   resolved into four particles. Each spawned ring also records a visual
   `Bodies::rings` group (radii, plane normal, opacity, colour), which the
   renderer draws as an annulus split into far and near halves; the group is
-  saved in the current save format (version 9).
+  saved since save version 7.
 
 **Preset data**
 - A preset's `a_au` is the value that reproduces the observed period with the
@@ -596,9 +607,10 @@ every later draw.
   (`algol`) say so instead of inventing a citation.
 
 **Visuals**
-- Planet colours follow equilibrium temperature: giants by Sudarsky class, rocky
-  worlds from frozen to lava.
-- Stars are limb-darkened (I = 1 − u(1 − μ), u from colour: red stars darken more than blue ones).
+- Planet and moon surfaces follow their climate; see the `surface_look` entry
+  under **Planets**.
+- Stars are limb-darkened (I = 1 − u(1 − μ), u from colour: red stars darken
+  more than blue ones).
 - Active comets show a feathered blue ion tail pointing away from the host and a
   shorter, curved, brighter dust tail that lags the nucleus, plus a coma at the
   nucleus (`render::build_comet_tails`, `comet_activity_from_au`). Activity
@@ -645,16 +657,14 @@ lifetime. Most of the disk mass starts inside the Roche limit as a glowing melt
 ring. After the gas is gone, that ring keeps spawning moonlets that join the Moon
 for centuries. Nothing re-places or tops up the Moon. The tuned
 encounter is the canonical 45° impact (b ≈ 0.707, ~1.12 v_esc, a ~166-day
-approach). Measured at the clump resolution over 16 slightly perturbed runs to
-400 years: 0.84–0.93 lunar (median 0.90) at 4.7–5.0 R⊕, e ≈ 0.01, with an
-emergent ~3.7 h Earth day; about 30 % of the Moon comes from the melt ring.
-The assembly is not fully converged (a 2× sub-clump run gives 0.96 lunar, a 4×
+approach); the measured outcome is under **Circumplanetary disks**. The
+assembly is not fully converged (a 2× sub-clump run gives 0.96 lunar, a 4×
 one none); the resolution uncertainty is documented in `src/physics/AGENTS.md`.
-At 0.25× the
-gas phase takes several minutes; the melt-ring era runs for centuries of
-simulated time, so raise the speed to the maximum to watch the Moon finish. The Sun is the ~50 Myr-old young Sun of the impact era (~70 % of today's
-luminosity), and stellar aging is frozen so it does not evolve during the
-approach.
+At 0.25× the gas phase takes several minutes; the melt-ring era runs for
+centuries of simulated time, so raise the speed to the maximum to watch the
+Moon finish. The Sun is the ~50 Myr-old young Sun of the impact era (~70 % of
+today's luminosity), and stellar aging is frozen so it does not evolve during
+the approach.
 
 Any JSON file dropped into `user_presets/` appears in the same library with a
 **user** badge; parse errors appear as red rows instead of stopping the app.
@@ -734,8 +744,8 @@ body count while building it, so its cap holds for whatever the preset contains
 
 ```
 cargo run --release --bin nbody-rust       # the app
-cargo test --lib                           # 983 unit tests
-cargo test --bins                          # the 5 render-thread regressions
+cargo test --lib                           # 1003 unit tests (+33 ignored)
+cargo test --bins                          # the 8 binary-target (render-thread) tests
 cargo clippy --all-targets -- -D warnings  # what CI enforces
 scripts/ci.sh                              # the whole gate
 scripts/tests.sh --all                     # the 33 ignored tests, by tier
@@ -756,15 +766,15 @@ scripts/tests.sh --all                     # the 33 ignored tests, by tier
   a stale `Cargo.lock` fails the gate instead of being rewritten on the runner.
   `.github/workflows/ci.yml` runs it on every push to `main` and every pull
   request.
-- Thirty-two tests are `#[ignore]`d, in three tiers that each declare
+- Thirty-three tests are `#[ignore]`d, in three tiers that each declare
   themselves in their own reason (`#[ignore = "tier=…; ~Ns; why"]`;
   `scripts/tests.sh` derives the lists from those tags). The **isolated** tier
-  (~65 s) is the cheap cases that cannot share the unit run: they flip the
+  (~100 s) is the cheap cases that cannot share the unit run: they flip the
   process-global gas disk or saturate every core. The **population** tier
   (~17 min) is the spawner as a population — rates, IMF, primary diversity,
   stability limits, belt fractions — over hundreds to thousands of
   `spawn_system` draws, each of which runs the early-evolution integrator. The
-  **soak** tier (~14 min) is long-horizon and full-preset integration: the solar
+  **soak** tier (~22 min) is long-horizon and full-preset integration: the solar
   preset over 500 steps (energy drift, fuzz conservation), 5 000 steps to keep
   the Moon bound to Earth, the Moon assembly paths, the 256 000-body cluster, and
   the stellar-evolution smoke test. `scripts/ci.sh` runs the isolated tier on
@@ -816,9 +826,9 @@ scripts/tests.sh --all                     # the 33 ignored tests, by tier
 - **Black dwarfs.** White dwarfs cool along the Mestel law but are never
   relabelled: the universe is ~10¹⁵ yr short of the first one, so this is a
   choice about what to call a body, not a missing formula.
-- **Ring geometry.** Rings render as a flat annulus with a uniform opacity and
-  constant colour; there are no gaps, density waves or shadowing. The 30 ring
-  particles remain the dynamical object.
+- **Ring structure is decorative.** The drawn division, ringlets and clumps
+  are generic and seeded, not a real ring's measured structure, and no moon
+  carves them: the up-to-30 ring particles are the only dynamical object.
 - **Planet interiors.** The inspector shows an illustrative composition derived
   from bulk density and class, but a spawned planet's radius still comes from
   its sampled bulk density, not from an iron/ice mass-fraction model. The

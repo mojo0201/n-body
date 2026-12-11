@@ -1,8 +1,8 @@
 # AGENTS.md
 
 Operating manual for AI coding agents working in `nbody-rust`: a real-time 3D
-N-body planetary-system simulator in Rust (wgpu + egui + winit), ~69,000 lines
-under `src/` (about 44,100 excluding tests). The physics is the hard part; its
+N-body planetary-system simulator in Rust (wgpu + egui + winit), ~78,000 lines
+under `src/` (about 43,700 excluding tests). The physics is the hard part; its
 own rules live in `src/physics/AGENTS.md`. Three specialised agents expand on
 this file:
 `AGENTS.docs.md` (documentation), `AGENTS.testing.md` (running/CI), and
@@ -14,11 +14,11 @@ Build and run:
 
 - `cargo run --release --bin nbody-rust` — the app (only path that exercises the renderer).
 - `cargo build --release --bin headless` — throughput/energy harness (`--json`, `--quiet`, `--solar`, `--min-ratio`).
-- `cargo build --examples` — the ~45 diagnostic examples. They are the first thing to rot when a signature changes and must always compile.
+- `cargo build --examples` — the 48 diagnostic examples. They are the first thing to rot when a signature changes and must always compile.
 
 Test:
 
-- `cargo test --lib` — 983 unit tests (~30 s on 12 cores). Each ignored test
+- `cargo test --lib` — 1003 unit tests (~30 s on 12 cores). Each ignored test
   declares its tier in its own reason (`tier=isolated|population|soak; ~Ns; why`),
   so this command *is* the unit tier by construction.
 - `scripts/tests.sh --tier isolated|population|soak` — the 33 ignored tests, one
@@ -31,7 +31,7 @@ Test:
   and weekly.
 - `scripts/ci.sh` — the whole gate, in this order: rustfmt, clippy, rustdoc, the
   unit suite, the binary-target suite (`cargo test --bins`, the only place the
-  five render-thread regressions run), the isolated tier, a release build of
+  eight render-thread regressions run), the isolated tier, a release build of
   every bin, the headless CLI contract, the examples build, and sweep.sh format.
   Every cargo call is `--locked`. Run before pushing.
 
