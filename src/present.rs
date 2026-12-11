@@ -276,18 +276,17 @@ impl PresentationClock {
             }
             self.measured_at = now;
             // Recycle the oldest pose buffer: `from` is about to be dropped and
-            // its `Arc` is unique once the previous frame has finished. The
+            // its `Arc` is unique once the previous frame has finished, so it is
+            // refilled in place (Vec and Arc allocation both kept). The
             // allocator would otherwise see a body-sized Vec per completed step.
-            let mut buf = match self.from.take() {
-                Some(arc) => match Arc::try_unwrap(arc) {
-                    Ok(v) => v,
-                    // Still borrowed by a live frame: fall back to a copy.
-                    Err(arc) => (*arc).clone(),
-                },
-                None => Vec::with_capacity(b.len()),
+            let mut next = match self.from.take() {
+                Some(arc) if Arc::strong_count(&arc) == 1 => arc,
+                // Absent, or still borrowed by a live frame's `RenderPositions`:
+                // that frame keeps its copy and this step gets a fresh buffer.
+                _ => Arc::new(Vec::with_capacity(b.len())),
             };
-            fill_poses(b, &mut buf);
-            let next = buf;
+            // Unique in both arms (no `Weak` is ever made), so this never clones.
+            fill_poses(b, Arc::make_mut(&mut next));
             // The interval the pair actually spans, not an assumed `DT`: a
             // pause/resume or a catch-up burst can leave the two completed
             // states more than one step apart, and scaling the Hermite
@@ -303,7 +302,7 @@ impl PresentationClock {
             // the scene, and the id lookup already handles a body that only
             // exists on one side.
             self.from = self.to.take();
-            self.to = Some(Arc::new(next));
+            self.to = Some(next);
             self.last_step = step;
             self.step_at = now;
             self.alpha = 0.0;
@@ -756,11 +755,25 @@ mod tests {
         // Second: `to` = B, `from` = A.
         step_along_x(&mut b, 4.0);
         clock.update_at(&b, SLOW, false, false, false, at(t1, STEP_S));
-        // Third: the oldest buffer A is recycled into `to`.
+        // Third: the oldest buffer A is refilled in place and becomes `to`.
         let final_to = std::sync::Arc::as_ptr(clock.to.as_ref().unwrap()) as usize;
         assert_eq!(
             final_to, first_to,
             "the oldest pose buffer was not recycled"
         );
+        assert_eq!(clock.to.as_ref().unwrap()[0].p[0], b.x[0]);
+
+        // A frame still holding the oldest buffer must keep its contents: the
+        // next step gets a fresh buffer instead of overwriting it.
+        let held = clock.from.clone().unwrap();
+        let held_x = held[0].p[0];
+        step_along_x(&mut b, 4.0);
+        clock.update_at(&b, SLOW, false, false, false, at(t1, 2.0 * STEP_S));
+        assert!(!std::sync::Arc::ptr_eq(clock.to.as_ref().unwrap(), &held));
+        assert_eq!(
+            held[0].p[0], held_x,
+            "a borrowed pose buffer was overwritten"
+        );
+        assert_eq!(clock.to.as_ref().unwrap()[0].p[0], b.x[0]);
     }
 }
